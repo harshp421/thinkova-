@@ -50,6 +50,10 @@ export interface LessonPlayerSectionProps {
   isLessonCompleted: boolean;
   setIsLessonCompleted: React.Dispatch<React.SetStateAction<boolean>>;
   studentId?: string;
+  courseId?: string;
+  courseTitle?: string;
+  weekNumber?: number;
+  onSelectWeek?: (week: number) => void;
 }
 
 const TOTAL_LESSON_DURATION = 1125; // 18 min 45 sec
@@ -75,6 +79,10 @@ export function LessonPlayerSection({
   isLessonCompleted,
   setIsLessonCompleted,
   studentId = "aarav",
+  courseId,
+  courseTitle: propCourseTitle,
+  weekNumber = 1,
+  onSelectWeek,
 }: LessonPlayerSectionProps) {
   const [lessonSubTab, setLessonSubTab] = useState<LessonSubTab>("overview");
   const [isPlaying, setIsPlaying] = useState(true);
@@ -104,15 +112,31 @@ export function LessonPlayerSection({
     videoUrl?: string;
     duration?: string;
     tutorName?: string;
+    notes?: string;
   } | null>(null);
+  const [resolvedCourseTitle, setResolvedCourseTitle] = useState<string>(propCourseTitle || "ThinkOva Lab Studio");
+  const [weeklyPlan, setWeeklyPlan] = useState<Array<{
+    week: number;
+    title: string;
+    subtitle: string;
+    videoUrl?: string;
+    recordingDuration?: string;
+  }>>([]);
   const [isVideoLoading, setIsVideoLoading] = useState(false);
 
   const fetchTutorVideo = useCallback(async () => {
     setIsVideoLoading(true);
     try {
-      const res = await fetch(`/api/learning/videos?studentId=${encodeURIComponent(studentId)}&weekNumber=6`);
+      const qs = new URLSearchParams({
+        studentId,
+        weekNumber: String(weekNumber),
+      });
+      if (courseId) qs.set("courseId", courseId);
+      const res = await fetch(`/api/learning/videos?${qs.toString()}`);
       if (res.ok) {
         const data = await res.json();
+        if (data?.courseTitle) setResolvedCourseTitle(data.courseTitle);
+        if (Array.isArray(data?.weeklyPlan)) setWeeklyPlan(data.weeklyPlan);
         if (data?.video?.videoUrl) {
           setTutorVideo(data.video);
         } else {
@@ -124,7 +148,7 @@ export function LessonPlayerSection({
     } finally {
       setIsVideoLoading(false);
     }
-  }, [studentId]);
+  }, [studentId, weekNumber, courseId]);
 
   useEffect(() => {
     fetchTutorVideo();
@@ -214,6 +238,13 @@ export function LessonPlayerSection({
       (c) => currentTimeSeconds >= c.startSec && currentTimeSeconds < c.endSec
     ) || CHAPTERS[CHAPTERS.length - 1]!;
 
+  const currentWeekItem = weeklyPlan.find((w) => w.week === weekNumber);
+  const displayCourseTitle = propCourseTitle || resolvedCourseTitle;
+  const displayLessonTitle = tutorVideo?.title || currentWeekItem?.title || `Level ${weekNumber} Studio Lesson`;
+  const displayDuration = tutorVideo?.duration || currentWeekItem?.recordingDuration || "18 min";
+  const displayTutorName = tutorVideo?.tutorName || "ThinkOva Lab Mentor";
+  const displaySubtitle = tutorVideo?.notes || currentWeekItem?.subtitle || "Watch your mentor walkthrough, review the safety steps, and complete this week's build milestone.";
+
   return (
     <div className="space-y-6">
       {/* Breadcrumb Navigation */}
@@ -226,19 +257,19 @@ export function LessonPlayerSection({
           My learning
         </button>
         <span className="text-[#A7ACB8]">/</span>
-        <span>AI for Young Creators</span>
+        <span>{displayCourseTitle}</span>
         <span className="text-[#A7ACB8]">/</span>
-        <span className="font-semibold text-[#0B0C0F]">Level 6</span>
+        <span className="font-semibold text-[#0B0C0F]">Level {weekNumber}</span>
       </div>
 
       {/* Lesson Title & Controls Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <h1 className="text-[28px] sm:text-[32px] font-semibold text-[#0B0C0F]">
-            Connect the steps
+            {displayLessonTitle}
           </h1>
           <p className="text-xs sm:text-sm text-[#5A5F6B]">
-            Lesson 3 of 5 · 18 min · Ms Ananya Rao
+            Week {weekNumber}{weeklyPlan.length > 0 ? ` of ${weeklyPlan.length}` : ""} · {displayDuration} · {displayTutorName}
           </p>
         </div>
 
@@ -450,9 +481,7 @@ export function LessonPlayerSection({
           {lessonSubTab === "overview" && (
             <div className="space-y-4">
               <p className="text-xs sm:text-sm text-[#5A5F6B] leading-relaxed">
-                Your agent can now read a question. In this lesson you join two steps so the
-                answer from the first step feeds the second. Then you test it with a real
-                question from your class.
+                {displaySubtitle}
               </p>
 
               {/* Video Chapters List dynamically updating with video playback */}
@@ -712,112 +741,91 @@ export function LessonPlayerSection({
         <div className="lg:col-span-4 space-y-5">
           <div className="rounded-[24px] bg-white p-5 shadow-[0px_8px_24px_0px_rgba(26,20,13,0.07)] border border-[#E3E0D9]">
             <div className="flex items-center justify-between border-b border-[#E3E0D9] pb-3 text-xs">
-              <span className="font-bold text-[#0B0C0F]">Level 6 lessons</span>
+              <span className="font-bold text-[#0B0C0F]">
+                {weeklyPlan.length > 0 ? "Course weekly videos" : `Level ${weekNumber} lessons`}
+              </span>
               <span className="text-[#5A5F6B]">
-                {isLessonCompleted ? "3 of 5 done" : "2 of 5 done"}
+                {weeklyPlan.length > 0
+                  ? `${weeklyPlan.filter((w) => Boolean(w.videoUrl)).length} of ${weeklyPlan.length} uploaded`
+                  : isLessonCompleted
+                  ? "Completed"
+                  : "In progress"}
               </span>
             </div>
 
-            <div className="mt-3 space-y-2">
-              <div className="flex items-center justify-between p-2 rounded-xl bg-[#FAF9F5]">
-                <div className="flex items-center gap-3">
-                  <div className="flex size-6 items-center justify-center rounded-full bg-[#E3F5E8] text-[#1F9D55] text-xs font-bold">✓</div>
-                  <div className="text-xs">
-                    <p className="font-semibold text-[#0B0C0F]">Starter template</p>
-                    <p className="text-[11px] text-[#5A5F6B]">12 min</p>
-                  </div>
-                </div>
-                <span className="text-xs font-semibold text-[#1F9D55]">✓ Done</span>
+            {weeklyPlan.length > 0 ? (
+              <div className="mt-3 space-y-2 max-h-[340px] overflow-y-auto pr-1">
+                {weeklyPlan.map((wp) => {
+                  const isCurrent = wp.week === weekNumber;
+                  const hasVideo = Boolean(wp.videoUrl);
+                  return (
+                    <button
+                      type="button"
+                      key={wp.week}
+                      onClick={() => onSelectWeek?.(wp.week)}
+                      className={cn(
+                        "w-full text-left flex items-center justify-between p-2.5 rounded-xl transition cursor-pointer",
+                        isCurrent
+                          ? "bg-[#FFEDE4] border border-[#FF6B2C]/25"
+                          : "bg-[#FAF9F5] hover:bg-[#F3F0E8]"
+                      )}
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <div
+                          className={cn(
+                            "flex size-6 shrink-0 items-center justify-center rounded-full text-xs font-bold",
+                            isCurrent
+                              ? "bg-[#FF6B2C] text-white"
+                              : hasVideo
+                              ? "bg-[#E3F5E8] text-[#1F9D55]"
+                              : "bg-[#EFEDE6] text-[#5A5F6B]"
+                          )}
+                        >
+                          {wp.week}
+                        </div>
+                        <div className="text-xs min-w-0">
+                          <p className="font-semibold text-[#0B0C0F] truncate">{wp.title}</p>
+                          <p className="text-[11px] text-[#5A5F6B]">
+                            {wp.recordingDuration || "18 min"} · {hasVideo ? "Video ready" : "Awaiting upload"}
+                          </p>
+                        </div>
+                      </div>
+                      {isCurrent && <span className="text-[11px] font-bold text-[#FF6B2C] shrink-0">▶</span>}
+                    </button>
+                  );
+                })}
               </div>
-
-              <div className="flex items-center justify-between p-2 rounded-xl bg-[#FAF9F5]">
-                <div className="flex items-center gap-3">
-                  <div className="flex size-6 items-center justify-center rounded-full bg-[#E3F5E8] text-[#1F9D55] text-xs font-bold">✓</div>
-                  <div className="text-xs">
-                    <p className="font-semibold text-[#0B0C0F]">Agent instructions</p>
-                    <p className="text-[11px] text-[#5A5F6B]">15 min</p>
-                  </div>
-                </div>
-                <span className="text-xs font-semibold text-[#1F9D55]">✓ Done</span>
-              </div>
-
-              {/* Lesson 3: Connect the steps (Dynamic state) */}
-              {isLessonCompleted ? (
-                <div className="flex items-center justify-between p-2 rounded-xl bg-[#FAF9F5]">
-                  <div className="flex items-center gap-3">
-                    <div className="flex size-6 items-center justify-center rounded-full bg-[#E3F5E8] text-[#1F9D55] text-xs font-bold">✓</div>
-                    <div className="text-xs">
-                      <p className="font-semibold text-[#0B0C0F]">Connect the steps</p>
-                      <p className="text-[11px] text-[#5A5F6B]">18 min</p>
-                    </div>
-                  </div>
-                  <span className="text-xs font-semibold text-[#1F9D55]">✓ Done</span>
-                </div>
-              ) : (
+            ) : (
+              <div className="mt-3 space-y-2">
                 <div className="flex items-center justify-between p-2 rounded-xl bg-[#FFEDE4] border border-[#FF6B2C]/20">
                   <div className="flex items-center gap-3">
-                    <div className="flex size-6 items-center justify-center rounded-full bg-[#FF6B2C] text-white text-xs font-bold">3</div>
+                    <div className="flex size-6 items-center justify-center rounded-full bg-[#FF6B2C] text-white text-xs font-bold">
+                      {weekNumber}
+                    </div>
                     <div className="text-xs">
-                      <p className="font-bold text-[#0B0C0F]">Connect the steps</p>
-                      <p className="text-[11px] text-[#B24514]">18 min · Playing</p>
+                      <p className="font-bold text-[#0B0C0F]">{displayLessonTitle}</p>
+                      <p className="text-[11px] text-[#B24514]">{displayDuration} · Playing</p>
                     </div>
                   </div>
                   <span className="text-[11px] font-bold text-[#FF6B2C]">▶ Playing</span>
                 </div>
-              )}
-
-              {/* Lesson 4: Test two tasks (Quiz) */}
-              <div
-                onClick={onNavigateQuiz}
-                className={cn(
-                  "flex items-center justify-between p-2 rounded-xl transition cursor-pointer",
-                  isLessonCompleted
-                    ? "bg-[#FFEDE4] border border-[#FF6B2C]/30 shadow-xs"
-                    : "hover:bg-[#FAF9F5]"
-                )}
-              >
-                <div className="flex items-center gap-3">
-                  <div
-                    className={cn(
-                      "flex size-6 items-center justify-center rounded-full text-xs font-bold",
-                      isLessonCompleted
-                        ? "bg-[#FF6B2C] text-white"
-                        : "bg-[#EFEDE6] text-[#5A5F6B]"
-                    )}
-                  >
-                    4
+                <div
+                  onClick={onNavigateQuiz}
+                  className="flex items-center justify-between p-2 rounded-xl hover:bg-[#FAF9F5] transition cursor-pointer"
+                >
+                  <div className="flex items-center gap-3">
+                    <div className="flex size-6 items-center justify-center rounded-full bg-[#EFEDE6] text-[#5A5F6B] text-xs font-bold">
+                      Q
+                    </div>
+                    <div className="text-xs">
+                      <p className="font-semibold text-[#0B0C0F]">Level {weekNumber} Checkpoint Quiz</p>
+                      <p className="text-[11px] text-[#5A5F6B]">14 min</p>
+                    </div>
                   </div>
-                  <div className="text-xs">
-                    <p className={cn("font-semibold", isLessonCompleted ? "text-[#0B0C0F] font-bold" : "text-[#0B0C0F]")}>
-                      Test two tasks (Quiz)
-                    </p>
-                    <p className="text-[11px] text-[#5A5F6B]">
-                      {isLessonCompleted ? "14 min · Ready to take" : "14 min"}
-                    </p>
-                  </div>
+                  <span className="text-xs text-[#5A5F6B]">Take quiz</span>
                 </div>
-
-                {isLessonCompleted ? (
-                  <span className="rounded-full bg-[#FF6026] px-2.5 py-0.5 text-[11px] font-semibold text-white shadow-xs">
-                    Start quiz →
-                  </span>
-                ) : (
-                  <span className="text-xs text-[#5A5F6B] hover:text-[#0B0C0F]">Take quiz</span>
-                )}
               </div>
-
-              {/* Lesson 5: Improve and protect */}
-              <div className="flex items-center justify-between p-2 rounded-xl text-[#A7ACB8]">
-                <div className="flex items-center gap-3">
-                  <div className="flex size-6 items-center justify-center rounded-full bg-[#EFEDE6] text-xs font-bold">5</div>
-                  <div className="text-xs">
-                    <p className="font-semibold">Improve and protect</p>
-                    <p className="text-[11px]">16 min</p>
-                  </div>
-                </div>
-                <span className="text-xs text-[#A7ACB8]">Up next</span>
-              </div>
-            </div>
+            )}
           </div>
 
           {/* Tutor Help & Real-time Q&A Card (Figma Node 731:2027) */}
