@@ -93,6 +93,7 @@ export async function proxy(req: NextRequest) {
   const isParentProtectedRoute =
     (pathname.startsWith("/api/learning/") && pathname !== "/api/learning/class-reminders") ||
     pathname === "/api/students" ||
+    pathname.startsWith("/api/profile") ||
     pathname.startsWith("/learning") ||
     pathname.startsWith("/profile") ||
     pathname === "/who-is-learning" ||
@@ -179,6 +180,8 @@ export const config = {
     "/tell-us-child",
     "/tell-us-child/:path*",
     "/api/students",
+    "/api/profile",
+    "/api/profile/:path*",
     "/api/learning/:path*",
     "/api/auth/:path*",
     "/api/cashfree/order",

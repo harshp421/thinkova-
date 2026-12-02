@@ -13,7 +13,9 @@ import { useAuth } from "@/lib/auth-context";
 function LoginForm() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const redirectParam = safeAuthRedirect(searchParams.get("redirect"));
+  const redirectParam = safeAuthRedirect(
+    searchParams.get("redirect") || searchParams.get("redirectTo")
+  );
   const signupHref = redirectParam ? `/signup?redirectTo=${encodeURIComponent(redirectParam)}` : "/signup";
   const roleParam = searchParams.get("role");
   const errorParam = searchParams.get("error");

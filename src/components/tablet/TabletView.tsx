@@ -1437,7 +1437,7 @@ export function TabletView() {
             {/* Card 6: Read child safety policy */}
             <ScrollReveal delay={360}>
               <a
-                href="/safety"
+                href={legalLinks.childSafety}
                 className="flex h-full items-center justify-between rounded-[16px] bg-[#0B0C0F] px-5 py-4 text-white transition hover:bg-[#15171C]"
               >
                 <div>
