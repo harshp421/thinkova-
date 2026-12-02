@@ -49,17 +49,42 @@ export default function MyLearningPage() {
 
   const [completedLevels, setCompletedLevels] = useState<number>(0);
   const [isEnrolled, setIsEnrolled] = useState<boolean>(Boolean(activeStudent?.isEnrolled));
+  const [activeCourseId, setActiveCourseId] = useState<string>("");
   const [activeCourseTitle, setActiveCourseTitle] = useState<string>("ThinkOva Studio Course");
+  const [dynamicLevels, setDynamicLevels] = useState<Array<{
+    levelNumber: number;
+    title: string;
+    weekTitle: string;
+    status: "completed" | "in_progress" | "locked";
+    lessons: Array<{
+      id: string;
+      lessonNumber: number;
+      title: string;
+      type: string;
+      duration: string;
+      status: string;
+      videoUrl?: string;
+    }>;
+  }>>([]);
 
   useEffect(() => {
     async function fetchStudentProgress() {
       if (!studentId) return;
       try {
-        const res = await fetch(`/api/learning/progress?studentId=${studentId}`);
-        if (res.ok) {
-          const data = await res.json();
+        const [progressRes, studentDetailRes] = await Promise.all([
+          fetch(`/api/learning/progress?studentId=${encodeURIComponent(studentId)}`),
+          fetch(`/api/learning/student/${encodeURIComponent(studentId)}`),
+        ]);
+
+        if (progressRes.ok) {
+          const data = await progressRes.json();
           const hasEnrolment = Boolean(data.isEnrolled);
           setIsEnrolled(hasEnrolment);
+          if (data.progress?.courseId) {
+            setActiveCourseId(data.progress.courseId);
+          } else if (data.activeEnrollments?.[0]?.courseId) {
+            setActiveCourseId(data.activeEnrollments[0].courseId);
+          }
           if (data.progress?.courseTitle) {
             setActiveCourseTitle(data.progress.courseTitle);
           } else if (data.activeEnrollments?.[0]?.courseTitle) {
@@ -72,6 +97,22 @@ export default function MyLearningPage() {
             setCompletedLevels(data.detailedProgress.levelsDone || 0);
           }
         }
+
+        if (studentDetailRes.ok) {
+          const detail = await studentDetailRes.json();
+          if (detail.isEnrolled) {
+            setIsEnrolled(true);
+          }
+          if (detail.course?.id) {
+            setActiveCourseId(detail.course.id);
+          }
+          if (detail.course?.title) {
+            setActiveCourseTitle(detail.course.title);
+          }
+          if (Array.isArray(detail.levels) && detail.levels.length > 0) {
+            setDynamicLevels(detail.levels);
+          }
+        }
       } catch {
         // Fallback default 0 for new students
       }
@@ -79,15 +120,32 @@ export default function MyLearningPage() {
     fetchStudentProgress();
   }, [studentId]);
 
-  const currentLevel = Math.min(8, completedLevels + 1);
+  const totalLevels = dynamicLevels.length > 0 ? dynamicLevels.length : 8;
+  const currentLevel = Math.min(totalLevels, completedLevels + 1);
   const defaultInitialTask = completedLevels === 0 ? "level-1-problem-map" : "level-6-memory";
 
   // Dynamic URL query parameters for unique ID variations & state restoration
-  const initialLesson = searchParams.get("lesson");
+  const initialLesson = searchParams.get("lesson") || searchParams.get("lessonId");
+  const initialWeekParam = Number(searchParams.get("week") || 0);
+  const parsedLessonWeekMatch = initialLesson?.match(/lesson-(\d+)/i);
+  const parsedLessonWeek = parsedLessonWeekMatch ? Number(parsedLessonWeekMatch[1]) : 0;
   const initialQuiz = searchParams.get("quiz");
   const initialViewParam = searchParams.get("view");
   const initialTabParam = searchParams.get("tab") as CourseSubTab | null;
   const initialTaskId = searchParams.get("taskId") || defaultInitialTask;
+
+  const [activeWeekNumber, setActiveWeekNumber] = useState<number>(
+    initialWeekParam > 0 ? initialWeekParam : parsedLessonWeek > 0 ? parsedLessonWeek : 1
+  );
+  const [hasExplicitWeekSelection, setHasExplicitWeekSelection] = useState<boolean>(
+    initialWeekParam > 0 || parsedLessonWeek > 0
+  );
+
+  useEffect(() => {
+    if (!hasExplicitWeekSelection && currentLevel >= 1) {
+      setActiveWeekNumber(currentLevel);
+    }
+  }, [currentLevel, hasExplicitWeekSelection]);
 
   const [activeView, setActiveView] = useState<ActiveTab>(
     initialViewParam === "build-task"
@@ -132,6 +190,7 @@ export default function MyLearningPage() {
       tab?: CourseSubTab;
       lessonId?: string;
       quizId?: string;
+      weekNumber?: number;
     }
   ) => {
     setActiveView(view);
@@ -140,6 +199,10 @@ export default function MyLearningPage() {
     }
     if (opts?.taskId) {
       setActiveTaskId(opts.taskId);
+    }
+    if (opts?.weekNumber && opts.weekNumber >= 1) {
+      setActiveWeekNumber(opts.weekNumber);
+      setHasExplicitWeekSelection(true);
     }
 
     // Synchronize URL query params so each state has a unique address
@@ -156,6 +219,9 @@ export default function MyLearningPage() {
     if (opts?.lessonId) {
       sp.set("lesson", opts.lessonId);
     }
+    if (opts?.weekNumber && opts.weekNumber >= 1) {
+      sp.set("week", String(opts.weekNumber));
+    }
     if (opts?.quizId) {
       sp.set("quiz", opts.quizId);
     }
@@ -171,8 +237,13 @@ export default function MyLearningPage() {
       const v = (sp.get("view") as ActiveTab) || "course";
       const t = (sp.get("tab") as CourseSubTab) || "courses";
       const tid = sp.get("taskId") || "level-6-memory";
+      const wk = Number(sp.get("week") || 0);
       setActiveView(v);
       setCourseSubTab(t);
+      if (wk > 0) {
+        setActiveWeekNumber(wk);
+        setHasExplicitWeekSelection(true);
+      }
       if (tid && TASK_DEFINITIONS[tid]) {
         setActiveTaskId(tid);
       }
@@ -324,7 +395,10 @@ export default function MyLearningPage() {
                       completedLevels={completedLevels}
                       currentLevel={currentLevel}
                       courseTitle={activeCourseTitle}
-                      onNavigateLesson={() => navigateView("lesson")}
+                      dynamicLevels={dynamicLevels}
+                      onNavigateLesson={(weekNum) =>
+                        navigateView("lesson", { weekNumber: weekNum || currentLevel })
+                      }
                       onNavigateQuiz={() => navigateView("quiz")}
                       onNavigateBuildTask={(tid) =>
                         navigateView("build-task", { taskId: tid || defaultInitialTask })
@@ -349,7 +423,7 @@ export default function MyLearningPage() {
                       onNavigateBuildTask={(tid) =>
                         navigateView("build-task", { taskId: tid || "level-6-memory" })
                       }
-                      onNavigateLesson={() => navigateView("lesson")}
+                      onNavigateLesson={() => navigateView("lesson", { weekNumber: currentLevel })}
                     />
                   )}
                 </>
@@ -364,6 +438,10 @@ export default function MyLearningPage() {
           {activeView === "lesson" && (
             <LessonPlayerSection
               studentId={studentId}
+              courseId={activeCourseId}
+              courseTitle={activeCourseTitle}
+              weekNumber={activeWeekNumber}
+              onSelectWeek={(week) => navigateView("lesson", { weekNumber: week })}
               isLessonCompleted={isLessonCompleted}
               setIsLessonCompleted={setIsLessonCompleted}
               onNavigateRoadmap={() => navigateView("course")}
