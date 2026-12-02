@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { StudentPersona } from "@/../backend/database/types";
+import { getSessionFromRequest } from "@/lib/auth-session";
 
 export interface DeviceSpecimenTelemetry {
   studentId: string;
@@ -31,6 +32,11 @@ export interface DeviceSpecimenTelemetry {
 
 export async function GET(req: NextRequest) {
   try {
+    const session = await getSessionFromRequest(req);
+    if (!session?.userId) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+
     const studentId = req.nextUrl.searchParams.get("studentId") || "learner";
 
     const specimenData: DeviceSpecimenTelemetry = {
@@ -78,6 +84,11 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   try {
+    const session = await getSessionFromRequest(req);
+    if (!session?.userId) {
+      return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+    }
+
     const body = await req.json();
     const action = String(body.action || "run_diagnostics").trim();
     const updatedPersona = body.persona as StudentPersona | undefined;

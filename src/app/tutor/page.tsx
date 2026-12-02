@@ -20,9 +20,12 @@ import {
   ExternalLink,
   RefreshCw,
   Video,
-  Play,
+  Upload,
+  Cloud,
+  FileVideo,
 } from "lucide-react";
 import { Logo } from "@/components/ui/Logo";
+import { useAuth } from "@/lib/auth-context";
 import { cn } from "@/lib/utils";
 
 interface TutorBatch {
@@ -94,22 +97,42 @@ interface TutorQuestion {
 }
 
 export default function TutorDashboardPage() {
+  const { user } = useAuth();
   const [activeTab, setActiveTab] = useState<"roster" | "assessments" | "doubts" | "schedule" | "curriculum-videos">("roster");
   const [isLoading, setIsLoading] = useState<boolean>(true);
+  const [tutorProfile, setTutorProfile] = useState<{ id: string; fullName: string; email: string } | null>(null);
   const [batch, setBatch] = useState<TutorBatch | null>(null);
   const [roster, setRoster] = useState<RosterStudent[]>([]);
   const [assessments, setAssessments] = useState<AssessmentRecord[]>([]);
   const [questions, setQuestions] = useState<TutorQuestion[]>([]);
   const [attendanceMap, setAttendanceMap] = useState<Record<string, "PRESENT" | "ABSENT">>({});
 
+  const displayTutorName = tutorProfile?.fullName || user?.fullName || user?.username || "Lead STEM Mentor";
+  const displayTutorInitials = displayTutorName
+    .split(/\s+/)
+    .filter(Boolean)
+    .slice(0, 2)
+    .map((p) => p.charAt(0).toUpperCase())
+    .join("") || "TM";
+
   // Curriculum & Video Management State
   const [curriculumCourseId, setCurriculumCourseId] = useState<string>("robotics-starter");
+  const [availableCourses, setAvailableCourses] = useState<Array<{
+    id: string;
+    title: string;
+    grades: string;
+    duration: string;
+  }>>([]);
+  const [videoScope, setVideoScope] = useState<"course" | "batch">("course");
+  const [storageMode, setStorageMode] = useState<"azure_blob" | "local_disk">("local_disk");
   const [sharedWeeklyPlan, setSharedWeeklyPlan] = useState<Array<{
     week: number;
     title: string;
     subtitle: string;
     videoUrl?: string;
     recordingDuration?: string;
+    notes?: string;
+    videoTitle?: string;
   }>>([]);
   const [isLoadingCurriculum, setIsLoadingCurriculum] = useState<boolean>(false);
   const [selectedEditWeek, setSelectedEditWeek] = useState<number | null>(null);
@@ -117,15 +140,27 @@ export default function TutorDashboardPage() {
   const [uploadVideoTitle, setUploadVideoTitle] = useState<string>("");
   const [uploadVideoDuration, setUploadVideoDuration] = useState<string>("18 min");
   const [uploadVideoNotes, setUploadVideoNotes] = useState<string>("");
+  const [isUploadingFile, setIsUploadingFile] = useState<boolean>(false);
+  const [uploadProgress, setUploadProgress] = useState<number>(0);
+  const [uploadedFileName, setUploadedFileName] = useState<string>("");
   const [isSavingVideo, setIsSavingVideo] = useState<boolean>(false);
+  const [videoStatusMessage, setVideoStatusMessage] = useState<{ text: string; type: "success" | "error" } | null>(null);
 
-  const fetchSharedCurriculum = useCallback(async (cId: string) => {
+  const fetchSharedCurriculum = useCallback(async (cId: string, scopeBatchId?: string) => {
     setIsLoadingCurriculum(true);
     try {
-      const res = await fetch(`/api/tutor/videos?courseId=${encodeURIComponent(cId)}`);
+      const qs = new URLSearchParams({ courseId: cId });
+      if (scopeBatchId) qs.set("batchId", scopeBatchId);
+      const res = await fetch(`/api/tutor/videos?${qs.toString()}`);
       if (res.ok) {
         const data = await res.json();
         setSharedWeeklyPlan(data.weeklyPlan || []);
+        if (Array.isArray(data.courses) && data.courses.length > 0) {
+          setAvailableCourses(data.courses);
+        }
+        if (data.storageMode === "azure_blob" || data.storageMode === "local_disk") {
+          setStorageMode(data.storageMode);
+        }
       }
     } catch {
       // Non-fatal
@@ -136,13 +171,98 @@ export default function TutorDashboardPage() {
 
   useEffect(() => {
     if (activeTab === "curriculum-videos") {
-      fetchSharedCurriculum(curriculumCourseId);
+      fetchSharedCurriculum(
+        curriculumCourseId,
+        videoScope === "batch" && batch?.id ? batch.id : undefined
+      );
     }
-  }, [activeTab, curriculumCourseId, fetchSharedCurriculum]);
+  }, [activeTab, curriculumCourseId, videoScope, batch?.id, fetchSharedCurriculum]);
+
+  const detectBrowserVideoDuration = (file: File) => {
+    try {
+      const objectUrl = URL.createObjectURL(file);
+      const videoEl = document.createElement("video");
+      videoEl.preload = "metadata";
+      videoEl.onloadedmetadata = () => {
+        if (Number.isFinite(videoEl.duration) && videoEl.duration > 0) {
+          const mins = Math.max(1, Math.round(videoEl.duration / 60));
+          setUploadVideoDuration(`${mins} min`);
+        }
+        URL.revokeObjectURL(objectUrl);
+      };
+      videoEl.onerror = () => URL.revokeObjectURL(objectUrl);
+      videoEl.src = objectUrl;
+    } catch {
+      // Optional enhancement only
+    }
+  };
+
+  const handleVideoFileUpload = async (file: File, weekNumber: number) => {
+    setIsUploadingFile(true);
+    setUploadProgress(0);
+    setVideoStatusMessage(null);
+    setUploadedFileName(file.name);
+    detectBrowserVideoDuration(file);
+
+    try {
+      const formData = new FormData();
+      formData.append("file", file);
+      formData.append("courseId", curriculumCourseId);
+      formData.append("weekNumber", String(weekNumber));
+      if (videoScope === "batch" && batch?.id) {
+        formData.append("batchId", batch.id);
+      }
+
+      const result = await new Promise<{
+        success: boolean;
+        videoUrl?: string;
+        storage?: "azure_blob" | "local_disk";
+        error?: string;
+      }>((resolve, reject) => {
+        const xhr = new XMLHttpRequest();
+        xhr.open("POST", "/api/tutor/videos/upload");
+        xhr.upload.onprogress = (evt) => {
+          if (evt.lengthComputable) {
+            setUploadProgress(Math.round((evt.loaded / evt.total) * 100));
+          }
+        };
+        xhr.onload = () => {
+          try {
+            const parsed = JSON.parse(xhr.responseText || "{}");
+            if (xhr.status >= 200 && xhr.status < 300 && parsed.success) {
+              resolve(parsed);
+            } else {
+              reject(new Error(parsed.error || `Upload failed (${xhr.status})`));
+            }
+          } catch {
+            reject(new Error(`Upload failed (${xhr.status})`));
+          }
+        };
+        xhr.onerror = () => reject(new Error("Network error while uploading video file."));
+        xhr.send(formData);
+      });
+
+      if (result.videoUrl) {
+        setUploadVideoUrl(result.videoUrl);
+        setVideoStatusMessage({
+          text: `Uploaded "${file.name}" (${result.storage === "azure_blob" ? "Azure Blob Cloud" : "ThinkOva Media Server"}). Click "Save & Publish to Students" to make it live!`,
+          type: "success",
+        });
+      }
+    } catch (err: unknown) {
+      const message = err instanceof Error ? err.message : "Failed to upload video file.";
+      setVideoStatusMessage({ text: message, type: "error" });
+      setUploadedFileName("");
+    } finally {
+      setIsUploadingFile(false);
+    }
+  };
 
   const handleSaveVideo = async (weekNumber: number) => {
     if (!uploadVideoUrl.trim()) return;
     setIsSavingVideo(true);
+    setVideoStatusMessage(null);
+    const scopedBatchId = videoScope === "batch" && batch?.id ? batch.id : undefined;
     try {
       const res = await fetch("/api/tutor/videos", {
         method: "POST",
@@ -154,24 +274,27 @@ export default function TutorDashboardPage() {
           videoUrl: uploadVideoUrl.trim(),
           duration: uploadVideoDuration,
           notes: uploadVideoNotes,
-          tutorName: "Aakash Mehta",
-          batchId: batch?.id || "batch_pune_campus_01",
+          tutorName: displayTutorName,
+          tutorId: tutorProfile?.id || user?.id,
+          batchId: scopedBatchId,
         }),
       });
       const data = await res.json();
       if (data.success) {
-        setStatusMessage({
-          text: `✓ Video for Level ${weekNumber} saved & synced in real time to all enrolled students!`,
+        setVideoStatusMessage({
+          text: `✓ Video for Level ${weekNumber} saved & synced in real time to enrolled students!`,
           type: "success",
         });
         setSelectedEditWeek(null);
         setUploadVideoUrl("");
-        fetchSharedCurriculum(curriculumCourseId);
+        setUploadVideoNotes("");
+        setUploadedFileName("");
+        fetchSharedCurriculum(curriculumCourseId, scopedBatchId);
       } else {
-        setStatusMessage({ text: data.error || "Failed to save video.", type: "error" });
+        setVideoStatusMessage({ text: data.error || "Failed to save video.", type: "error" });
       }
     } catch {
-      setStatusMessage({ text: "Network error saving video.", type: "error" });
+      setVideoStatusMessage({ text: "Network error saving video.", type: "error" });
     } finally {
       setIsSavingVideo(false);
     }
@@ -201,6 +324,7 @@ export default function TutorDashboardPage() {
       const data = await res.json();
 
       if (data.success) {
+        setTutorProfile(data.tutor || null);
         setBatch(data.activeBatch);
         setRoster(data.roster || []);
         setAssessments(data.assessments || []);
@@ -328,7 +452,7 @@ export default function TutorDashboardPage() {
           action: "reply",
           questionId,
           message: text,
-          tutorName: "Aakash Mehta",
+          tutorName: displayTutorName,
           tutorRole: "Lead STEM & AI Mentor",
         }),
       });
@@ -371,10 +495,10 @@ export default function TutorDashboardPage() {
 
             <div className="flex items-center gap-2.5">
               <div className="w-8 h-8 rounded-full bg-[#0B0C0F] text-white flex items-center justify-center font-bold text-xs">
-                AM
+                {displayTutorInitials}
               </div>
               <div className="hidden sm:block text-left">
-                <p className="text-xs font-bold leading-none">Aakash Mehta</p>
+                <p className="text-xs font-bold leading-none">{displayTutorName}</p>
                 <p className="text-[11px] text-stone-500 leading-tight">Lead STEM Mentor</p>
               </div>
             </div>
@@ -927,33 +1051,73 @@ export default function TutorDashboardPage() {
         {/* TAB 5: Curriculum & Lesson Videos (Shared ThinkOva to School & Real-time Tutor Uploads) */}
         {activeTab === "curriculum-videos" && (
           <div className="bg-white rounded-2xl border border-[#E3E0D9] p-6 lg:p-8 shadow-sm space-y-6">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-stone-100 pb-5">
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-stone-100 pb-5">
               <div>
-                <h2 className="text-lg font-bold">Shared Course Curriculum & Studio Videos</h2>
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <h2 className="text-lg font-bold">Shared Course Curriculum &amp; Studio Videos</h2>
+                  <span className="inline-flex items-center gap-1 rounded-full bg-stone-100 px-2.5 py-0.5 text-[11px] font-semibold text-stone-600">
+                    <Cloud className="w-3 h-3 text-[#FF6026]" />
+                    {storageMode === "azure_blob" ? "Azure Blob Cloud Storage" : "Direct Server Media Storage"}
+                  </span>
+                </div>
                 <p className="text-xs text-stone-500 mt-1">
-                  Outer-joined curriculum between ThinkOva master courses and campus cohort batches. Uploaded videos instantly stream on the student portal.
+                  Upload MP4/WebM/MOV recordings directly from your computer or paste a YouTube/Vimeo/CDN URL. Published videos sync instantly to the student portal.
                 </p>
               </div>
 
-              {/* Course Selector */}
-              <div className="flex items-center gap-3">
-                <span className="text-xs font-semibold text-stone-500">Course:</span>
-                <select
-                  value={curriculumCourseId}
-                  onChange={(e) => {
-                    setCurriculumCourseId(e.target.value);
-                    fetchSharedCurriculum(e.target.value);
-                  }}
-                  className="rounded-xl border border-stone-300 bg-white px-3 py-1.5 text-xs font-semibold text-stone-800 shadow-sm outline-none focus:border-[#FF6026]"
-                >
-                  <option value="robotics-starter">Smart Robots with Sensors (Grades 5-7)</option>
-                  <option value="ai-for-young-creators">AI for Young Creators (Grades 5-7)</option>
-                  <option value="iot-smart-home">IoT: Build a Smart Home Device (Grades 8-11)</option>
-                  <option value="ai-agents-starter">Autonomous Agents & Fact Checkers (Grades 8-11)</option>
-                </select>
+              {/* Course & Batch Scope Selectors */}
+              <div className="flex flex-wrap items-center gap-3">
+                <div className="flex items-center gap-2">
+                  <span className="text-xs font-semibold text-stone-500">Course:</span>
+                  <select
+                    value={curriculumCourseId}
+                    onChange={(e) => {
+                      setCurriculumCourseId(e.target.value);
+                      setSelectedEditWeek(null);
+                      setVideoStatusMessage(null);
+                    }}
+                    className="rounded-xl border border-stone-300 bg-white px-3 py-1.5 text-xs font-semibold text-stone-800 shadow-sm outline-none focus:border-[#FF6026]"
+                  >
+                    {availableCourses.length > 0 ? (
+                      availableCourses.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.title} ({c.grades})
+                        </option>
+                      ))
+                    ) : (
+                      <>
+                        <option value="robotics-starter">Robotics Starter: Build a Rover (Grades 5–7)</option>
+                        <option value="ai-study-helper">AI for Young Creators (Grades 5–7)</option>
+                        <option value="electronics-starter">Sensors and Smart Alarms (Grades 5–8)</option>
+                        <option value="game-design-starter">Design a Playable Game (Grades 5–7)</option>
+                        <option value="design-starter">Design a Real Product (Grades 5–8)</option>
+                      </>
+                    )}
+                  </select>
+                </div>
+
+                {batch?.id && (
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs font-semibold text-stone-500">Scope:</span>
+                    <select
+                      value={videoScope}
+                      onChange={(e) => setVideoScope(e.target.value === "batch" ? "batch" : "course")}
+                      className="rounded-xl border border-stone-300 bg-white px-3 py-1.5 text-xs font-semibold text-stone-800 shadow-sm outline-none focus:border-[#FF6026]"
+                    >
+                      <option value="course">Course-wide (All Batches)</option>
+                      <option value="batch">Batch Only ({batch.batchCode})</option>
+                    </select>
+                  </div>
+                )}
+
                 <button
                   type="button"
-                  onClick={() => fetchSharedCurriculum(curriculumCourseId)}
+                  onClick={() =>
+                    fetchSharedCurriculum(
+                      curriculumCourseId,
+                      videoScope === "batch" && batch?.id ? batch.id : undefined
+                    )
+                  }
                   disabled={isLoadingCurriculum}
                   className="p-1.5 rounded-lg border border-stone-200 text-stone-600 hover:bg-stone-50 transition"
                   title="Refresh Curriculum"
@@ -963,11 +1127,24 @@ export default function TutorDashboardPage() {
               </div>
             </div>
 
+            {videoStatusMessage && (
+              <div
+                className={`p-4 rounded-xl text-xs font-medium flex items-start gap-3 ${
+                  videoStatusMessage.type === "success"
+                    ? "bg-emerald-50 text-emerald-800 border border-emerald-200"
+                    : "bg-rose-50 text-rose-800 border border-rose-200"
+                }`}
+              >
+                <AlertCircle className="w-4 h-4 flex-shrink-0 mt-0.5" />
+                <span>{videoStatusMessage.text}</span>
+              </div>
+            )}
+
             {/* Curriculum Week-by-Week Grid */}
             <div className="space-y-4">
               {sharedWeeklyPlan.length === 0 && !isLoadingCurriculum && (
                 <div className="p-8 text-center text-xs text-stone-500 bg-stone-50 rounded-xl border border-dashed border-stone-200">
-                  Loading shared curriculum from ThinkOva...
+                  No weekly modules found for this course yet.
                 </div>
               )}
 
@@ -1018,14 +1195,17 @@ export default function TutorDashboardPage() {
                               setSelectedEditWeek(null);
                             } else {
                               setSelectedEditWeek(item.week);
-                              setUploadVideoTitle(`Level ${item.week}: ${item.title}`);
+                              setUploadVideoTitle(item.videoTitle || `Level ${item.week}: ${item.title}`);
                               setUploadVideoUrl(item.videoUrl || "");
                               setUploadVideoDuration(item.recordingDuration || "18 min");
+                              setUploadVideoNotes(item.notes || "");
+                              setUploadedFileName("");
+                              setUploadProgress(0);
                             }
                           }}
                           className="px-3.5 py-1.5 text-xs font-semibold rounded-xl border border-stone-300 bg-white hover:bg-stone-100 transition shadow-sm cursor-pointer"
                         >
-                          {isEditing ? "Close" : hasVideo ? "Update Video URL" : "+ Upload Video"}
+                          {isEditing ? "Close" : hasVideo ? "Update Video" : "+ Upload Video"}
                         </button>
                       </div>
                     </div>
@@ -1033,24 +1213,76 @@ export default function TutorDashboardPage() {
                     {/* Inline Video Upload Form */}
                     {isEditing && (
                       <div className="mt-4 p-5 rounded-xl bg-white border border-[#FF6026]/30 shadow-inner space-y-4 animate-fade-in">
-                        <div className="flex items-center justify-between">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
                           <h4 className="text-xs font-bold text-[#FF6026] uppercase tracking-wider">
                             Upload Lab Recording for Week {item.week}
                           </h4>
-                          <span className="text-[11px] text-stone-400">Synchronizes live to enrolled student portal</span>
+                          <span className="text-[11px] text-stone-400">
+                            {videoScope === "batch" && batch?.batchCode
+                              ? `Publishes to ${batch.batchCode}`
+                              : "Publishes course-wide & syncs live to student portals"}
+                          </span>
                         </div>
 
-                        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                          <div>
+                        {/* Option A: Direct File Upload (.mp4, .webm, .mov) */}
+                        <div className="rounded-xl border border-dashed border-stone-300 bg-[#FAF9F5] p-4 space-y-2.5">
+                          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                            <div className="flex items-center gap-3">
+                              <div className="size-9 rounded-lg bg-[#FF6026]/10 text-[#FF6026] flex items-center justify-center shrink-0">
+                                <FileVideo className="w-4 h-4" />
+                              </div>
+                              <div>
+                                <p className="text-xs font-bold text-stone-800">
+                                  Upload Video File Directly (MP4, WebM, MOV up to 500 MB)
+                                </p>
+                                <p className="text-[11px] text-stone-500">
+                                  {uploadedFileName
+                                    ? `Selected: ${uploadedFileName}`
+                                    : "Choose a recording from your laptop — URL fills automatically after upload."}
+                                </p>
+                              </div>
+                            </div>
+
+                            <label className="inline-flex items-center gap-2 rounded-xl bg-[#0B0C0F] hover:bg-stone-800 px-4 py-2 text-xs font-semibold text-white transition cursor-pointer shrink-0">
+                              <Upload className="w-3.5 h-3.5" />
+                              <span>{isUploadingFile ? `Uploading ${uploadProgress}%` : "Choose Video File"}</span>
+                              <input
+                                type="file"
+                                accept="video/mp4,video/webm,video/quicktime,.mp4,.webm,.mov,.m4v"
+                                disabled={isUploadingFile}
+                                onChange={(e) => {
+                                  const f = e.target.files?.[0];
+                                  if (f) {
+                                    void handleVideoFileUpload(f, item.week);
+                                  }
+                                }}
+                                className="hidden"
+                              />
+                            </label>
+                          </div>
+
+                          {isUploadingFile && (
+                            <div className="w-full h-1.5 rounded-full bg-stone-200 overflow-hidden">
+                              <div
+                                className="h-full bg-[#FF6026] transition-all duration-200"
+                                style={{ width: `${uploadProgress}%` }}
+                              />
+                            </div>
+                          )}
+                        </div>
+
+                        {/* Option B: Paste External URL / Edit Auto-filled URL */}
+                        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                          <div className="md:col-span-2">
                             <label className="block text-[11px] font-bold text-stone-700 mb-1">
-                              Video Recording URL (YouTube, Vimeo, MP4 or Cloud Link) *
+                              Video Title *
                             </label>
                             <input
-                              type="url"
-                              value={uploadVideoUrl}
-                              onChange={(e) => setUploadVideoUrl(e.target.value)}
-                              placeholder="https://www.youtube.com/watch?v=... or https://cdn.thinkova.ai/lab-w1.mp4"
-                              className="w-full rounded-xl border border-stone-300 p-2.5 text-xs font-mono outline-none focus:border-[#FF6026] focus:ring-1 focus:ring-[#FF6026]"
+                              type="text"
+                              value={uploadVideoTitle}
+                              onChange={(e) => setUploadVideoTitle(e.target.value)}
+                              placeholder={`Level ${item.week}: ${item.title}`}
+                              className="w-full rounded-xl border border-stone-300 p-2.5 text-xs outline-none focus:border-[#FF6026]"
                             />
                           </div>
 
@@ -1066,6 +1298,19 @@ export default function TutorDashboardPage() {
                               className="w-full rounded-xl border border-stone-300 p-2.5 text-xs outline-none focus:border-[#FF6026]"
                             />
                           </div>
+                        </div>
+
+                        <div>
+                          <label className="block text-[11px] font-bold text-stone-700 mb-1">
+                            Video Stream / Recording URL (Auto-filled on file upload, or paste YouTube / Vimeo / CDN link) *
+                          </label>
+                          <input
+                            type="text"
+                            value={uploadVideoUrl}
+                            onChange={(e) => setUploadVideoUrl(e.target.value)}
+                            placeholder="https://www.youtube.com/watch?v=... or /api/learning/videos/stream/..."
+                            className="w-full rounded-xl border border-stone-300 p-2.5 text-xs font-mono outline-none focus:border-[#FF6026] focus:ring-1 focus:ring-[#FF6026]"
+                          />
                         </div>
 
                         <div>
@@ -1092,7 +1337,7 @@ export default function TutorDashboardPage() {
                           <button
                             type="button"
                             onClick={() => handleSaveVideo(item.week)}
-                            disabled={isSavingVideo || !uploadVideoUrl.trim()}
+                            disabled={isSavingVideo || isUploadingFile || !uploadVideoUrl.trim()}
                             className="inline-flex items-center gap-2 rounded-xl bg-[#FF6026] hover:bg-[#E8531C] px-5 py-2 text-xs font-semibold text-white shadow-sm transition active:scale-95 disabled:opacity-50 cursor-pointer"
                           >
                             <Send className="w-3.5 h-3.5" />

@@ -138,12 +138,29 @@ const ALL_LEVELS: LevelMeta[] = [
   },
 ];
 
+export interface DynamicRoadmapLevel {
+  levelNumber: number;
+  title: string;
+  weekTitle: string;
+  status: "completed" | "in_progress" | "locked";
+  lessons: Array<{
+    id: string;
+    lessonNumber: number;
+    title: string;
+    type: string;
+    duration: string;
+    status: string;
+    videoUrl?: string;
+  }>;
+}
+
 interface CourseRoadmapSectionProps {
   isLessonCompleted: boolean;
   completedLevels?: number;
   currentLevel?: number;
   courseTitle?: string;
-  onNavigateLesson: () => void;
+  dynamicLevels?: DynamicRoadmapLevel[];
+  onNavigateLesson: (weekNumber?: number) => void;
   onNavigateQuiz: () => void;
   onNavigateBuildTask: (taskId?: string) => void;
 }
@@ -153,14 +170,45 @@ export function CourseRoadmapSection({
   completedLevels = 0,
   currentLevel: propCurrentLevel,
   courseTitle = "AI for Young Creators",
+  dynamicLevels,
   onNavigateLesson,
   onNavigateQuiz,
   onNavigateBuildTask,
 }: CourseRoadmapSectionProps) {
-  // Determine dynamic level: for new learners with 0 completed levels, level is 1
-  const activeLevelNumber = propCurrentLevel !== undefined ? propCurrentLevel : Math.min(8, completedLevels + 1);
-  const activeLevelMeta: LevelMeta = ALL_LEVELS.find((l) => l.levelNumber === activeLevelNumber) || ALL_LEVELS[0]!;
-  const progressPercent = Math.round((completedLevels / 8) * 100);
+  const levelsToRender: LevelMeta[] =
+    dynamicLevels && dynamicLevels.length > 0
+      ? dynamicLevels.map((dl) => {
+          const fallbackMeta = ALL_LEVELS.find((l) => l.levelNumber === dl.levelNumber);
+          return {
+            levelNumber: dl.levelNumber,
+            title: dl.title.replace(/^Level\s+\d+\s+·\s+/i, ""),
+            weekLabel: `Week ${dl.levelNumber}`,
+            description:
+              fallbackMeta?.description ||
+              `Hands-on studio lab module and mentor walkthrough for Week ${dl.levelNumber}.`,
+            taskId: fallbackMeta?.taskId || `level-${dl.levelNumber}-build`,
+            taskTitle: fallbackMeta?.taskTitle || `${dl.title} Milestone`,
+            lessons: dl.lessons.map((lesson, idx) => ({
+              title: lesson.videoUrl ? `${lesson.title} · Video ready` : lesson.title,
+              type: lesson.type,
+              duration: lesson.duration,
+              action:
+                lesson.status === "done"
+                  ? "done"
+                  : idx === 0 && dl.status === "in_progress"
+                  ? "resume"
+                  : "up_next",
+            })),
+          };
+        })
+      : ALL_LEVELS;
+
+  const totalCount = levelsToRender.length;
+  const activeLevelNumber =
+    propCurrentLevel !== undefined ? propCurrentLevel : Math.min(totalCount, completedLevels + 1);
+  const activeLevelMeta: LevelMeta =
+    levelsToRender.find((l) => l.levelNumber === activeLevelNumber) || levelsToRender[0]!;
+  const progressPercent = Math.round((completedLevels / Math.max(1, totalCount)) * 100);
 
   return (
     <div className="space-y-7 animate-fade-in">
@@ -191,7 +239,7 @@ export function CourseRoadmapSection({
                 />
               </div>
               <span className="text-xs sm:text-[13px] font-medium text-white/75">
-                Level {activeLevelNumber} of 8 · {progressPercent}%
+                Level {activeLevelNumber} of {totalCount} · {progressPercent}%
               </span>
             </div>
 
@@ -199,10 +247,12 @@ export function CourseRoadmapSection({
             <div className="flex items-center gap-4 pt-3">
               <button
                 type="button"
-                onClick={onNavigateLesson}
+                onClick={() => onNavigateLesson(activeLevelNumber)}
                 className="inline-flex items-center justify-center rounded-full bg-[#FF6B2C] px-6 py-3.5 text-[14px] sm:text-[15px] font-semibold text-white shadow-[0_4px_16px_rgba(255,107,44,0.35)] transition-all hover:bg-[#E8531C] active:scale-95 cursor-pointer"
               >
-                {completedLevels === 0 ? "Start: Level 1 · Problem map" : `Resume: Level ${activeLevelNumber} · ${activeLevelMeta.title}`}
+                {completedLevels === 0
+                  ? `Start: Level 1 · ${activeLevelMeta.title}`
+                  : `Resume: Level ${activeLevelNumber} · ${activeLevelMeta.title}`}
               </button>
               <span className="text-xs sm:text-[13px] font-medium text-white/60">
                 {completedLevels === 0 ? "40 min left" : "12 min left"}
@@ -228,10 +278,9 @@ export function CourseRoadmapSection({
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
         {/* Left Column: Level Path */}
         <div className="lg:col-span-7 rounded-[20px] bg-white p-2 sm:p-3 shadow-[0px_8px_24px_0px_rgba(26,20,13,0.07)] border border-[#E3E0D9]">
-          {ALL_LEVELS.map((level, idx) => {
+          {levelsToRender.map((level, idx) => {
             const isCompleted = level.levelNumber <= completedLevels;
             const isActive = level.levelNumber === activeLevelNumber;
-            const isLocked = level.levelNumber > activeLevelNumber;
 
             if (isCompleted) {
               return (
@@ -252,13 +301,13 @@ export function CourseRoadmapSection({
                     </div>
                     <button
                       type="button"
-                      onClick={onNavigateLesson}
+                      onClick={() => onNavigateLesson(level.levelNumber)}
                       className="text-xs sm:text-[13px] font-semibold text-[#FF6B2C] hover:underline cursor-pointer"
                     >
                       Review
                     </button>
                   </div>
-                  {idx < ALL_LEVELS.length - 1 && <div className="h-px w-full bg-[#E3E0D9]" />}
+                  {idx < levelsToRender.length - 1 && <div className="h-px w-full bg-[#E3E0D9]" />}
                 </React.Fragment>
               );
             }
@@ -319,7 +368,7 @@ export function CourseRoadmapSection({
                             {lesson.action === "resume" && (
                               <button
                                 type="button"
-                                onClick={onNavigateLesson}
+                                onClick={() => onNavigateLesson(level.levelNumber)}
                                 className="rounded-full bg-[#FF6B2C] px-3 py-1 text-[11px] font-bold text-white shadow-xs hover:bg-[#E8531C] cursor-pointer"
                               >
                                 {isLessonCompleted ? "Rewatch" : "Resume"}
@@ -350,12 +399,13 @@ export function CourseRoadmapSection({
                       ))}
                     </div>
                   </div>
-                  {idx < ALL_LEVELS.length - 1 && <div className="h-px w-full bg-[#E3E0D9]" />}
+                  {idx < levelsToRender.length - 1 && <div className="h-px w-full bg-[#E3E0D9]" />}
                 </React.Fragment>
               );
             }
 
-            // Locked Level
+            // Locked Level (or previewable if tutor uploaded video)
+            const hasUploadedVideo = level.lessons.some((l) => l.title.includes("Video ready"));
             return (
               <React.Fragment key={level.levelNumber}>
                 <div className="flex items-center justify-between px-4 py-3.5 text-[#A7ACB8]">
@@ -368,13 +418,23 @@ export function CourseRoadmapSection({
                         Level {level.levelNumber} · {level.title}
                       </h4>
                       <p className="text-xs text-[#5A5F6B]">
-                        {level.weekLabel} · opens after level {level.levelNumber - 1}
+                        {level.weekLabel} · {hasUploadedVideo ? "video uploaded" : `opens after level ${level.levelNumber - 1}`}
                       </p>
                     </div>
                   </div>
-                  <Lock className="size-4 text-[#A7ACB8]" />
+                  {hasUploadedVideo ? (
+                    <button
+                      type="button"
+                      onClick={() => onNavigateLesson(level.levelNumber)}
+                      className="text-xs font-semibold text-[#FF6B2C] hover:underline cursor-pointer"
+                    >
+                      Watch
+                    </button>
+                  ) : (
+                    <Lock className="size-4 text-[#A7ACB8]" />
+                  )}
                 </div>
-                {idx < ALL_LEVELS.length - 1 && <div className="h-px w-full bg-[#E3E0D9]" />}
+                {idx < levelsToRender.length - 1 && <div className="h-px w-full bg-[#E3E0D9]" />}
               </React.Fragment>
             );
           })}

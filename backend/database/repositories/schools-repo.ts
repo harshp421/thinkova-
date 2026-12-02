@@ -35,7 +35,7 @@ export interface ISchoolsRepository {
   // Real-time Course Video Management (Tutor uploads & Student sync)
   upsertCourseVideo(video: CourseVideoEntity): Promise<void>;
   getCourseVideos(courseId: string, batchId?: string): Promise<CourseVideoEntity[]>;
-  getCourseVideoByWeek(courseId: string, weekNumber: number): Promise<CourseVideoEntity | null>;
+  getCourseVideoByWeek(courseId: string, weekNumber: number, batchId?: string): Promise<CourseVideoEntity | null>;
 }
 
 /**
@@ -192,23 +192,33 @@ export class PreSchemaSchoolsRepository implements ISchoolsRepository {
   }
 
   async getCourseVideos(courseId: string, batchId?: string): Promise<CourseVideoEntity[]> {
-    const filter: Record<string, unknown> = { courseId };
-    if (batchId) filter.batchId = batchId;
-    return await this.router.find<CourseVideoEntity>(
+    const all = await this.router.find<CourseVideoEntity>(
       "course_videos",
-      filter,
+      { courseId },
       { sort: { weekNumber: "asc" } },
       "schools"
     );
+    if (!batchId) return all;
+    return all.filter((v) => !v.batchId || v.batchId === batchId);
   }
 
-  async getCourseVideoByWeek(courseId: string, weekNumber: number): Promise<CourseVideoEntity | null> {
+  async getCourseVideoByWeek(
+    courseId: string,
+    weekNumber: number,
+    batchId?: string
+  ): Promise<CourseVideoEntity | null> {
     const videos = await this.router.find<CourseVideoEntity>(
       "course_videos",
       { courseId, weekNumber: Number(weekNumber) },
-      { limit: 1 },
+      undefined,
       "schools"
     );
-    return videos[0] || null;
+    if (videos.length === 0) return null;
+    if (batchId) {
+      const batchMatch = videos.find((v) => v.batchId === batchId);
+      if (batchMatch) return batchMatch;
+    }
+    const courseWideMatch = videos.find((v) => !v.batchId);
+    return courseWideMatch || videos[0] || null;
   }
 }
