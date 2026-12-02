@@ -778,17 +778,23 @@ export class PreSchemaCommerceRepository implements ICommerceRepository {
       batch = await this.router.get<CohortBatchEntity>("batches", batchId, "schools");
     }
 
-    const videos = await this.router.find<CourseVideoEntity>(
+    const allCourseVideos = await this.router.find<CourseVideoEntity>(
       "course_videos",
-      batchId ? { courseId, batchId } : { courseId },
+      { courseId },
       { sort: { weekNumber: "asc" } },
       "schools"
     );
+    const videos = batchId
+      ? allCourseVideos.filter((v) => !v.batchId || v.batchId === batchId)
+      : allCourseVideos;
 
-    // Merge real videos into weeklyPlan
+    // Merge real videos into weeklyPlan (batch-specific takes precedence over course-wide)
     const basePlan = course?.weeklyPlan || [];
     const mergedPlan: CourseWeeklyPlanItem[] = basePlan.map((wp) => {
-      const matchingVideo = videos.find((v) => v.weekNumber === wp.week);
+      const matchingVideo =
+        (batchId ? videos.find((v) => v.weekNumber === wp.week && v.batchId === batchId) : undefined) ||
+        videos.find((v) => v.weekNumber === wp.week && !v.batchId) ||
+        videos.find((v) => v.weekNumber === wp.week);
       return {
         ...wp,
         videoUrl: matchingVideo?.videoUrl || wp.videoUrl,

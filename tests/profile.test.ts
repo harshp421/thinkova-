@@ -1,10 +1,43 @@
-import { describe, it, expect } from "vitest";
+import { describe, it, expect, beforeEach } from "vitest";
 import { GET as getDeviceSpecimen, POST as postDeviceSpecimen } from "../src/app/api/profile/device-specimen/route";
 import { NextRequest } from "next/server";
+import { createTestSession } from "./fixtures";
+import { SESSION_COOKIE_NAME } from "../src/lib/auth-session";
 
 describe("Profile and Device Specimen Handshake API", () => {
+  let sessionCookie = "";
+
+  beforeEach(async () => {
+    const token = await createTestSession({
+      userId: "usr_parent_profile_1",
+      email: "parent.profile@thinkova.ai",
+      username: "parent_profile",
+      fullName: "Parent Profile",
+      role: "PARENT",
+    });
+    sessionCookie = `${SESSION_COOKIE_NAME}=${token}`;
+  });
+
+  it("0. Rejects unauthenticated GET and POST requests to /api/profile/device-specimen with 401", async () => {
+    const unauthGet = await getDeviceSpecimen(
+      new NextRequest("http://localhost:3000/api/profile/device-specimen?studentId=aarav")
+    );
+    expect(unauthGet.status).toBe(401);
+
+    const unauthPost = await postDeviceSpecimen(
+      new NextRequest("http://localhost:3000/api/profile/device-specimen", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "run_diagnostics", studentId: "aarav" }),
+      })
+    );
+    expect(unauthPost.status).toBe(401);
+  });
+
   it("1. GET /api/profile/device-specimen returns hardware specimen telemetry", async () => {
-    const req = new NextRequest("http://localhost:3000/api/profile/device-specimen?studentId=aarav");
+    const req = new NextRequest("http://localhost:3000/api/profile/device-specimen?studentId=aarav", {
+      headers: { Cookie: sessionCookie },
+    });
     const res = await getDeviceSpecimen(req);
     const data = await res.json();
 
@@ -31,7 +64,7 @@ describe("Profile and Device Specimen Handshake API", () => {
   it("2. POST /api/profile/device-specimen runs diagnostics handshake", async () => {
     const req = new NextRequest("http://localhost:3000/api/profile/device-specimen", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", Cookie: sessionCookie },
       body: JSON.stringify({
         action: "run_diagnostics",
         studentId: "aarav",
@@ -49,7 +82,7 @@ describe("Profile and Device Specimen Handshake API", () => {
   it("3. POST /api/profile/device-specimen tunes learner persona", async () => {
     const req = new NextRequest("http://localhost:3000/api/profile/device-specimen", {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
+      headers: { "Content-Type": "application/json", Cookie: sessionCookie },
       body: JSON.stringify({
         action: "tune_persona",
         studentId: "aarav",

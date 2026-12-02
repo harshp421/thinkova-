@@ -14,7 +14,9 @@ function SignUpForm() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const prefilledEmail = searchParams?.get("email") || "";
-  const redirect = safeAuthRedirect(searchParams.get("redirectTo"));
+  const redirect = safeAuthRedirect(
+    searchParams.get("redirectTo") || searchParams.get("redirect")
+  );
   const { signup } = useAuth();
 
   const [fullName, setFullName] = useState("");

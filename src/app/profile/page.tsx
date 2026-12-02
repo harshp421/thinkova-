@@ -677,7 +677,7 @@ export default function ProfilePage() {
                     Certificates
                   </h3>
                   <Link
-                    href="/learning/aarav?tab=progress"
+                    href={activeStudent?.id ? `/learning/${activeStudent.id}?tab=progress` : "/learning"}
                     className="text-xs font-semibold text-[#FF6026] hover:underline"
                   >
                     See all
