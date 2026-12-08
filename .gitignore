@@ -1,3 +1,4 @@
+<<<<<<< HEAD
 node_modules
 .next
 out
@@ -18,3 +19,19 @@ temp_auto_push.bat
 temp_interactive_push.bat
 config.bat
 init
+=======
+node_modules
+.next
+out
+next-env.d.ts
+*.tsbuildinfo
+.env.*.local
+!.env.example
+.DS_Store
+.uploads
+branch_structure.json
+temp_auto_push.bat
+temp_interactive_push.bat
+config.bat
+init
+>>>>>>> 8efd6c50a838687184eaaa3b4c1fabf2952df0b3
