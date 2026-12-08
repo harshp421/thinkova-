@@ -1,0 +1,231 @@
+import { createHash } from "node:crypto";
+import { parseArgs } from "node:util";
+import nextEnv from "@next/env";
+import { MongoClient } from "mongodb";
+
+const { values } = parseArgs({
+  options: {
+    apply: { type: "boolean" },
+    "dashboard-only": { type: "boolean" },
+    "migrate-dashboard-records": { type: "boolean" },
+    "tutor-id": { type: "string" },
+    "batch-id": { type: "string" },
+    "course-id": { type: "string" },
+  },
+});
+nextEnv.loadEnvConfig(process.cwd());
+
+const schoolsUri = process.env.SCHOOLS_DATABASE_URL?.trim();
+const commerceUri = process.env.STUDENTS_COMMERCE_DATABASE_URL?.trim();
+const schemas = {
+  class_sessions: {
+    required: ["id", "batchId", "courseId", "tutorId", "title", "startsAt", "endsAt", "timezone", "meetingUrl", "status", "revision"],
+    properties: {
+      startsAt: { bsonType: "date" },
+      endsAt: { bsonType: "date" },
+      status: { enum: ["SCHEDULED", "ONGOING", "COMPLETED", "CANCELLED"] },
+      revision: { bsonType: "int", minimum: 1 },
+    },
+  },
+  batch_course_assignments: {
+    required: ["id", "batchId", "courseId", "status"],
+    properties: { status: { enum: ["ACTIVE", "INACTIVE"] } },
+  },
+  audit_events: {
+    required: ["id", "action", "actorUserId", "targetId", "occurredAt"],
+    properties: { occurredAt: { bsonType: "date" } },
+  },
+  class_recording_events: {
+    required: ["eventId", "classId", "actorUserId", "kind", "mimeType", "sizeBytes", "durationSeconds", "createdAt"],
+    properties: {
+      kind: { enum: ["recording.completed"] },
+      mimeType: { enum: ["video/mp4", "video/webm"] },
+      createdAt: { bsonType: "date" },
+    },
+  },
+};
+const indexes = [
+  ["tutors", { userId: 1 }, { name: "tutor_linked_user", unique: true, partialFilterExpression: { userId: { $type: "string" } } }],
+  ["batch_course_assignments", { batchId: 1, courseId: 1 }, { name: "class_assignment_scope", unique: true }],
+  ["class_sessions", { batchId: 1, courseId: 1, tutorId: 1, startsAt: -1, _id: -1 }, { name: "classes_by_assignment" }],
+  ["class_sessions", { tutorId: 1, startsAt: -1 }, { name: "classes_by_tutor" }],
+  ["audit_events", { targetId: 1, occurredAt: -1 }, { name: "audit_by_target" }],
+  ["class_recording_events", { nextAttemptAt: 1 }, { name: "recording_delivery_due", sparse: true }],
+  ["class_recording_events", { classId: 1, createdAt: -1 }, { name: "captures_by_class" }],
+];
+
+const dashboardClassCollections = new Set(["class_sessions", "class_recording_events"]);
+
+function stableId(prefix, ...parts) {
+  return prefix + createHash("sha256").update(JSON.stringify(parts)).digest("hex").slice(0, 32);
+}
+
+async function main() {
+  if (!schoolsUri || !commerceUri) throw new Error("Configure both domain-specific MongoDB URLs.");
+  const options = { serverSelectionTimeoutMS: 7000, connectTimeoutMS: 7000 };
+  const schoolsClient = new MongoClient(schoolsUri, options);
+  const commerceClient = new MongoClient(commerceUri, options);
+  try {
+    const schools = schoolsClient.db();
+    const dashboard = schoolsClient.db("thinkova_tutor_dashboard");
+    const commerce = commerceClient.db();
+    if (schools.databaseName !== "thinkova_schools" || commerce.databaseName !== "thinkova_commerce") {
+      throw new Error("Expected thinkova_schools and thinkova_commerce. Verify your target URI database names.");
+    }
+    await Promise.all([schools.command({ ping: 1 }), commerce.command({ ping: 1 })]);
+    if (values["dashboard-only"]) {
+      const legacyRows = Object.fromEntries(await Promise.all([...dashboardClassCollections].map(async name =>
+        [name, await schools.collection(name).countDocuments()],
+      )));
+      console.log(JSON.stringify({
+        mode: values.apply ? "apply" : "dry-run",
+        database: dashboard.databaseName,
+        collections: [...dashboardClassCollections, "class_attendance", "tutor_activity"],
+        legacyRows,
+      }, null, 2));
+      if (values.apply) {
+        await provisionDashboard(dashboard, commerce);
+        if (values["migrate-dashboard-records"]) await copyLegacyDashboardRecords(schools, dashboard);
+      }
+      return;
+    }
+    const list = new Set((await schools.listCollections({}, { nameOnly: true }).toArray()).map((item) => item.name));
+    const provisionAssignment = [values["tutor-id"], values["batch-id"], values["course-id"]];
+    if (provisionAssignment.some(Boolean) && !provisionAssignment.every((id) => /^[a-zA-Z0-9_-]{1,100}$/.test(id || ""))) {
+      throw new Error("Supply all three valid IDs for tutor, batch and course.");
+    }
+    let assignment;
+    if (provisionAssignment.every(Boolean)) {
+      const [tutorId, batchId, courseId] = provisionAssignment;
+      const [tutor, batch, course] = await Promise.all([
+        schools.collection("tutors").findOne({ id: tutorId, status: "ACTIVE" }),
+        schools.collection("batches").findOne({ id: batchId, tutorId }),
+        schools.collection("courses").findOne({ id: courseId, status: "ACTIVE" }),
+      ]);
+      if (!tutor || !batch || !course) throw new Error("The tutor, their assigned batch or the active course was not found.");
+      const email = typeof tutor.email === "string" ? tutor.email.trim().toLowerCase() : "";
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) throw new Error("The tutor profile requires a valid email.");
+      const users = await commerce.collection("users").find({ email }).collation({ locale: "en", strength: 2 }).limit(2).toArray();
+      if (users.length > 1 || (users[0] && users[0].role !== "TUTOR")) {
+        throw new Error("The tutor's email belongs to another or ambiguous account. Review that account before assigning access.");
+      }
+      const userId = users[0]?.id || stableId("usr_tutor_", email);
+      if (tutor.userId && tutor.userId !== userId) throw new Error("This tutor profile is already linked to another account.");
+      const existing = list.has("batch_course_assignments")
+        ? await schools.collection("batch_course_assignments").findOne({ batchId, courseId }) : null;
+      if (existing && existing.status !== "ACTIVE") throw new Error("Reactivate the existing assignment through the administrative process.");
+      if (await schools.collection("tutors").findOne({ userId, id: { $ne: tutorId } })) {
+        throw new Error("A different tutor profile already uses this account.");
+      }
+      assignment = { tutor, batchId, courseId, email, userId, existingUser: Boolean(users[0]) };
+    }
+    console.log(JSON.stringify({
+      mode: values.apply ? "apply" : "dry-run",
+      databases: [schools.databaseName, commerce.databaseName],
+      dashboardDatabase: dashboard.databaseName,
+      dashboardCollections: ["class_attendance", "tutor_activity"],
+      existingCollections: Object.keys(schemas).filter((name) => list.has(name)),
+      collectionsToCreate: Object.keys(schemas).filter((name) => !list.has(name)),
+      indexes: indexes.map(([, , spec]) => spec.name),
+      assignment: assignment ? { tutorId: assignment.tutor.id, batchId: assignment.batchId, courseId: assignment.courseId, createUser: !assignment.existingUser } : null,
+    }, null, 2));
+    if (!values.apply) return;
+    await provisionDashboard(dashboard, commerce);
+    for (const [name, schema] of Object.entries(schemas).filter(([name]) => !dashboardClassCollections.has(name))) {
+      if (!list.has(name)) {
+        try {
+          await schools.createCollection(name, { validator: { $jsonSchema: { bsonType: "object", ...schema } } });
+        } catch (error) {
+          if (error.code !== 48) throw error;
+        }
+      }
+    }
+    for (const [collection, key, spec] of indexes.filter(([name]) => !dashboardClassCollections.has(name))) {
+      await schools.collection(collection).createIndex(key, spec);
+    }
+    if (assignment) {
+      const { tutor, email, userId, batchId, courseId } = assignment;
+      if (!assignment.existingUser) {
+        const now = new Date();
+        await commerce.collection("users").updateOne(
+          { _id: userId },
+          { $setOnInsert: {
+            id: userId, email, fullName: tutor.fullName, username: userId,
+            role: "TUTOR", isEmailVerified: false, isPhoneVerified: false, consentTimestamp: now, createdAt: now,
+          } },
+          { upsert: true },
+        );
+      }
+      const user = await commerce.collection("users").findOne(
+        { id: userId, role: "TUTOR", email },
+        { collation: { locale: "en", strength: 2 } },
+      );
+      if (!user) throw new Error("The tutor login account could not be verified.");
+      const linked = await schools.collection("tutors").updateOne(
+        { id: tutor.id, status: "ACTIVE", $or: [{ userId: { $exists: false } }, { userId: null }, { userId }] },
+        { $set: { userId } },
+      );
+      if (!linked.matchedCount) throw new Error("Tutor profile changed. Rerun dry-run.");
+      const now = new Date();
+      const id = stableId("class_scope_", batchId, courseId);
+      await schools.collection("batch_course_assignments").updateOne(
+        { batchId, courseId },
+        { $setOnInsert: { _id: id, id, batchId, courseId, status: "ACTIVE", createdAt: now, updatedAt: now } },
+        { upsert: true },
+      );
+      console.log("Tutor account and assignment verified. The tutor can use the existing verified password setup flow.");
+    }
+    console.log("Class scheduling schema and indexes verified.");
+  } finally {
+    await Promise.all([schoolsClient.close(), commerceClient.close()]);
+  }
+}
+
+async function copyLegacyDashboardRecords(schools, dashboard) {
+  // Run with legacy writers stopped. Keep source documents and preserve newer destination state.
+  for (const name of dashboardClassCollections) {
+    let copied = 0;
+    for await (const { _id, ...fields } of schools.collection(name).find()) {
+      const result = await dashboard.collection(name).updateOne({ _id }, { $setOnInsert: fields }, { upsert: true });
+      copied += result.upsertedCount;
+    }
+    console.log(name + ": copied " + copied);
+  }
+  await dashboard.collection("class_recording_events").updateMany(
+    { reportedAt: { $exists: false }, nextAttemptAt: { $exists: false } },
+    { $set: { nextAttemptAt: new Date() } },
+  );
+}
+
+async function provisionDashboard(dashboard, commerce) {
+  for (const name of dashboardClassCollections) {
+    try {
+      await dashboard.createCollection(name, { validator: { $jsonSchema: { bsonType: "object", ...schemas[name] } } });
+    } catch (error) {
+      if (error.code !== 48) throw error;
+    }
+  }
+  const verified = await Promise.all([
+    ...indexes.filter(([name]) => dashboardClassCollections.has(name)).map(([name, key, spec]) =>
+      dashboard.collection(name).createIndex(key, spec)),
+    dashboard.collection("class_attendance").createIndex(
+      { tutorId: 1, batchId: 1, courseId: 1, classId: 1, studentId: 1 },
+      { name: "attendance_by_class", unique: true },
+    ),
+    dashboard.collection("tutor_activity").createIndex({ day: 1, tutorId: 1 }, { name: "activity_by_day" }),
+    commerce.collection("enrollments").createIndex(
+      { cohortBatchId: 1, courseId: 1, status: 1, studentId: 1 },
+      { name: "enrollment_by_class_scope" },
+    ),
+  ]);
+  console.log("Verified indexes:", verified.join(", "));
+}
+
+main().catch((error) => {
+  if (error.name.startsWith("Mongo")) {
+    console.error("MongoDB setup failed:", error.name, error.codeName || error.code || "");
+  } else {
+    console.error(error.message);
+  }
+  process.exitCode = 1;
+});

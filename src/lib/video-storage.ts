@@ -114,7 +114,7 @@ export function validateVideoUploadInput(input: {
     };
   }
 
-  if (input.sizeBytes <= 0) {
+  if (!Number.isSafeInteger(input.sizeBytes) || input.sizeBytes <= 0) {
     return { ok: false, error: "Uploaded video file is empty." };
   }
 
@@ -135,6 +135,9 @@ export function validateVideoUploadInput(input: {
 export function isValidVideoUrl(url: string): boolean {
   const trimmed = url.trim();
   if (!trimmed) return false;
+  if (trimmed.startsWith("/api/learning/videos/blob/")) {
+    return /^\/api\/learning\/videos\/blob\/[a-f0-9-]{36}$/.test(trimmed);
+  }
   if (trimmed.startsWith("/api/learning/videos/stream/")) {
     const filename = trimmed.slice("/api/learning/videos/stream/".length);
     return /^[a-zA-Z0-9._-]+$/.test(filename) && !filename.includes("..");
@@ -209,14 +212,18 @@ function signAzureSharedKey(params: {
   return `SharedKey ${params.accountName}:${signature}`;
 }
 
-function generateBlobReadSas(config: AzureBlobConfig, blobName: string): string {
+export function generateBlobSas(
+  config: AzureBlobConfig,
+  blobName: string,
+  permissions = "r",
+  expiresAt = new Date(Date.now() + 2 * 60 * 60 * 1000)
+): string {
   const now = new Date();
   const start = new Date(now.getTime() - 5 * 60 * 1000).toISOString().replace(/\.\d{3}Z$/, "Z");
-  const expiry = new Date(now.getTime() + 365 * 24 * 60 * 60 * 1000)
+  const expiry = expiresAt
     .toISOString()
     .replace(/\.\d{3}Z$/, "Z");
   const version = "2021-12-02";
-  const permissions = "r";
   const canonicalizedResource = `/blob/${config.accountName}/${config.containerName}/${blobName}`;
 
   const stringToSign = [
@@ -256,7 +263,7 @@ function generateBlobReadSas(config: AzureBlobConfig, blobName: string): string 
   return `https://${config.accountName}.blob.${config.endpointSuffix}/${config.containerName}/${blobName}?${query.toString()}`;
 }
 
-async function uploadToAzureBlob(
+export async function uploadToAzureBlob(
   config: AzureBlobConfig,
   blobName: string,
   buffer: Buffer,
@@ -327,7 +334,35 @@ async function uploadToAzureBlob(
   if (config.isPublicContainer) {
     return `${baseUrl}/${blobName}`;
   }
-  return generateBlobReadSas(config, blobName);
+  return generateBlobSas(config, blobName);
+}
+
+export async function getAzureVideoProperties(config: AzureBlobConfig, blobName: string) {
+  const headers = {
+    "x-ms-date": new Date().toUTCString(),
+    "x-ms-version": "2021-12-02",
+  };
+  const authorization = signAzureSharedKey({
+    method: "HEAD",
+    accountName: config.accountName,
+    accountKey: config.accountKey,
+    canonicalizedResource: `/${config.accountName}/${config.containerName}/${blobName}`,
+    headers,
+  });
+  const url = `https://${config.accountName}.blob.${config.endpointSuffix}/${config.containerName}/${blobName}`;
+  const response = await fetch(url, {
+    method: "HEAD",
+    headers: { ...headers, Authorization: authorization },
+    cache: "no-store",
+    signal: AbortSignal.timeout(15_000),
+  });
+  if (response.status === 404) return null;
+  if (!response.ok) throw new Error("Azure video verification failed. Check storage credentials and connectivity.");
+  return {
+    sizeBytes: Number(response.headers.get("content-length")),
+    contentType: response.headers.get("content-type"),
+    etag: response.headers.get("etag"),
+  };
 }
 
 export async function storeLessonVideoFile(params: {

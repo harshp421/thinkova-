@@ -5,6 +5,7 @@ import type {
   CourseEntity,
   TrackEntity,
   CourseVideoEntity,
+  VideoUploadEntity,
 } from "../types";
 import { PreSchemaValidator } from "../schema/validator";
 import { dbRouter, type DatabaseRouter } from "../router/db-router";
@@ -36,6 +37,8 @@ export interface ISchoolsRepository {
   upsertCourseVideo(video: CourseVideoEntity): Promise<void>;
   getCourseVideos(courseId: string, batchId?: string): Promise<CourseVideoEntity[]>;
   getCourseVideoByWeek(courseId: string, weekNumber: number, batchId?: string): Promise<CourseVideoEntity | null>;
+  getVideoUpload(id: string): Promise<VideoUploadEntity | null>;
+  upsertVideoUpload(upload: VideoUploadEntity): Promise<void>;
 }
 
 /**
@@ -105,11 +108,7 @@ export class PreSchemaSchoolsRepository implements ISchoolsRepository {
   }
 
   async listBatchesByTutorId(tutorId: string): Promise<CohortBatchEntity[]> {
-    const batches = await this.router.find<CohortBatchEntity>("batches", { tutorId }, undefined, "schools");
-    if (batches.length > 0) return batches;
-    const all = await this.listAllBatches();
-    const matched = all.filter((b) => b.tutorId === tutorId);
-    return matched.length > 0 ? matched : all;
+    return this.router.find<CohortBatchEntity>("batches", { tutorId }, undefined, "schools");
   }
 
   async listAllBatches(): Promise<CohortBatchEntity[]> {
@@ -175,7 +174,7 @@ export class PreSchemaSchoolsRepository implements ISchoolsRepository {
 
     // Synchronize videoUrl into thinkova_schools.courses weeklyPlan
     const course = await this.getCourseById(video.courseId);
-    if (course && course.weeklyPlan) {
+    if (course && course.weeklyPlan && !video.batchId) {
       const updatedPlan = course.weeklyPlan.map((wp) =>
         wp.week === video.weekNumber
           ? {
@@ -219,6 +218,14 @@ export class PreSchemaSchoolsRepository implements ISchoolsRepository {
       if (batchMatch) return batchMatch;
     }
     const courseWideMatch = videos.find((v) => !v.batchId);
-    return courseWideMatch || videos[0] || null;
+    return courseWideMatch || null;
+  }
+
+  async getVideoUpload(id: string): Promise<VideoUploadEntity | null> {
+    return this.router.get<VideoUploadEntity>("video_uploads", id, "schools");
+  }
+
+  async upsertVideoUpload(upload: VideoUploadEntity): Promise<void> {
+    await this.router.upsert("video_uploads", upload, "schools");
   }
 }

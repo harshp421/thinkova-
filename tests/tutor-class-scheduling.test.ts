@@ -1,0 +1,191 @@
+import { tutorDashboardDb } from "../backend/database/tutor-dashboard";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { NextRequest } from "next/server";
+import { randomUUID } from "node:crypto";
+import { MongoDatabaseDriver } from "../backend/database/drivers/mongo-driver";
+import { dbRouter } from "../backend/database/router/db-router";
+import { hashPassword } from "../backend/auth/crypto";
+import { POST as login } from "../src/app/api/auth/login/route";
+import { GET as list, POST as create } from "../src/app/api/tutor/class-sessions/route";
+import { PATCH as update } from "../src/app/api/tutor/class-sessions/[classId]/route";
+import { GET as history, POST as capture } from "../src/app/api/tutor/class-sessions/[classId]/capture/route";
+import { GET as tutorBatches } from "../src/app/api/tutor/batches/route";
+import { GET as attendance, PATCH as mark } from "../src/app/api/tutor/class-sessions/[classId]/attendance/route";
+import { GET as studentClasses, POST as join } from "../src/app/api/learning/class-sessions/route";
+import { createSessionToken, SESSION_COOKIE_NAME } from "../src/lib/auth-session";
+import { meetingLink } from "../src/lib/class-session-schema";
+
+describe("Meeting link policy", () => {
+  it("accepts common provider links and configured custom hosts", () => {
+    const examples = [
+      ["https://meet.google.com/abc-defg-hij", "Google Meet"],
+      ["https://us02web.zoom.us/j/123456789?pwd=join-code", "Zoom"],
+      ["https://teams.microsoft.com/l/meetup-join/meeting-code/0", "Microsoft Teams"],
+      ["https://example.webex.com/meet/classroom", "Webex"],
+      ["https://meet.jit.si/ThinkOvaDemo", "Jitsi"],
+      ["https://meeting-school.example/room", "Other meeting"],
+    ];
+    for (const [url, provider] of examples) {
+      expect(meetingLink(url!, "meeting-school.example")?.provider).toBe(provider);
+    }
+  });
+
+  it("rejects deceptive hosts, unsupported paths and credentials", () => {
+    for (const url of [
+      "https://meet.google.com.example/abc-defg-hij",
+      "https://zoom.us@redirect.example/j/123456789",
+      "https://meet.google.com/landing",
+      "http://meet.google.com/abc-defg-hij",
+      "https://meeting-school.example.evil.test/class",
+      "https://meet.google.com:444/abc-defg-hij",
+    ]) {
+      expect(meetingLink(url, "meeting-school.example")).toBeNull();
+    }
+  });
+});
+
+const disposableUri = process.env.THINKOVA_CLASS_TEST_MONGO_URI;
+if (disposableUri && !/^mongodb:\/\/127\.0\.0\.1:\d+\/thinkova_class_test\?directConnection=true$/.test(disposableUri)) {
+  throw new Error("Class integration tests require a dedicated loopback test database.");
+}
+
+describe.skipIf(!disposableUri)("Tutor scheduling with a MongoDB replica set", () => {
+  let driver: MongoDatabaseDriver;
+  let commerce: MongoDatabaseDriver;
+  let credentials: string;
+  const unique = randomUUID();
+  const user = {
+    id: `user_${unique}`, fullName: "Fixture Tutor", username: "fixture-tutor",
+    email: `${unique}@example.test`, role: "TUTOR", passwordHash: hashPassword("fixture-password-123"),
+  };
+  const batchId = `batch_${unique}`;
+  const courseId = `course_${unique}`;
+  const tutorId = `tutor_${unique}`;
+  const body = {
+    batchId, courseId, weekNumber: 2, title: "Robotics Lab",
+    startsAt: "2030-12-10T12:30:00Z", endsAt: "2030-12-10T13:30:00Z",
+    timezone: "Asia/Kolkata", meetingUrl: "https://meet.google.com/abc-defg-hij", prepNotes: "Bring questions.",
+  };
+  function req(method: string, url: string, payload?: object, authenticated = true, origin?: string) {
+    return new NextRequest(`https://thinkova.test${url}`, {
+      method,
+      body: payload && JSON.stringify(payload),
+      headers: {
+        "Content-Type": "application/json",
+        ...(authenticated ? { cookie: credentials } : {}),
+        ...(origin ? { origin } : {}),
+      },
+    });
+  }
+
+  beforeAll(async () => {
+    driver = new MongoDatabaseDriver(disposableUri!);
+    commerce = new MongoDatabaseDriver(disposableUri!.replace("/thinkova_class_test?", "/thinkova_class_commerce_test?"));
+    dbRouter.registerDriver("class_integration_test", driver);
+    dbRouter.registerDriver("class_commerce_test", commerce);
+    dbRouter.setDomainRoute("schools", "class_integration_test");
+    dbRouter.setDomainRoute("commerce", "class_commerce_test");
+    await commerce.withDatabase(db => db.collection("users").insertOne(user));
+    await driver.withDatabase(async (db) => {
+      await db.collection("tutors").insertOne({ id: tutorId, userId: user.id, status: "ACTIVE" });
+      await db.collection("batches").insertOne({ id: batchId, tutorId, batchCode: "CLASS-TEST" });
+      await db.collection("courses").insertOne({ id: courseId, status: "ACTIVE", title: "Robotics" });
+      await db.collection("batch_course_assignments").insertOne({ batchId, courseId, status: "ACTIVE" });
+    });
+    const reply = await login(req("POST", "/api/auth/login", { email: user.email, password: "fixture-password-123" }, false));
+    expect(reply.status).toBe(200);
+    expect((await reply.json()).redirectTo).toBe("/tutor");
+    expect(reply.headers.get("set-cookie")).toContain("thinkova_session=");
+    credentials = reply.headers.get("set-cookie")!.split(";")[0]!;
+  });
+
+  afterAll(async () => { await Promise.all([driver?.disconnect(), commerce?.disconnect()]); });
+
+  it("creates and edits an assigned class, enforces revisions, and stores one completion event", async () => {
+    const base = "/api/tutor/class-sessions";
+    expect((await create(req("POST", base, body, false))).status).toBe(401);
+    expect((await create(req("POST", base, body, true, "https://elsewhere.test"))).status).toBe(403);
+    expect((await create(req("POST", base, { ...body, courseId: "unassigned-course" }))).status).toBe(404);
+    expect((await create(req("POST", base, { ...body, endsAt: body.startsAt }))).status).toBe(400);
+    const created = await create(req("POST", base, {
+      ...body, startsAt: new Date(Date.now() - 60_000).toISOString(),
+      endsAt: new Date(Date.now() + 600_000).toISOString(),
+    }));
+    expect(created.status).toBe(201);
+    const data = await created.json();
+    const id = data.class.id as string;
+    const params = { params: Promise.resolve({ classId: id }) };
+    const classPath = `${base}/${id}`;
+    const listing = await list(req("GET", base));
+    expect(await listing.json()).toMatchObject({ classes: [{ id, revision: 1, status: "SCHEDULED" }] });
+    const editable = {
+      weekNumber: body.weekNumber, timezone: body.timezone, prepNotes: body.prepNotes,
+      startsAt: data.class.startsAt, endsAt: data.class.endsAt,
+      meetingUrl: "https://meet.google.com/def-ghij-klm",
+    };
+    const edits = await Promise.all([
+      update(req("PATCH", classPath, { ...editable, action: "edit", expectedRevision: 1, title: "Revised class" }), params),
+      update(req("PATCH", classPath, { ...editable, action: "edit", expectedRevision: 1, title: "Other edit" }), params),
+    ]);
+    expect(edits.map((res) => res.status).sort()).toEqual([200, 409]);
+    expect((await update(req("PATCH", classPath, { action: "status", status: "COMPLETED", expectedRevision: 2 }), params)).status).toBe(409);
+    expect((await update(req("PATCH", classPath, { action: "status", status: "ONGOING", expectedRevision: 2 }), params)).status).toBe(200);
+    const parent = { userId: `parent_${unique}`, email: `parent-${unique}@example.test`, fullName: "Fixture Parent", username: "parent", role: "PARENT" as const };
+    const studentId = `student_${unique}`;
+    const enrollmentId = `enrollment_${unique}`;
+    await commerce.withDatabase(async db => {
+      await db.collection("users").insertOne({ ...parent, id: parent.userId });
+      await db.collection("students").insertOne({ id: studentId, parentUserId: parent.userId, fullName: "Fixture Learner" });
+      await db.collection("enrollments").insertOne({ id: enrollmentId, studentId, courseId, cohortBatchId: batchId, status: "ENROLLED" });
+    });
+    const parentToken = await createSessionToken(parent);
+    const studentRequest = (method: string, targetStudent = studentId) => new NextRequest(
+      "https://thinkova.test/api/learning/class-sessions?studentId=" + targetStudent, {
+        method, headers: { cookie: `${SESSION_COOKIE_NAME}=${parentToken}`, "content-type": "application/json" },
+        body: method === "POST" ? JSON.stringify({ studentId: targetStudent, classId: id }) : undefined,
+      },
+    );
+    const studentListing = await (await studentClasses(studentRequest("GET"))).json();
+    expect(studentListing).toMatchObject({ classes: [{ id }] });
+    expect(studentListing.classes[0]).not.toHaveProperty("meetingUrl");
+    expect((await join(studentRequest("POST", "another-student"))).status).toBe(404);
+    for (const mismatch of [{ courseId: "wrong-course" }, { cohortBatchId: "wrong-batch" }, { status: "PENDING_PAYMENT" }]) {
+      await commerce.withDatabase(db => db.collection("enrollments").updateOne(
+        { id: enrollmentId }, { $set: { courseId, cohortBatchId: batchId, status: "ENROLLED", ...mismatch } },
+      ));
+      expect(await (await studentClasses(studentRequest("GET"))).json()).toMatchObject({ classes: [] });
+      expect((await join(studentRequest("POST"))).status).toBe(404);
+    }
+    await commerce.withDatabase(db => db.collection("enrollments").updateOne({ id: enrollmentId }, { $set: { status: "ENROLLED" } }));
+    const joined = await Promise.all([join(studentRequest("POST")), join(studentRequest("POST"))]);
+    expect(joined.map(result => result.status)).toEqual([200, 200]);
+    for (const result of joined) expect(await result.json()).toMatchObject({ joinUrl: editable.meetingUrl });
+    const attendancePath = classPath + "/attendance";
+    expect(await (await attendance(req("GET", attendancePath), params)).json()).toMatchObject({ registered: 1, linkOpened: 1, present: 0 });
+    expect((await mark(req("PATCH", attendancePath, { studentId, status: "PRESENT" }), params)).status).toBe(200);
+    expect(await (await attendance(req("GET", attendancePath), params)).json()).toMatchObject({ registered: 1, linkOpened: 1, present: 1 });
+    expect((await update(req("PATCH", classPath, { action: "status", status: "COMPLETED", expectedRevision: 3 }), params)).status).toBe(200);
+    const recorded = { eventId: randomUUID(), mimeType: "video/webm", sizeBytes: 7000, durationSeconds: 12 };
+    for (const event of [recorded, recorded]) {
+      expect((await capture(req("POST", `${classPath}/capture`, event), params)).status).toBe(200);
+    }
+    expect((await capture(req("POST", `${classPath}/capture`, { ...recorded, sizeBytes: 7001 }), params)).status).toBe(409);
+    const historyPath = `${classPath}/capture`;
+    expect((await history(req("GET", historyPath, undefined, false), params)).status).toBe(401);
+    const result = await history(req("GET", historyPath), params);
+    expect(result.status).toBe(200);
+    expect(await result.json()).toEqual({ success: true, hasMore: false, recordings: [
+      { ...recorded, delivery: "queued", createdAt: expect.any(String) },
+    ] });
+    expect((await tutorBatches(req("GET", "/api/tutor/batches?batchId=unassigned"))).status).toBe(404);
+    const batchResponse = await tutorBatches(req("GET", "/api/tutor/batches?batchId=" + batchId));
+    expect(await batchResponse.json()).toMatchObject({ success: true, activeBatch: { id: batchId } });
+    await driver.withDatabase(async (db) => {
+      expect(await tutorDashboardDb(db).collection("class_recording_events").countDocuments({ classId: id })).toBe(1);
+      expect(await db.collection("audit_events").countDocuments({ targetId: id })).toBe(4);
+      await db.collection("tutors").updateOne({ id: tutorId }, { $set: { status: "INACTIVE" } });
+    });
+    expect((await list(req("GET", base))).status).toBe(403);
+    expect((await history(req("GET", historyPath), params)).status).toBe(403);
+  });
+});

@@ -1,0 +1,106 @@
+{
+  "id": "ThinkOvaCapture1",
+  "name": "ThinkOva recording completion",
+  "active": false,
+  "nodes": [
+    {
+      "id": "recording-webhook",
+      "name": "Recording completion",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        0,
+        0
+      ],
+      "webhookId": "25bfd98d-338b-4da9-bcc9-b8c8954f2aa5",
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "thinkova-recording-completed",
+        "authentication": "headerAuth",
+        "responseMode": "lastNode",
+        "options": {
+          "responseData": "firstEntryJson"
+        }
+      }
+    },
+    {
+      "id": "manual",
+      "name": "Manual test",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        200
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "capture-fixture",
+      "name": "Sample events",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        220,
+        200
+      ],
+      "parameters": {
+        "jsCode": "const event = {kind:'recording.completed',eventId:'211a04bf-0488-460b-aef2-b7714da610c9',\n  classId:'fixture_class',mimeType:'video/webm',sizeBytes:1048576,durationSeconds:45};\nreturn [{json:event},{json:event},{json:{...event,mimeType:'text/html'}}];"
+      }
+    },
+    {
+      "id": "validate-capture",
+      "name": "Validate recording event",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        450,
+        0
+      ],
+      "parameters": {
+        "jsCode": "const seen = new Set();\nreturn $input.all().map(({json}) => {\n  const e = json.body ?? json;\n  const valid = e.kind === 'recording.completed' &&\n    typeof e.eventId === 'string' && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(e.eventId) &&\n    typeof e.classId === 'string' && /^[a-zA-Z0-9_-]{1,100}$/.test(e.classId) &&\n    ['video/mp4', 'video/webm'].includes(e.mimeType) &&\n    Number.isInteger(e.sizeBytes) && e.sizeBytes > 0 && e.sizeBytes <= 510 * 1024 * 1024 &&\n    Number.isInteger(e.durationSeconds) && e.durationSeconds >= 0 && e.durationSeconds <= 14400;\n  if (!valid) return {json:{status:'rejected',reason:'invalid_recording_event'}};\n  if (seen.has(e.eventId)) return {json:{status:'duplicate',eventId:e.eventId}};\n  seen.add(e.eventId);\n  return {json:{status:'ready_for_editing',eventId:e.eventId,classId:e.classId,\n    mimeType:e.mimeType,sizeBytes:e.sizeBytes,durationSeconds:e.durationSeconds}};\n});"
+      }
+    }
+  ],
+  "connections": {
+    "Recording completion": {
+      "main": [
+        [
+          {
+            "node": "Validate recording event",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Manual test": {
+      "main": [
+        [
+          {
+            "node": "Sample events",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sample events": {
+      "main": [
+        [
+          {
+            "node": "Validate recording event",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "saveDataErrorExecution": "none",
+    "saveDataSuccessExecution": "none",
+    "saveManualExecutions": true
+  },
+  "pinData": {}
+}

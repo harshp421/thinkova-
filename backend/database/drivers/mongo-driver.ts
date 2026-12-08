@@ -23,6 +23,10 @@ export class MongoDatabaseDriver implements IDatabaseDriver {
 
   private transactionSession = new AsyncLocalStorage<ClientSession>();
 
+  public async withDatabase<T>(operation: (db: Db, session?: ClientSession) => Promise<T>): Promise<T> {
+    return operation(await this.getDb(), this.transactionSession.getStore());
+  }
+
   public async transaction<T>(operation: () => Promise<T>): Promise<T> {
     await this.getDb();
     const session = this.client!.startSession();

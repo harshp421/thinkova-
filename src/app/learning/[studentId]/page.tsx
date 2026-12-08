@@ -409,6 +409,7 @@ export default function MyLearningPage() {
                   {/* Subtab 2: Live Classes View */}
                   {courseSubTab === "live" && (
                     <LiveClassesSection
+                      studentId={studentId}
                       beforeJoinList={beforeJoinList}
                       onToggleBeforeJoin={handleToggleBeforeJoin}
                       onOpenRecording={handleOpenRecording}

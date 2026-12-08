@@ -1,32 +1,25 @@
 "use client";
 
 import React, { useState, useEffect, useCallback } from "react";
-import Link from "next/link";
+import { TutorWorkspace, type TutorSection } from "@/components/tutor/TutorWorkspace";
 import {
   Check,
   Star,
-  User,
-  Clock,
-  Calendar,
   Award,
   AlertCircle,
-  MessageSquare,
   Send,
   ShieldCheck,
-  Layers,
-  ChevronRight,
-  Sparkles,
-  School,
   ExternalLink,
   RefreshCw,
-  Video,
   Upload,
   Cloud,
   FileVideo,
 } from "lucide-react";
-import { Logo } from "@/components/ui/Logo";
+
 import { useAuth } from "@/lib/auth-context";
 import { cn } from "@/lib/utils";
+import { uploadTutorVideo } from "@/lib/upload-video-client";
+import { TutorClassesPanel } from "@/components/tutor/TutorClassesPanel";
 
 interface TutorBatch {
   id: string;
@@ -58,6 +51,7 @@ interface RosterStudent {
     status: string;
     paymentPlan: string;
   };
+  progress?: { percent: number; title: string; milestones: string[] };
   parentName?: string;
   parentPhone?: string;
   parentEmail?: string;
@@ -97,17 +91,20 @@ interface TutorQuestion {
 }
 
 export default function TutorDashboardPage() {
-  const { user } = useAuth();
-  const [activeTab, setActiveTab] = useState<"roster" | "assessments" | "doubts" | "schedule" | "curriculum-videos">("roster");
+  const { user, logout } = useAuth();
+  const [activeTab, setActiveTab] = useState<TutorSection>("live-classes");
   const [isLoading, setIsLoading] = useState<boolean>(true);
-  const [tutorProfile, setTutorProfile] = useState<{ id: string; fullName: string; email: string } | null>(null);
+  const [tutorProfile, setTutorProfile] = useState<{ id: string; fullName: string; email: string; bio?: string; status: string } | null>(null);
+  const [dataError, setDataError] = useState("");
+  const [batches, setBatches] = useState<TutorBatch[]>([]);
+  const [batchId, setBatchId] = useState("");
   const [batch, setBatch] = useState<TutorBatch | null>(null);
   const [roster, setRoster] = useState<RosterStudent[]>([]);
   const [assessments, setAssessments] = useState<AssessmentRecord[]>([]);
   const [questions, setQuestions] = useState<TutorQuestion[]>([]);
   const [attendanceMap, setAttendanceMap] = useState<Record<string, "PRESENT" | "ABSENT">>({});
 
-  const displayTutorName = tutorProfile?.fullName || user?.fullName || user?.username || "Lead STEM Mentor";
+  const displayTutorName = tutorProfile?.fullName || user?.fullName || user?.username || "Tutor";
   const displayTutorInitials = displayTutorName
     .split(/\s+/)
     .filter(Boolean)
@@ -200,46 +197,18 @@ export default function TutorDashboardPage() {
   const handleVideoFileUpload = async (file: File, weekNumber: number) => {
     setIsUploadingFile(true);
     setUploadProgress(0);
+    setUploadVideoUrl("");
     setVideoStatusMessage(null);
     setUploadedFileName(file.name);
     detectBrowserVideoDuration(file);
 
     try {
-      const formData = new FormData();
-      formData.append("file", file);
-      formData.append("courseId", curriculumCourseId);
-      formData.append("weekNumber", String(weekNumber));
-      if (videoScope === "batch" && batch?.id) {
-        formData.append("batchId", batch.id);
-      }
-
-      const result = await new Promise<{
-        success: boolean;
-        videoUrl?: string;
-        storage?: "azure_blob" | "local_disk";
-        error?: string;
-      }>((resolve, reject) => {
-        const xhr = new XMLHttpRequest();
-        xhr.open("POST", "/api/tutor/videos/upload");
-        xhr.upload.onprogress = (evt) => {
-          if (evt.lengthComputable) {
-            setUploadProgress(Math.round((evt.loaded / evt.total) * 100));
-          }
-        };
-        xhr.onload = () => {
-          try {
-            const parsed = JSON.parse(xhr.responseText || "{}");
-            if (xhr.status >= 200 && xhr.status < 300 && parsed.success) {
-              resolve(parsed);
-            } else {
-              reject(new Error(parsed.error || `Upload failed (${xhr.status})`));
-            }
-          } catch {
-            reject(new Error(`Upload failed (${xhr.status})`));
-          }
-        };
-        xhr.onerror = () => reject(new Error("Network error while uploading video file."));
-        xhr.send(formData);
+      const result = await uploadTutorVideo({
+        file,
+        courseId: curriculumCourseId,
+        weekNumber,
+        batchId: videoScope === "batch" && batch?.id ? batch.id : undefined,
+        onProgress: setUploadProgress,
       });
 
       if (result.videoUrl) {
@@ -280,7 +249,7 @@ export default function TutorDashboardPage() {
         }),
       });
       const data = await res.json();
-      if (data.success) {
+      if (res.ok && data.success) {
         setVideoStatusMessage({
           text: `✓ Video for Level ${weekNumber} saved & synced in real time to enrolled students!`,
           type: "success",
@@ -316,48 +285,57 @@ export default function TutorDashboardPage() {
   const [replyTextMap, setReplyTextMap] = useState<Record<string, string>>({});
   const [isReplying, setIsReplying] = useState<string | null>(null);
 
-  const fetchTutorData = async () => {
-    setIsLoading(true);
-    try {
-      // 1. Fetch batches and roster from MongoDB Atlas
-      const res = await fetch("/api/tutor/batches");
-      const data = await res.json();
-
-      if (data.success) {
-        setTutorProfile(data.tutor || null);
-        setBatch(data.activeBatch);
-        setRoster(data.roster || []);
-        setAssessments(data.assessments || []);
-
-        // Initialize attendance map
-        const initialAttendance: Record<string, "PRESENT" | "ABSENT"> = {};
-        (data.roster || []).forEach((item: RosterStudent) => {
-          initialAttendance[item.student.id] = "PRESENT";
-        });
-        setAttendanceMap(initialAttendance);
-
-        if (data.roster?.length > 0 && !selectedStudentId) {
-          setSelectedStudentId(data.roster[0].student.id);
-          setProjectTitle(`${data.roster[0].student.fullName.split(" ")[0]}'s Working Rover Milestone`);
-        }
-      }
-
-      // 2. Fetch student doubts
-      const qRes = await fetch("/api/learning/tutor-question?all=true");
-      const qData = await qRes.json();
-      if (qData.success && Array.isArray(qData.questions)) {
-        setQuestions(qData.questions);
-      }
-    } catch (err) {
-      console.error("Failed to load tutor data:", err);
-    } finally {
-      setIsLoading(false);
-    }
-  };
-
   useEffect(() => {
-    fetchTutorData();
-  }, []);
+    const controller = new AbortController();
+    async function loadBatch() {
+      setIsLoading(true);
+      setDataError("");
+      try {
+        const url = "/api/tutor/batches" + (batchId ? "?batchId=" + encodeURIComponent(batchId) : "");
+        const res = await fetch(url, { cache: "no-store", signal: controller.signal });
+        const data = await res.json();
+        if (!res.ok || !data.success) throw new Error(data.error || "Could not load the assigned batch.");
+        if (controller.signal.aborted) return;
+        setTutorProfile(data.tutor ?? null);
+        setBatches(data.batches ?? []);
+        setBatch(data.activeBatch ?? null);
+        const learners: RosterStudent[] = data.roster ?? [];
+        setRoster(learners);
+        setAssessments(data.assessments ?? []);
+        setAttendanceMap(Object.fromEntries(learners.map(row => [row.student.id, "PRESENT" as const])));
+        setSelectedStudentId("");
+        setProjectTitle("");
+        setStatusMessage(null);
+      } catch (err) {
+        if (!controller.signal.aborted) {
+          setDataError(err instanceof Error ? err.message : "Could not load the batch.");
+          setBatch(null); setRoster([]); setAssessments([]); setTutorProfile(null);
+        }
+      } finally { if (!controller.signal.aborted) setIsLoading(false); }
+    }
+    void loadBatch();
+    return () => controller.abort();
+  }, [batchId]);
+
+  const [doubtError, setDoubtError] = useState("");
+  const [loadingDoubts, setLoadingDoubts] = useState(false);
+  useEffect(() => {
+    if (activeTab !== "doubts") return;
+    const controller = new AbortController();
+    async function loadQuestions() {
+      setLoadingDoubts(true); setDoubtError("");
+      try {
+        const res = await fetch("/api/learning/tutor-question?all=true", { signal: controller.signal, cache: "no-store" });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || "Could not load questions.");
+        if (!controller.signal.aborted) setQuestions(data.questions ?? []);
+      } catch (err) {
+        if (!controller.signal.aborted) setDoubtError(err instanceof Error ? err.message : "Could not load questions.");
+      } finally { if (!controller.signal.aborted) setLoadingDoubts(false); }
+    }
+    void loadQuestions();
+    return () => controller.abort();
+  }, [activeTab]);
 
   const toggleAttendance = (studentId: string) => {
     setAttendanceMap((prev) => ({
@@ -390,14 +368,14 @@ export default function TutorDashboardPage() {
 
   const handleSaveAssessment = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selectedStudentId) return;
+    if (!selectedStudentId || !batch || isLoading) return;
 
     setIsSubmittingAssessment(true);
     setStatusMessage(null);
 
     const payload = {
       studentId: selectedStudentId,
-      cohortBatchId: batch?.id || "batch_pune_campus_01",
+      cohortBatchId: batch.id,
       levelNumber,
       levelTitle,
       attendance: attendanceMap[selectedStudentId] || "PRESENT",
@@ -444,6 +422,7 @@ export default function TutorDashboardPage() {
     if (!text || text.trim().length === 0) return;
 
     setIsReplying(questionId);
+    setDoubtError("");
     try {
       const res = await fetch("/api/learning/tutor-question", {
         method: "POST",
@@ -463,187 +442,48 @@ export default function TutorDashboardPage() {
           prev.map((q) => (q.id === questionId ? data.question : q))
         );
         setReplyTextMap((prev) => ({ ...prev, [questionId]: "" }));
-      }
+      } else throw new Error(data.error || "Could not send this reply.");
     } catch (err) {
-      console.error("Failed to post tutor reply:", err);
+      setDoubtError(err instanceof Error ? err.message : "Could not send this reply.");
     } finally {
       setIsReplying(null);
     }
   };
 
+  const batchSection = ["roster", "assessments", "portfolios", "schedule"].includes(activeTab);
   return (
-    <div className="min-h-screen bg-[#F4F3EE] text-[#0B0C0F] font-sans">
-      {/* Top Navigation */}
-      <header className="sticky top-0 z-40 bg-white/95 backdrop-blur-md border-b border-[#E3E0D9] px-4 lg:px-8 py-3.5">
-        <div className="max-w-7xl mx-auto flex items-center justify-between">
-          <div className="flex items-center gap-4">
-            <Logo />
-            <div className="h-5 w-[1px] bg-stone-300 hidden sm:block" />
-            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-semibold bg-[#FF6026]/10 text-[#FF6026]">
-              <Sparkles className="w-3.5 h-3.5" />
-              Tutor Lab Portal
-            </span>
-          </div>
-
-          <div className="flex items-center gap-4">
-            <div className="hidden md:flex items-center gap-2.5 bg-[#F4F3EE] px-3.5 py-1.5 rounded-full border border-stone-200">
-              <div className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-              <span className="text-xs font-medium text-stone-700">
-                Connected to MongoDB Atlas
-              </span>
-            </div>
-
-            <div className="flex items-center gap-2.5">
-              <div className="w-8 h-8 rounded-full bg-[#0B0C0F] text-white flex items-center justify-center font-bold text-xs">
-                {displayTutorInitials}
-              </div>
-              <div className="hidden sm:block text-left">
-                <p className="text-xs font-bold leading-none">{displayTutorName}</p>
-                <p className="text-[11px] text-stone-500 leading-tight">Lead STEM Mentor</p>
-              </div>
-            </div>
-
-            <Link
-              href="/who-is-learning"
-              className="text-xs font-semibold text-stone-600 hover:text-stone-900 border border-stone-300 px-3 py-1.5 rounded-lg hover:bg-stone-50 transition"
-            >
-              Exit to Student View
-            </Link>
-          </div>
-        </div>
-      </header>
-
-      {/* Main Container */}
-      <main className="max-w-7xl mx-auto px-4 lg:px-8 py-8 space-y-8">
-        {/* Batch Overview Banner */}
-        <section className="bg-white rounded-2xl border border-[#E3E0D9] p-6 lg:p-8 shadow-sm">
-          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6">
-            <div className="space-y-2">
-              <div className="flex flex-wrap items-center gap-2.5">
-                <span className="px-2.5 py-1 rounded-md text-xs font-bold bg-[#0B0C0F] text-white uppercase tracking-wider">
-                  {batch?.batchCode || "BATCH-PUNE-01"}
-                </span>
-                <span className="text-xs font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 rounded-full">
-                  ● Active In-School Batch
-                </span>
-                <span className="text-xs text-stone-500">
-                  Grades 5, 6, 7, 8
-                </span>
-              </div>
-              <h1 className="text-2xl lg:text-3xl font-extrabold tracking-tight">
-                {batch?.schoolName || "The Banyan Grove School (Pune Campus)"}
-              </h1>
-              <p className="text-sm text-stone-600 flex flex-wrap items-center gap-4 pt-1">
-                <span className="flex items-center gap-1.5">
-                  <School className="w-4 h-4 text-stone-400" />
-                  {batch?.labRoom || "Innovation & Robotics Lab 2"}
-                </span>
-                <span className="flex items-center gap-1.5">
-                  <Calendar className="w-4 h-4 text-stone-400" />
-                  Every {batch?.dayOfWeek || "Saturday"}, {batch?.startTime || "10:00"} – {batch?.endTime || "11:30"} AM
-                </span>
-              </p>
-            </div>
-
-            <div className="flex items-center gap-3">
-              <button
-                onClick={fetchTutorData}
-                disabled={isLoading}
-                className="flex items-center gap-2 px-4 py-2.5 text-xs font-semibold rounded-xl border border-stone-200 text-stone-700 bg-stone-50 hover:bg-stone-100 transition"
-              >
-                <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? "animate-spin" : ""}`} />
-                Sync Atlas DB
-              </button>
-            </div>
-          </div>
-
-          {/* Quick Metrics Cards */}
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mt-6 pt-6 border-t border-stone-100">
-            <div className="bg-[#F8F7F4] p-4 rounded-xl">
-              <p className="text-xs font-medium text-stone-500">Enrolled Learners</p>
-              <p className="text-2xl font-bold text-[#0B0C0F] mt-1">{roster.length}</p>
-            </div>
-            <div className="bg-[#F8F7F4] p-4 rounded-xl">
-              <p className="text-xs font-medium text-stone-500">Today's Attendance</p>
-              <p className="text-2xl font-bold text-emerald-600 mt-1">
-                {Object.values(attendanceMap).filter((v) => v === "PRESENT").length} / {roster.length}
-              </p>
-            </div>
-            <div className="bg-[#F8F7F4] p-4 rounded-xl">
-              <p className="text-xs font-medium text-stone-500">Assessments Logged</p>
-              <p className="text-2xl font-bold text-[#FF6026] mt-1">{assessments.length}</p>
-            </div>
-            <div className="bg-[#F8F7F4] p-4 rounded-xl">
-              <p className="text-xs font-medium text-stone-500">Pending Student Doubts</p>
-              <p className="text-2xl font-bold text-indigo-600 mt-1">
-                {questions.filter((q) => q.status !== "answered").length}
-              </p>
-            </div>
-          </div>
-        </section>
-
-        {/* Tab Controls */}
-        <div className="flex items-center gap-2 border-b border-stone-200 pb-2 overflow-x-auto">
-          <button
-            onClick={() => setActiveTab("roster")}
-            className={`px-4 py-2 text-sm font-semibold rounded-lg transition ${
-              activeTab === "roster"
-                ? "bg-[#0B0C0F] text-white shadow-sm"
-                : "text-stone-600 hover:text-stone-900 hover:bg-stone-100"
-            }`}
-          >
-            1. Lab Attendance & Roster ({roster.length})
-          </button>
-          <button
-            onClick={() => setActiveTab("assessments")}
-            className={`px-4 py-2 text-sm font-semibold rounded-lg transition ${
-              activeTab === "assessments"
-                ? "bg-[#0B0C0F] text-white shadow-sm"
-                : "text-stone-600 hover:text-stone-900 hover:bg-stone-100"
-            }`}
-          >
-            2. Weekly Assessments & Parent Dispatch
-          </button>
-          <button
-            onClick={() => setActiveTab("doubts")}
-            className={`px-4 py-2 text-sm font-semibold rounded-lg transition flex items-center gap-2 ${
-              activeTab === "doubts"
-                ? "bg-[#0B0C0F] text-white shadow-sm"
-                : "text-stone-600 hover:text-stone-900 hover:bg-stone-100"
-            }`}
-          >
-            3. Student Doubts Inbox
-            {questions.filter((q) => q.status !== "answered").length > 0 && (
-              <span className="w-5 h-5 rounded-full bg-[#FF6026] text-white text-[10px] font-bold flex items-center justify-center">
-                {questions.filter((q) => q.status !== "answered").length}
-              </span>
-            )}
-          </button>
-          <button
-            onClick={() => setActiveTab("schedule")}
-            className={`px-4 py-2 text-sm font-semibold rounded-lg transition ${
-              activeTab === "schedule"
-                ? "bg-[#0B0C0F] text-white shadow-sm"
-                : "text-stone-600 hover:text-stone-900 hover:bg-stone-100"
-            }`}
-          >
-            4. Lab Schedule & Kit Inventory
-          </button>
-          <button
-            onClick={() => setActiveTab("curriculum-videos")}
-            className={`px-4 py-2 text-sm font-semibold rounded-lg transition flex items-center gap-2 ${
-              activeTab === "curriculum-videos"
-                ? "bg-[#0B0C0F] text-white shadow-sm"
-                : "text-stone-600 hover:text-stone-900 hover:bg-stone-100"
-            }`}
-          >
-            <Video className="w-4 h-4 text-[#FF6026]" />
-            5. Curriculum & Lesson Videos
-          </button>
-        </div>
+    <TutorWorkspace section={activeTab} select={setActiveTab} name={displayTutorName} initials={displayTutorInitials}
+      signOut={() => void logout().catch(() => setDataError("Sign-out failed. Please try again."))}>
+        {dataError && <p role="alert" className="rounded-xl bg-amber-50 p-3 text-sm text-amber-900">{dataError}</p>}
+        {batchSection && batches.length > 0 && <label className="block text-sm font-medium">Assigned batch
+          <select value={batchId || batch?.id || ""} disabled={isLoading} onChange={e => setBatchId(e.target.value)} className="ml-2 rounded-lg border border-stone-300 bg-white px-3 py-2">
+            {batches.map(row => <option key={row.id} value={row.id}>{row.batchCode}</option>)}
+          </select></label>}
+        {batchSection && isLoading && <p role="status">Loading assigned batch…</p>}
+        {batchSection && !isLoading && !batch && !dataError && <p>No batch is assigned to this tutor yet.</p>}
+        {activeTab === "profile" && <section className="space-y-4 rounded-2xl border bg-white p-6">
+          <div className="flex items-center gap-4"><span className="grid size-14 place-items-center rounded-full bg-[#e4f0df] font-bold">{displayTutorInitials}</span>
+            <div><h2 className="text-xl font-semibold">{displayTutorName}</h2><p className="text-sm text-stone-600">{tutorProfile?.email ?? user?.email}</p></div></div>
+          {tutorProfile?.bio && <p>{tutorProfile.bio}</p>}
+          {tutorProfile && <p className="text-sm">Profile status · {tutorProfile.status.toLowerCase()}</p>}
+          <h3 className="font-semibold">Assigned batches</h3>
+          {isLoading ? <p>Loading…</p> : batches.length ? <ul className="flex flex-wrap gap-2">{batches.map(row => <li key={row.id} className="rounded-md bg-stone-100 px-3 py-1 text-sm">{row.batchCode}</li>)}</ul> : <p>No assigned batches.</p>}
+        </section>}
+        {activeTab === "portfolios" && !isLoading && batch && <section className="grid gap-3 sm:grid-cols-2">
+          {roster.length === 0 && <p>No enrolled students in this batch.</p>}
+          {roster.map(row => <article key={row.enrollment.id} className="space-y-3 rounded-2xl border bg-white p-5">
+            <h2 className="text-lg font-semibold">{row.student.fullName}</h2>
+            <p className="text-sm">{row.progress?.title || row.trackTitle} · Level {row.enrollment.currentLevel}</p>
+            {row.progress ? <><p className="text-sm font-medium">{row.progress.percent}% complete</p>
+              <progress className="w-full accent-emerald-700" value={row.progress.percent} max={100} aria-label="Course completion" />
+              <h3 className="text-sm font-semibold">Milestone badges</h3>
+              {row.progress.milestones.length ? <ul className="flex flex-wrap gap-2">{row.progress.milestones.map((title, i) => <li key={i} className="rounded-full bg-emerald-50 px-3 py-1 text-xs text-emerald-900">{title}</li>)}</ul> : <p className="text-sm">No completed milestones yet.</p>}</> : <p className="text-sm">Course progress has not been recorded yet.</p>}
+            <button className="text-sm font-semibold underline" onClick={() => { handleStudentSelect(row.student.id); setActiveTab("assessments"); }}>Review assessment</button>
+          </article>)}
+        </section>}
 
         {/* TAB 1: Roster & Attendance */}
-        {activeTab === "roster" && (
+        {activeTab === "roster" && !isLoading && batch && (
           <div className="bg-white rounded-2xl border border-[#E3E0D9] overflow-hidden shadow-sm">
             <div className="p-6 border-b border-stone-100 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
               <div>
@@ -731,7 +571,7 @@ export default function TutorDashboardPage() {
         )}
 
         {/* TAB 2: Assessments */}
-        {activeTab === "assessments" && (
+        {activeTab === "assessments" && !isLoading && batch && (
           <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
             {/* Form Column */}
             <div className="lg:col-span-2 bg-white rounded-2xl border border-[#E3E0D9] p-6 lg:p-8 shadow-sm">
@@ -938,6 +778,9 @@ export default function TutorDashboardPage() {
             </div>
 
             <div className="space-y-4">
+              {doubtError && <p role="alert">{doubtError}</p>}
+              {loadingDoubts && <p role="status">Loading questions…</p>}
+              {!loadingDoubts && !doubtError && !questions.length && <p>No student questions yet.</p>}
               {questions.map((q) => (
                 <div key={q.id} className="p-5 rounded-2xl border border-stone-200 bg-stone-50/50 space-y-3">
                   <div className="flex items-center justify-between">
@@ -1008,45 +851,14 @@ export default function TutorDashboardPage() {
           </div>
         )}
 
-        {/* TAB 4: Schedule & Hardware Inventory */}
-        {activeTab === "schedule" && (
-          <div className="bg-white rounded-2xl border border-[#E3E0D9] p-6 lg:p-8 shadow-sm space-y-6">
-            <div>
-              <h2 className="text-lg font-bold">Lab Hardware & Campus Inventory</h2>
-              <p className="text-xs text-stone-500 mt-1">
-                Kits stay permanently at {batch?.schoolName}. Check stock before Saturday's build session.
-              </p>
-            </div>
+        <TutorClassesPanel history={activeTab === "recordings"} active={activeTab === "live-classes" || activeTab === "recordings"} onDoubts={() => setActiveTab("doubts")} />
 
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-              <div className="p-4 rounded-xl border border-stone-200 bg-stone-50">
-                <p className="text-xs font-bold text-stone-500 uppercase">Rover Chassis & Motors</p>
-                <p className="text-2xl font-extrabold text-stone-900 mt-1">25 Units</p>
-                <p className="text-[11px] text-emerald-600 mt-1">● 100% Tested & Verified</p>
-              </div>
-              <div className="p-4 rounded-xl border border-stone-200 bg-stone-50">
-                <p className="text-xs font-bold text-stone-500 uppercase">Ultrasonic HC-SR04 Sensors</p>
-                <p className="text-2xl font-extrabold text-stone-900 mt-1">30 Units</p>
-                <p className="text-[11px] text-emerald-600 mt-1">● Calibration Completed</p>
-              </div>
-              <div className="p-4 rounded-xl border border-stone-200 bg-stone-50">
-                <p className="text-xs font-bold text-stone-500 uppercase">9V Battery Packs</p>
-                <p className="text-2xl font-extrabold text-stone-900 mt-1">50 Units</p>
-                <p className="text-[11px] text-emerald-600 mt-1">● Full Charge Available</p>
-              </div>
-            </div>
-
-            <div className="p-5 bg-orange-50 border border-orange-200 rounded-xl">
-              <h3 className="font-bold text-sm text-[#FF6026] flex items-center gap-2">
-                <Clock className="w-4 h-4" />
-                Demo Day Schedule Notice
-              </h3>
-              <p className="text-xs text-stone-700 mt-1 leading-relaxed">
-                Demo Day is scheduled for Saturday, 56 days from batch commencement. Parents will attend the final 30 minutes of lab to witness learners' rovers sprint 2 metres and automatically dodge obstacles.
-              </p>
-            </div>
-          </div>
-        )}
+        {activeTab === "schedule" && !isLoading && batch && <section className="space-y-3 rounded-2xl border bg-white p-6">
+          <h2 className="text-lg font-semibold">{batch.schoolName} · {batch.batchCode}</h2>
+          <p>{[batch.dayOfWeek, [batch.startTime, batch.endTime].filter(Boolean).join(" – "), batch.labRoom].filter(Boolean).join(" · ")}</p>
+          <p className="text-sm text-stone-600">{batch.status} · {roster.length} enrolled</p>
+          <button className="text-sm font-medium underline" onClick={() => setActiveTab("live-classes")}>Manage class sessions</button>
+        </section>}
 
         {/* TAB 5: Curriculum & Lesson Videos (Shared ThinkOva to School & Real-time Tutor Uploads) */}
         {activeTab === "curriculum-videos" && (
@@ -1071,6 +883,7 @@ export default function TutorDashboardPage() {
                   <span className="text-xs font-semibold text-stone-500">Course:</span>
                   <select
                     value={curriculumCourseId}
+                    disabled={isUploadingFile || isSavingVideo}
                     onChange={(e) => {
                       setCurriculumCourseId(e.target.value);
                       setSelectedEditWeek(null);
@@ -1101,7 +914,12 @@ export default function TutorDashboardPage() {
                     <span className="text-xs font-semibold text-stone-500">Scope:</span>
                     <select
                       value={videoScope}
-                      onChange={(e) => setVideoScope(e.target.value === "batch" ? "batch" : "course")}
+                      disabled={isUploadingFile || isSavingVideo}
+                      onChange={(e) => {
+                        setVideoScope(e.target.value === "batch" ? "batch" : "course");
+                        setSelectedEditWeek(null);
+                        setUploadVideoUrl("");
+                      }}
                       className="rounded-xl border border-stone-300 bg-white px-3 py-1.5 text-xs font-semibold text-stone-800 shadow-sm outline-none focus:border-[#FF6026]"
                     >
                       <option value="course">Course-wide (All Batches)</option>
@@ -1190,6 +1008,7 @@ export default function TutorDashboardPage() {
                       <div className="flex items-center gap-2">
                         <button
                           type="button"
+                          disabled={isUploadingFile || isSavingVideo}
                           onClick={() => {
                             if (isEditing) {
                               setSelectedEditWeek(null);
@@ -1249,7 +1068,7 @@ export default function TutorDashboardPage() {
                               <input
                                 type="file"
                                 accept="video/mp4,video/webm,video/quicktime,.mp4,.webm,.mov,.m4v"
-                                disabled={isUploadingFile}
+                                disabled={isUploadingFile || isSavingVideo}
                                 onChange={(e) => {
                                   const f = e.target.files?.[0];
                                   if (f) {
@@ -1330,6 +1149,7 @@ export default function TutorDashboardPage() {
                           <button
                             type="button"
                             onClick={() => setSelectedEditWeek(null)}
+                            disabled={isUploadingFile || isSavingVideo}
                             className="px-4 py-2 text-xs font-semibold text-stone-600 hover:text-stone-900 cursor-pointer"
                           >
                             Cancel
@@ -1352,7 +1172,6 @@ export default function TutorDashboardPage() {
             </div>
           </div>
         )}
-      </main>
-    </div>
+    </TutorWorkspace>
   );
 }

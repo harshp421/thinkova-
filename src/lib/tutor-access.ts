@@ -20,6 +20,9 @@ export async function verifyTutorVideoAccess(
   batchId?: string
 ): Promise<{ allowed: true } | { allowed: false; status: number; error: string }> {
   if (session.role === "SUPER_ADMIN") {
+    if (batchId && !await dbManager.schools.getBatch(batchId)) {
+      return { allowed: false, status: 404, error: "Cohort batch not found." };
+    }
     return { allowed: true };
   }
 
@@ -31,23 +34,20 @@ export async function verifyTutorVideoAccess(
 
   if (batchId) {
     const batch = await dbManager.schools.getBatch(batchId);
-    if (batch) {
-      const tutor = await dbManager.schools.getTutor(batch.tutorId);
-      if (!tutor || tutor.email.toLowerCase() !== normalizedEmail) {
-        return { allowed: false, status: 403, error: "Forbidden: You are not assigned to this cohort batch." };
-      }
-      return { allowed: true };
+    if (!batch) {
+      return { allowed: false, status: 404, error: "Cohort batch not found." };
     }
+    const tutor = await dbManager.schools.getTutor(batch.tutorId);
+    if (!tutor || tutor.status !== "ACTIVE" || tutor.email.toLowerCase() !== normalizedEmail) {
+      return { allowed: false, status: 403, error: "Forbidden: You are not assigned to this cohort batch." };
+    }
+    return { allowed: true };
   }
 
-  // When publishing course-wide (no batchId) or when a specific batch record is not yet seeded,
-  // verify the caller is an active registered tutor (or matches their session role).
+  // Course-wide publishing requires an active registered tutor.
   const tutors = await dbManager.schools.listAllTutors();
-  if (tutors.length > 0) {
-    const matchedTutor = tutors.find((t) => t.email.toLowerCase() === normalizedEmail);
-    if (!matchedTutor && batchId) {
-      return { allowed: false, status: 403, error: "Forbidden: Cohort batch not found for this tutor." };
-    }
+  if (!tutors.some((t) => t.status === "ACTIVE" && t.email.toLowerCase() === normalizedEmail)) {
+    return { allowed: false, status: 403, error: "Active tutor registration required." };
   }
 
   return { allowed: true };
