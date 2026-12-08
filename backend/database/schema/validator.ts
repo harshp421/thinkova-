@@ -93,6 +93,7 @@ export class PreSchemaValidator {
     if (!data.id) throw new PreSchemaValidationError("Tutor", "Missing required id", "id");
     return {
       id: String(data.id),
+      userId: data.userId?.trim() || undefined,
       fullName: this.toNonEmptyString(data.fullName, "Tutor", "fullName"),
       email: this.toNonEmptyString(data.email, "Tutor", "email").toLowerCase(),
       phone: this.toNonEmptyString(data.phone, "Tutor", "phone"),

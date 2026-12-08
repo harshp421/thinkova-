@@ -1,7 +1,7 @@
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 import { dbManager } from "../backend/database/client";
 import { createTestSession } from "./fixtures";
@@ -15,6 +15,8 @@ import { POST as uploadVideo } from "../src/app/api/tutor/videos/upload/route";
 import { GET as getTutorVideos, POST as postTutorVideo } from "../src/app/api/tutor/videos/route";
 import { GET as getLearningVideos } from "../src/app/api/learning/videos/route";
 import { GET as streamVideo } from "../src/app/api/learning/videos/stream/[filename]/route";
+import { POST as completeUpload, PUT as transferVideo } from "../src/app/api/tutor/videos/upload/[uploadId]/route";
+import { GET as getBlobVideo } from "../src/app/api/learning/videos/blob/[uploadId]/route";
 
 describe("Tutor Video Upload, Catalog & Student Playback Pipeline", () => {
   let tempUploadDir = "";
@@ -157,10 +159,155 @@ describe("Tutor Video Upload, Catalog & Student Playback Pipeline", () => {
   });
 
   afterEach(async () => {
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
     delete process.env.VIDEO_UPLOAD_DIR;
     if (tempUploadDir) {
       await fs.rm(tempUploadDir, { recursive: true, force: true });
     }
+  });
+
+  function configureAzure() {
+    vi.stubEnv("AZURE_STORAGE_ACCOUNT_NAME", "thinkovavideos");
+    vi.stubEnv("AZURE_STORAGE_ACCOUNT_KEY", Buffer.from("test-storage-key").toString("base64"));
+    vi.stubEnv("AZURE_STORAGE_CONTAINER_NAME", "thinkova-videos");
+    vi.stubEnv("AZURE_STORAGE_PUBLIC", "false");
+  }
+
+  function uploadRequest(overrides: Record<string, unknown> = {}) {
+    return new NextRequest("http://localhost:3000/api/tutor/videos/upload", {
+      method: "POST",
+      headers: { Cookie: `${SESSION_COOKIE_NAME}=${tutorToken}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ courseId: "robotics-starter", weekNumber: 3, batchId: "batch_rohan_01", fileName: "lesson.mp4", contentType: "video/mp4", sizeBytes: 1024, ...overrides }),
+    });
+  }
+
+  it.each(["azure_blob", "local_disk"])("allocates an ID before streaming bytes through the backend to %s", async storage => {
+    if (storage === "azure_blob") configureAzure();
+    const ticket = await (await uploadVideo(uploadRequest({ transfer: "backend" }))).json();
+    const id = ticket.videoId;
+    expect(id).toMatch(/^[a-f0-9-]{36}$/);
+    expect(ticket.uploadUrl).toBe("/api/tutor/videos/upload/" + id);
+    expect(JSON.stringify(ticket)).not.toContain("sig=");
+    const pending = await dbManager.schools.getVideoUpload(id);
+    expect(pending).toMatchObject({ status: "UPLOADING", storage });
+    expect(pending?.blobName).toContain(id);
+    const methods: string[] = [];
+    const bytes = new Uint8Array(1024).fill(12);
+    vi.stubGlobal("fetch", async (_url: unknown, init: RequestInit) => {
+      methods.push(init.method!);
+      if (init.method === "PUT") {
+        const chunks = [];
+        for await (const value of init.body as unknown as AsyncIterable<Uint8Array>) chunks.push(value);
+        expect(Buffer.concat(chunks)).toEqual(Buffer.from(bytes));
+      }
+      return new Response(null, { headers: { "Content-Length": "1024", "Content-Type": "video/mp4", ETag: '"verified"' } });
+    });
+    const context = { params: Promise.resolve({ uploadId: id }) };
+    const transfer = (size: number) => transferVideo(new NextRequest("http://localhost:3000" + ticket.uploadUrl, {
+      method: "PUT", headers: { Cookie: `${SESSION_COOKIE_NAME}=${tutorToken}`, "Content-Type": "video/mp4" },
+      body: bytes.slice(0, size),
+    }), context);
+    if (storage === "local_disk") {
+      expect((await transfer(12)).status).toBe(409);
+      expect(await fs.readdir(tempUploadDir)).toHaveLength(0);
+    }
+    expect(await (await transfer(1024)).json()).toMatchObject({ videoId: id, status: "READY", storage });
+    expect((await transfer(1024)).status).toBe(200);
+    expect(methods).toEqual(storage === "azure_blob" ? ["PUT", "HEAD"] : []);
+    if (storage === "local_disk") expect(await fs.readFile(path.join(tempUploadDir, pending!.blobName))).toEqual(Buffer.from(bytes));
+  });
+
+  it("streams two concurrent 12 MiB uploads to disk using 64 KiB chunks", async () => {
+    const chunk = new Uint8Array(64 * 1024).fill(37);
+    const sizeBytes = 12 * 1024 * 1024;
+    const ids = await Promise.all([1, 2].map(async () => {
+      const ticket = await (await uploadVideo(uploadRequest({ transfer: "backend", sizeBytes }))).json();
+      let remaining = sizeBytes;
+      const body = new ReadableStream<Uint8Array>({
+        pull(controller) {
+          if (remaining === 0) return controller.close();
+          controller.enqueue(chunk);
+          remaining -= chunk.byteLength;
+        },
+      });
+      const res = await transferVideo(new NextRequest("http://localhost:3000" + ticket.uploadUrl, {
+        method: "PUT", duplex: "half", headers: { Cookie: `${SESSION_COOKIE_NAME}=${tutorToken}`, "Content-Type": "video/mp4" }, body,
+      }), { params: Promise.resolve({ uploadId: ticket.videoId }) });
+      expect(res.status).toBe(200);
+      expect((await res.json()).videoId).toBe(ticket.videoId);
+      expect((await fs.stat(path.join(tempUploadDir, ticket.videoId + ".mp4"))).size).toBe(sizeBytes);
+      return ticket.videoId;
+    }));
+    expect(new Set(ids).size).toBe(2);
+  });
+
+  it("5. Verifies direct Azure upload before publishing and gives enrolled parents short-lived playback", async () => {
+    configureAzure();
+    const response = await uploadVideo(uploadRequest());
+    expect(response.status).toBe(200);
+    const ticket = await response.json();
+    const sas = new URL(ticket.uploadUrl);
+    expect(sas.hostname).toBe("thinkovavideos.blob.core.windows.net");
+    expect(sas.searchParams.get("sp")).toBe("c");
+    expect(sas.searchParams.get("spr")).toBe("https");
+    const expiresAt = Date.parse(sas.searchParams.get("se")!);
+    expect(expiresAt - Date.now()).toBeLessThanOrEqual(30 * 60 * 1000);
+    expect(ticket.videoUrl).not.toContain("sig=");
+
+    const publish = () => postTutorVideo(new NextRequest("http://localhost:3000/api/tutor/videos", {
+      method: "POST",
+      headers: { Cookie: `${SESSION_COOKIE_NAME}=${tutorToken}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ courseId: "robotics-starter", batchId: "batch_rohan_01", weekNumber: 3, videoUrl: ticket.videoUrl }),
+    }));
+    expect((await publish()).status).toBe(409);
+    const completionRequest = new NextRequest(`http://localhost:3000/api/tutor/videos/upload/${ticket.uploadId}`, {
+      method: "POST", headers: { Cookie: `${SESSION_COOKIE_NAME}=${tutorToken}` },
+    });
+    const context = { params: Promise.resolve({ uploadId: ticket.uploadId }) };
+    const azure = vi.fn().mockResolvedValue(new Response(null, { headers: {
+      "Content-Length": "512", "Content-Type": "video/mp4", ETag: '"blob-1"',
+    } }));
+    vi.stubGlobal("fetch", azure);
+    expect((await completeUpload(completionRequest, context)).status).toBe(409);
+    expect((await dbManager.schools.getVideoUpload(ticket.uploadId))?.status).toBe("UPLOADING");
+    azure.mockResolvedValue(new Response(null, { headers: {
+      "Content-Length": "1024", "Content-Type": "video/mp4", ETag: '"blob-1"',
+    } }));
+    expect((await completeUpload(completionRequest, context)).status).toBe(200);
+    expect(azure.mock.calls[1]?.[1]?.method).toBe("HEAD");
+    // Completion retries reuse the durable READY record.
+    expect((await completeUpload(completionRequest, context)).status).toBe(200);
+    expect(azure).toHaveBeenCalledTimes(2);
+    const parentRequest = new NextRequest(`http://localhost:3000${ticket.videoUrl}`, {
+      headers: { Cookie: `${SESSION_COOKIE_NAME}=${parentToken}` },
+    });
+    expect((await getBlobVideo(parentRequest, context)).status).toBe(404);
+    expect((await publish()).status).toBe(200);
+    const playback = await getBlobVideo(parentRequest, context);
+    expect(playback.status).toBe(307);
+    expect(playback.headers.get("cache-control")).toBe("private, no-store");
+    const readUrl = new URL(playback.headers.get("location")!);
+    expect(readUrl.searchParams.get("sp")).toBe("r");
+    expect(Date.parse(readUrl.searchParams.get("se")!) - Date.now()).toBeLessThanOrEqual(2 * 60 * 60 * 1000);
+    expect((await dbManager.schools.getCourseById("robotics-starter"))?.weeklyPlan?.find(w => w.week === 3)?.videoUrl).not.toBe(ticket.videoUrl);
+  });
+
+  it("6. Rejects unavailable storage, invalid metadata, unknown batches and other tutors' upload completion", async () => {
+    expect((await uploadVideo(uploadRequest())).status).toBe(503);
+    configureAzure();
+    expect((await uploadVideo(uploadRequest({ batchId: "missing" }))).status).toBe(404);
+    expect((await uploadVideo(uploadRequest({ batchId: "batch_other_01" }))).status).toBe(403);
+    expect((await uploadVideo(uploadRequest({ courseId: "missing-course" }))).status).toBe(404);
+    expect((await uploadVideo(uploadRequest({ sizeBytes: 501 * 1024 * 1024 }))).status).toBe(400);
+    expect((await uploadVideo(uploadRequest({ fileName: "bad.exe" }))).status).toBe(400);
+    const ticket = await (await uploadVideo(uploadRequest())).json();
+    const otherToken = await createTestSession({ userId: "tutor_other", email: "other.tutor@thinkova.ai", username: "other", fullName: "Other Mentor", role: "TUTOR" });
+    const completionRequest = new NextRequest(`http://localhost:3000/api/tutor/videos/upload/${ticket.uploadId}`, {
+      method: "POST", headers: { Cookie: `${SESSION_COOKIE_NAME}=${otherToken}` },
+    });
+    expect((await completeUpload(completionRequest, { params: Promise.resolve({ uploadId: ticket.uploadId }) })).status).toBe(404);
+    expect(await dbManager.schools.getCourseVideoByWeek("robotics-starter", 3, "batch_other_01")).toBeNull();
   });
 
   it("1. Validates uploaded file metadata, video URLs, and rejects path traversal", () => {

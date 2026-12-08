@@ -34,6 +34,7 @@ export interface SchoolAliasEntity {
 
 export interface TutorEntity {
   id: string;
+  userId?: string;
   fullName: string;
   email: string;
   phone: string;
@@ -86,6 +87,26 @@ export interface CourseVideoEntity {
   notes?: string;
   createdAt: Date;
   updatedAt: Date;
+}
+
+export interface VideoUploadEntity {
+  storage?: "azure_blob" | "local_disk";
+  id: string;
+  ownerUserId: string;
+  courseId: string;
+  batchId?: string;
+  weekNumber: number;
+  blobName: string;
+  storageAccount: string;
+  containerName: string;
+  originalFileName: string;
+  contentType: string;
+  sizeBytes: number;
+  status: "UPLOADING" | "READY";
+  etag?: string;
+  createdAt: Date;
+  expiresAt: Date;
+  completedAt?: Date;
 }
 
 export interface CourseEntity {

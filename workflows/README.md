@@ -1,0 +1,24 @@
+# ThinkOva recording completion
+
+When the tutor stops recording, the capture API writes one metadata row per event ID in `thinkova_tutor_dashboard.class_recording_events`. The tutor can download the file immediately. The browser writes chunks to origin-private disk storage where supported and falls back to a 32 MiB in-memory recording. The capture API accepts up to 16 KiB of JSON.
+
+The existing authenticated 15-minute cron runs `job.recording_delivery`. Each invocation claims up to 50 due events, sends at most two concurrent requests and stops claiming after 12 seconds. Workers release successful events only after n8n returns `ready_for_editing` with matching event and class IDs. Failed deliveries are rescheduled with exponential backoff capped at one day. A claim abandoned by a worker expires after 60 seconds. Due times are evaluated on the next scheduler run. If demand exceeds 50 events per interval, monitor the age of the oldest due event and size the schedule for that traffic.
+
+Import `thinkova-recording-completion.json` into n8n. In **Recording completion**, bind a Header Auth credential with the name `X-ThinkOva-Recording-Token`. Give ThinkOva the same secret as `RECORDING_AUTOMATION_WEBHOOK_TOKEN` and the HTTPS webhook URL as `RECORDING_AUTOMATION_WEBHOOK_URL`. The export is inactive. Run **Manual test** before enabling the webhook in your instance.
+
+The manual fixture produces `ready_for_editing` for a valid event, `duplicate` for a repeated event in the same execution, and `rejected` for invalid input. Those outcomes passed in an isolated n8n 2.23.4 container. MongoDB keeps the metadata idempotent across retries. The workflow can receive another copy if a previous delivery succeeded but ThinkOva did not receive the acknowledgment. Use `eventId` for deduplication if you add writes downstream.
+
+A representative event has `kind: "recording.completed"`, a UUID `eventId`, the assigned `classId`, `mimeType: "video/webm"` or `"video/mp4"`, and numeric `sizeBytes` and `durationSeconds`. Meeting URLs, participant details and video bytes stay out of the webhook payload.
+
+### Deployment and verification
+
+1. Run `node scripts/provision-class-scheduling.mjs --dashboard-only` to check legacy counts. Stop old application instances and recording workers before the cutover. Run `node scripts/provision-class-scheduling.mjs --dashboard-only --migrate-dashboard-records --apply` to provision the new collections and copy legacy class and recording rows by ID. The migration preserves retry state and queues historical events that lack a delivery schedule.
+2. On the VM, deploy the capture route and job together, set both recording webhook variables in the server environment, activate the bound n8n workflow, and restart the application. An empty webhook configuration leaves the queue intact. If the VM already runs ThinkOva's internal scheduler (`ENABLE_INTERNAL_CRON=true`), it picks up the new job. That flag starts all registered jobs. If it is disabled, use the VM's existing scheduler to send an authenticated `POST /api/cron` every 15 minutes with `Content-Type: application/json`, `Authorization: Bearer <CRON_SECRET>` and the body `{"jobId":"job.recording_delivery"}`. Configure one scheduling mechanism per deployment.
+3. Submit a tutor recording and verify its event ID has a `reportedAt` timestamp after the next cron. Monitor pending rows by `nextAttemptAt`, and repeated failures by `attempts`. Delivery is at least once across network failures.
+4. Run `scripts/test-recording-backend.ps1` for the repeatable backend load check. It starts a disposable loopback MongoDB replica set, invokes the authenticated capture route handler, receives deliveries over local HTTP, tests retry recovery, and stops the container. The deployed worker requires HTTPS.
+
+### Edited video upload on the VM
+
+Choosing a file in Cloud uploads calls `POST /api/tutor/videos/upload` with metadata. ThinkOva authenticates the tutor and allocates a UUID in `thinkova_schools.video_uploads` with status `UPLOADING`. The dashboard sends the original file to `PUT /api/tutor/videos/upload/{videoId}`. The API streams it to the private Azure container, reads the blob properties, and saves `READY` against the same UUID. Publishing to a curriculum week is a separate action. The recording completion event ID and the edited video ID identify different records.
+
+For the VM reverse proxy, allow the configured video limit (currently 500 MiB) on the upload item route and stream the request body upstream. For NGINX this means `proxy_request_buffering off` and an HTTP/1.1 upstream on that route. Check the VM's request and upstream timeouts against the expected transfer time. Upload tickets expire after 30 minutes. The proxy and VM carry the video traffic. Verify a representative transfer through the deployed proxy and check the resulting blob size and `READY` record.

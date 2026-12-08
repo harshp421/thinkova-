@@ -7,6 +7,7 @@ import {
   verifyTutorVideoAccess,
 } from "@/lib/tutor-access";
 import { getAzureBlobConfig, isValidVideoUrl } from "@/lib/video-storage";
+import { videoUploadId } from "@/lib/video-uploads";
 
 export const runtime = "nodejs";
 
@@ -20,6 +21,8 @@ export async function GET(req: NextRequest) {
 
     const courseId = req.nextUrl.searchParams.get("courseId")?.trim() || "robotics-starter";
     const batchId = req.nextUrl.searchParams.get("batchId")?.trim() || undefined;
+    const access = await verifyTutorVideoAccess(session, batchId);
+    if (!access.allowed) return NextResponse.json({ error: access.error }, { status: access.status });
 
     const [shared, courses] = await Promise.all([
       dbManager.commerce.getSharedCurriculum(courseId, batchId),
@@ -61,7 +64,7 @@ export async function GET(req: NextRequest) {
       weeklyPlan,
       videos: shared.videos,
       storageMode: getAzureBlobConfig() ? "azure_blob" : "local_disk",
-    });
+    }, { headers: { "Cache-Control": "no-store" } });
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : "Internal server error";
     return NextResponse.json({ error: message }, { status: 500 });
@@ -82,7 +85,7 @@ export async function POST(req: NextRequest) {
     const videoUrl = String(body.videoUrl || "").trim();
     const title = String(body.title || `Level ${weekNumber} Lab Recording`).trim();
     const tutorName = String(body.tutorName || session.fullName || session.username || "ThinkOva Mentor").trim();
-    const tutorId = String(body.tutorId || session.userId || "tutor_lead_01").trim();
+    const tutorId = session.userId;
     const duration = String(body.duration || "18 min").trim();
     const notes = body.notes ? String(body.notes).trim() : undefined;
     const batchId = body.batchId ? String(body.batchId).trim() : undefined;
@@ -103,6 +106,15 @@ export async function POST(req: NextRequest) {
         { error: "Please provide a valid HTTP(S) video URL or upload a lesson video file." },
         { status: 400 }
       );
+    }
+    const uploadId = videoUploadId(videoUrl);
+    if (uploadId) {
+      const upload = await dbManager.schools.getVideoUpload(uploadId);
+      if (!upload || upload.status !== "READY" ||
+        (upload.ownerUserId !== session.userId && session.role !== "SUPER_ADMIN") ||
+        upload.courseId !== courseId || upload.weekNumber !== weekNumber || upload.batchId !== batchId) {
+        return NextResponse.json({ error: "A verified video upload matching this course, week and batch is required." }, { status: 409 });
+      }
     }
 
     const videoEntity = {

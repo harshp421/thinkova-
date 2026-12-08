@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { verifySessionToken, SESSION_COOKIE_NAME } from "@/lib/auth-session";
+import { applyVideoCors, checkVideoApiCors } from "@/lib/video-api-cors";
 import {
   checkRateLimit,
   createRateLimitExceededResponse,
@@ -24,13 +25,16 @@ export async function proxy(req: NextRequest) {
     return NextResponse.next();
   }
 
+  const cors = checkVideoApiCors(req);
+  if (cors.response) return cors.response;
+
   // =========================================================================
   // 1. RATE LIMITING ON PUBLIC AUTH & PAYMENT ENDPOINTS
   // Prevents bot signup attacks, credential brute-forcing, and carding abuse.
   // =========================================================================
   const rateLimitResult = checkRateLimit(pathname, req.headers);
   if (rateLimitResult && !rateLimitResult.allowed) {
-    return createRateLimitExceededResponse(rateLimitResult);
+    return applyVideoCors(createRateLimitExceededResponse(rateLimitResult), cors.origin);
   }
 
   // =========================================================================
@@ -58,10 +62,10 @@ export async function proxy(req: NextRequest) {
   if (isTutorRoute) {
     if (!session) {
       if (isApi) {
-        return NextResponse.json(
+        return applyVideoCors(NextResponse.json(
           { error: "Authentication required. Please log in as an instructor." },
           { status: 401 }
-        );
+        ), cors.origin);
       }
       const loginUrl = new URL("/login", req.url);
       loginUrl.searchParams.set("role", "tutor");
@@ -74,10 +78,10 @@ export async function proxy(req: NextRequest) {
 
     if (!isAuthorizedTutor) {
       if (isApi) {
-        return NextResponse.json(
+        return applyVideoCors(NextResponse.json(
           { error: "Forbidden: Tutor or Administrator credentials required." },
           { status: 403 }
-        );
+        ), cors.origin);
       }
       // Redirect unauthorized parents attempting to access the tutor portal
       const fallbackUrl = new URL("/who-is-learning", req.url);
@@ -103,10 +107,10 @@ export async function proxy(req: NextRequest) {
 
   if (isParentProtectedRoute && !session) {
     if (isApi) {
-      return NextResponse.json(
+      return applyVideoCors(NextResponse.json(
         { error: "Authentication required. Please log in to access this resource." },
         { status: 401 }
-      );
+      ), cors.origin);
     }
     const loginUrl = new URL("/login", req.url);
     loginUrl.searchParams.set("redirect", pathname + search);
@@ -155,7 +159,7 @@ export async function proxy(req: NextRequest) {
     );
   }
 
-  return res;
+  return applyVideoCors(res, cors.origin);
 }
 
 // Backward-compatible named and default export
@@ -170,7 +174,9 @@ export const config = {
   matcher: [
     "/tutor",
     "/tutor/:path*",
-    "/api/tutor/:path*",
+    // The upload item authenticates and applies video CORS in its handler so Next can stream its body.
+    "/api/tutor",
+    "/api/tutor/((?!videos/upload/[a-f0-9-]{36}/?$).*)",
     "/learning",
     "/learning/:path*",
     "/profile",
