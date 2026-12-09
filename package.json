@@ -6,29 +6,20 @@
     "node": "22.x"
   },
   "scripts": {
-    "dev": "node init && next dev",
-    "build": "node init && next build --webpack",
-    "start": "node init && next start",
-    "lint": "eslint src/",
+    "dev": "npm run dev:frontend",
+    "build": "npm run build:backend && npm run build:frontend",
+    "start": "npm run start:frontend",
+    "lint": "eslint frontend/src/ backend/app backend/lib backend/middleware.ts backend/instrumentation.ts shared/",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:connectivity": "vitest run tests/deployed-connectivity.test.ts",
-    "verify": "npm run lint && npm run typecheck && npm run test && npm run build"
-  },
-  "dependencies": {
-    "@azure/identity": "^4.14.1",
-    "@hookform/resolvers": "^3.9.1",
-    "@microsoft/microsoft-graph-client": "^3.0.7",
-    "clsx": "^2.1.1",
-    "lucide-react": "^0.469.0",
-    "mongodb": "^7.9.0",
-    "next": "^16.4.6",
-    "nodemailer": "^10.3.1",
-    "react": "^19.0.0",
-    "react-dom": "^19.0.0",
-    "react-hook-form": "^7.54.2",
-    "tailwind-merge": "^2.6.0",
-    "zod": "^3.24.1"
+    "verify": "npm run lint && npm run typecheck && npm run test && npm run build",
+    "dev:frontend": "npm run dev --workspace @thinkova/frontend",
+    "dev:backend": "npm run dev --workspace @thinkova/backend",
+    "build:backend": "npm run build --workspace @thinkova/backend",
+    "start:backend": "npm run start --workspace @thinkova/backend",
+    "build:frontend": "npm run build --workspace @thinkova/frontend",
+    "start:frontend": "npm run start --workspace @thinkova/frontend"
   },
   "devDependencies": {
     "@eslint/eslintrc": "^3.2.0",
@@ -42,5 +33,9 @@
     "tailwindcss": "^3.4.17",
     "typescript": "^5.7.3",
     "vitest": "^2.1.8"
-  }
+  },
+  "workspaces": [
+    "frontend",
+    "backend"
+  ]
 }

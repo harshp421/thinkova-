@@ -1,6 +1,6 @@
 import { describe, it, expect } from "vitest";
-import { GET as getSmtpSend, POST as postSmtpSend } from "../src/app/api/smtp/send/route";
-import { POST as postSchoolPack } from "../src/app/api/school-pack/route";
+import { GET as getSmtpSend, POST as postSmtpSend } from "../backend/app/api/smtp/send/route";
+import { POST as postSchoolPack } from "../backend/app/api/school-pack/route";
 
 describe("Email Routes & Template Generation Verification", () => {
   // 1. Test GET /api/smtp/send (Preview & Generation Check)
@@ -139,8 +139,8 @@ describe("Email Routes & Template Generation Verification", () => {
   });
 
   it("7. GET /api/mail and /api/mail/send provide Microsoft Graph service metadata", async () => {
-    const { GET: getMailStatus } = await import("../src/app/api/mail/route");
-    const { GET: getMailSend } = await import("../src/app/api/mail/send/route");
+    const { GET: getMailStatus } = await import("../backend/app/api/mail/route");
+    const { GET: getMailSend } = await import("../backend/app/api/mail/send/route");
 
     const statusRes = await getMailStatus();
     expect(statusRes.status).toBe(200);

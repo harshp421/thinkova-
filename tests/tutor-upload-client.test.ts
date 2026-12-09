@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { uploadTutorVideo } from "../src/lib/upload-video-client";
+import { uploadTutorVideo } from "../frontend/src/lib/upload-video-client";
 
 afterEach(() => vi.unstubAllGlobals());
 

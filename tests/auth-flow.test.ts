@@ -1,8 +1,8 @@
 import { createTestSession } from "./fixtures";
-import { POST as logout } from "../src/app/api/auth/logout/route";
+import { POST as logout } from "../backend/app/api/auth/logout/route";
 import { describe, it, expect, beforeEach } from "vitest";
 import { dbManager } from "../backend/database/client";
-import { createSessionToken, verifySessionToken } from "../src/lib/auth-session";
+import { createSessionToken, verifySessionToken } from "../backend/lib/auth-session";
 import { notificationDispatcher } from "../backend/notifications/dispatcher";
 
 describe("Parent Auth & Student Profiles Flow", () => {

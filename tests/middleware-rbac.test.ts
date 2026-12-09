@@ -1,9 +1,9 @@
 import { createTestSession } from "./fixtures";
 import { describe, it, expect, beforeEach } from "vitest";
 import { NextRequest } from "next/server";
-import { proxy } from "../src/proxy";
-import { createSessionToken } from "../src/lib/auth-session";
-import { verifySessionTokenEdge, SESSION_COOKIE_NAME } from "../src/lib/auth-edge";
+import { proxy } from "../backend/middleware";
+import { createSessionToken } from "../backend/lib/auth-session";
+import { verifySessionTokenEdge, SESSION_COOKIE_NAME } from "../frontend/src/lib/auth-edge";
 
 describe("Next.js Edge Proxy & Role-Based Access Control (RBAC)", () => {
   beforeEach(() => {

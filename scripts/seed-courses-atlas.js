@@ -1,7 +1,7 @@
 /**
  * ThinkOva — MongoDB Atlas Course & Track Seeder
  * Populates 'thinkova_schools.tracks' and 'thinkova_schools.courses' collections
- * directly from src/data/tracks.ts with proper indexing and idempotency.
+ * directly from shared/data/tracks.ts with proper indexing and idempotency.
  * 
  * Usage:
  *   node scripts/seed-courses-atlas.js
@@ -13,7 +13,7 @@ const fs = require("fs");
 
 // Load environment variables from .env
 function loadEnv() {
-  const envPath = ".env";
+  const envPath = require("node:path").join(__dirname, "../backend/.env");
   if (!fs.existsSync(envPath)) return {};
   const content = fs.readFileSync(envPath, "utf-8");
   const env = {};
@@ -38,7 +38,7 @@ if (!uri) {
   process.exit(1);
 }
 
-// Comprehensive Catalog Data matching src/data/tracks.ts
+// Comprehensive Catalog Data matching shared/data/tracks.ts
 const tracks = [
   {
     id: "robotics",

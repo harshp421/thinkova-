@@ -1,8 +1,8 @@
 import { defaultDispatcher } from "../backend/notifications/dispatcher";
 import { authenticateParent } from "./fixtures";
 import { describe, it, expect, vi, afterEach } from "vitest";
-import { FEATURED_HACKATHON, EVENTS_LIST, AVAILABLE_CLASSMATES } from "../src/data/events-data";
-import { GET as getEvents, POST as postEvents } from "../src/app/api/events/route";
+import { FEATURED_HACKATHON, EVENTS_LIST, AVAILABLE_CLASSMATES } from "@shared/data/events-data";
+import { GET as getEvents, POST as postEvents } from "../backend/app/api/events/route";
 import { NextRequest } from "next/server";
 
 describe("Events & Hackathon Engine and API", () => {

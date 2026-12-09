@@ -1,4 +1,4 @@
-import { createSessionToken } from "../src/lib/auth-session";
+import { createSessionToken } from "../backend/lib/auth-session";
 import { dbManager, dbRouter } from "../backend/database/client";
 
 export async function seedDynamicTestData(driver = "memory") {

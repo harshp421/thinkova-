@@ -2,11 +2,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 import { dbManager, dbRouter } from "../backend/database/client";
 import { createTestSession } from "./fixtures";
-import { SESSION_COOKIE_NAME } from "../src/lib/auth-session";
-import { config, proxy } from "../src/proxy";
+import { SESSION_COOKIE_NAME } from "../backend/lib/auth-session";
+import { config, proxy } from "../backend/middleware";
 import { unstable_doesMiddlewareMatch } from "next/experimental/testing/server";
-import { OPTIONS as uploadOptions, PUT as uploadBytes } from "../src/app/api/tutor/videos/upload/[uploadId]/route";
-import { POST as acceptUpload } from "../src/app/api/tutor/videos/upload/route";
+import { OPTIONS as uploadOptions, PUT as uploadBytes } from "../backend/app/api/tutor/videos/upload/[uploadId]/route";
+import { POST as acceptUpload } from "../backend/app/api/tutor/videos/upload/route";
 
 const API = "https://api.thinkova.test";
 const DASHBOARD = "https://tutor.thinkova.test";
@@ -115,7 +115,7 @@ describe("Video API CORS with virtual authenticated sessions", () => {
     const response = await acceptUpload(req);
     expect(response.status).toBe(200);
     const ticket = await response.json();
-    expect(new URL(ticket.uploadUrl).searchParams.get("sp")).toBe("c");
+    expect(ticket.uploadUrl).toBe("/api/tutor/videos/upload/" + ticket.uploadId);
     expect((await dbManager.schools.getVideoUpload(ticket.uploadId))?.ownerUserId).toBe("cors_tutor");
   });
 

@@ -9,8 +9,8 @@ import { refundStatusJob } from "../backend/jobs";
 import type { RefundEntity } from "../backend/database/types";
 import { graphMailer } from "../backend/notifications/graph-mailer";
 import { smtpMailer } from "../backend/notifications/smtp";
-import { POST as createRefund } from "../src/app/api/cashfree/refund/route";
-import { POST as processWebhook } from "../src/app/api/cashfree/webhook/route";
+import { POST as createRefund } from "../backend/app/api/cashfree/refund/route";
+import { POST as processWebhook } from "../backend/app/api/cashfree/webhook/route";
 import { createTestSession, seedDynamicTestData } from "./fixtures";
 
 vi.mock("../backend/notifications/openwa", async importOriginal => {
@@ -73,7 +73,7 @@ it("records a virtual Cashfree refund, sends its OpenWA notice once, and persist
   vi.stubGlobal("fetch", requestProvider);
 
   if (process.env.RUN_VIRTUAL_REFUND_MONGO === "1") {
-    const config = parseEnv(readFileSync(".env", "utf8"));
+    const config = parseEnv(readFileSync("backend/.env", "utf8"));
     const source = config.STUDENTS_COMMERCE_DATABASE_URL;
     const parts = source?.match(/^(mongodb(?:\+srv)?:\/\/[^/?]+)\/[^?]*(\?.*)?$/);
     if (!parts) throw new Error("MongoDB connection configuration unavailable");

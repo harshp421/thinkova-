@@ -1,11 +1,11 @@
-import { POST as payInstallment, GET as quoteInstallment } from "../src/app/api/cashfree/installment/route";
+import { POST as payInstallment, GET as quoteInstallment } from "../backend/app/api/cashfree/installment/route";
 import { createTestSession } from "./fixtures";
 import { NextRequest } from "next/server";
-import { GET as getCourses } from "../src/app/api/courses/route";
+import { GET as getCourses } from "../backend/app/api/courses/route";
 import { authenticateParent } from "./fixtures";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { POST as createOrderHandler } from "../src/app/api/cashfree/order/route";
-import { POST as webhookHandler } from "../src/app/api/cashfree/webhook/route";
+import { POST as createOrderHandler } from "../backend/app/api/cashfree/order/route";
+import { POST as webhookHandler } from "../backend/app/api/cashfree/webhook/route";
 import { dbManager } from "../backend/database/client";
 import { defaultDispatcher } from "../backend/notifications/dispatcher";
 import { CronEngine } from "../backend/cron/engine";

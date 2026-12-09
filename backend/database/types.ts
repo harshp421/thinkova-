@@ -1,3 +1,6 @@
+import type { StudentPersona } from "@shared/types/student-persona";
+export type { StudentPersona } from "@shared/types/student-persona";
+
 /**
  * Entity Types for Dual-Database Backend:
  * - schools_db (Institutional & Facility Management)
@@ -90,6 +93,7 @@ export interface CourseVideoEntity {
 }
 
 export interface VideoUploadEntity {
+  storedSizeBytes?: number;
   storage?: "azure_blob" | "local_disk";
   id: string;
   ownerUserId: string;
@@ -102,7 +106,10 @@ export interface VideoUploadEntity {
   originalFileName: string;
   contentType: string;
   sizeBytes: number;
-  status: "UPLOADING" | "READY";
+  status: "UPLOADING" | "PENDING_REVIEW" | "APPROVED" | "REJECTED" | "READY";
+  reviewRequired?: boolean;
+  reviewedBy?: string;
+  reviewedAt?: Date;
   etag?: string;
   createdAt: Date;
   expiresAt: Date;
@@ -292,13 +299,6 @@ export interface NotificationEntity {
 // ==========================================
 // 3. Learning State & Multi-State Analytics
 // ==========================================
-
-export type StudentPersona =
-  | "BUILDER"        // Hands-on kit experimentation, circuits & hardware
-  | "EXPLORER"       // Breadth over depth, samples multiple tracks
-  | "LOGICIAN"       // Algorithmic focus, prompt engineering & state trees
-  | "CREATOR"        // Game design, sprites, UI aesthetics & storytelling
-  | "PERFECTIONIST"; // Iterative refinement until 100% demo tests pass
 
 export interface CourseMilestone {
   id: string;

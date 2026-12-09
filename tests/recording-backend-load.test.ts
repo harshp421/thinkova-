@@ -7,8 +7,8 @@ import { expect, it, vi } from "vitest";
 import { MongoDatabaseDriver } from "../backend/database/drivers/mongo-driver";
 import { dbRouter } from "../backend/database/router/db-router";
 import { deliverRecordings } from "../backend/jobs/recording-delivery";
-import { createSessionToken } from "../src/lib/auth-session";
-import { POST as capture } from "../src/app/api/tutor/class-sessions/[classId]/capture/route";
+import { createSessionToken } from "../backend/lib/auth-session";
+import { POST as capture } from "../backend/app/api/tutor/class-sessions/[classId]/capture/route";
 
 // Both suites share the disposable server. Keep this worker's queue separate.
 vi.mock("../backend/database/tutor-dashboard", () => ({

@@ -4,10 +4,10 @@ import { link, mkdir, stat, unlink } from "node:fs/promises";
 import { pipeline } from "node:stream/promises";
 import type { VideoUploadEntity } from "../database/types";
 import { dbManager } from "../database/client";
-import { generateBlobSas, getLocalVideoDir, resolveSafeLocalVideoPath } from "@/lib/video-storage";
-import { requireAzureVideoStorage, verifyVideoUpload } from "@/lib/video-uploads";
+import { generateBlobSas, getLocalVideoDir, resolveSafeLocalVideoPath } from "@backend/lib/video-storage";
+import { requireAzureVideoStorage, verifyVideoUpload } from "@backend/lib/video-uploads";
 
-async function* limitedBody(body: ReadableStream<Uint8Array>, expected: number) {
+export async function* limitedBody(body: ReadableStream<Uint8Array>, expected: number) {
   const reader = body.getReader();
   let received = 0;
   try {

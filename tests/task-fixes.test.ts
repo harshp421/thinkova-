@@ -1,16 +1,16 @@
 import { createTestSession } from "./fixtures";
 import { describe, it, expect, beforeEach, vi } from "vitest";
 import { NextRequest } from "next/server";
-import { POST as postEvents } from "../src/app/api/events/route";
-import { POST as postProfile, GET as getProfile } from "../src/app/api/profile/route";
-import { POST as postEnrol } from "../src/app/api/courses/enrol/route";
-import { POST as postSignup } from "../src/app/api/auth/signup/route";
-import { POST as postLogin } from "../src/app/api/auth/login/route";
-import { POST as postCashfreeOrder } from "../src/app/api/cashfree/order/route";
-import { GET as getProgress } from "../src/app/api/learning/progress/route";
-import { getStudentProgressData } from "../src/data/progress-data";
+import { POST as postEvents } from "../backend/app/api/events/route";
+import { POST as postProfile, GET as getProfile } from "../backend/app/api/profile/route";
+import { POST as postEnrol } from "../backend/app/api/courses/enrol/route";
+import { POST as postSignup } from "../backend/app/api/auth/signup/route";
+import { POST as postLogin } from "../backend/app/api/auth/login/route";
+import { POST as postCashfreeOrder } from "../backend/app/api/cashfree/order/route";
+import { GET as getProgress } from "../backend/app/api/learning/progress/route";
+import { getStudentProgressData } from "@shared/data/progress-data";
 import { dbManager } from "../backend/database/client";
-import { createSessionToken } from "../src/lib/auth-session";
+import { createSessionToken } from "../backend/lib/auth-session";
 import { hashPassword } from "../backend/auth/crypto";
 
 describe("8 Core Tasks - Verification & Integration Tests", () => {
