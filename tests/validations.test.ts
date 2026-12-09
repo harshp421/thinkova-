@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { normalisePhone, schoolPackSchema } from "@/lib/validations";
+import { normalisePhone, schoolPackSchema } from "@shared/lib/validations";
 
 const valid = { name: "Priya Sharma", schoolCity: "Banyan Grove School, Pune", role: "Principal", phone: "98201 43210" };
 

@@ -5,15 +5,15 @@ import { randomUUID } from "node:crypto";
 import { MongoDatabaseDriver } from "../backend/database/drivers/mongo-driver";
 import { dbRouter } from "../backend/database/router/db-router";
 import { hashPassword } from "../backend/auth/crypto";
-import { POST as login } from "../src/app/api/auth/login/route";
-import { GET as list, POST as create } from "../src/app/api/tutor/class-sessions/route";
-import { PATCH as update } from "../src/app/api/tutor/class-sessions/[classId]/route";
-import { GET as history, POST as capture } from "../src/app/api/tutor/class-sessions/[classId]/capture/route";
-import { GET as tutorBatches } from "../src/app/api/tutor/batches/route";
-import { GET as attendance, PATCH as mark } from "../src/app/api/tutor/class-sessions/[classId]/attendance/route";
-import { GET as studentClasses, POST as join } from "../src/app/api/learning/class-sessions/route";
-import { createSessionToken, SESSION_COOKIE_NAME } from "../src/lib/auth-session";
-import { meetingLink } from "../src/lib/class-session-schema";
+import { POST as login } from "../backend/app/api/auth/login/route";
+import { GET as list, POST as create } from "../backend/app/api/tutor/class-sessions/route";
+import { PATCH as update } from "../backend/app/api/tutor/class-sessions/[classId]/route";
+import { GET as history, POST as capture } from "../backend/app/api/tutor/class-sessions/[classId]/capture/route";
+import { GET as tutorBatches } from "../backend/app/api/tutor/batches/route";
+import { GET as attendance, PATCH as mark } from "../backend/app/api/tutor/class-sessions/[classId]/attendance/route";
+import { GET as studentClasses, POST as join } from "../backend/app/api/learning/class-sessions/route";
+import { createSessionToken, SESSION_COOKIE_NAME } from "../backend/lib/auth-session";
+import { meetingLink } from "@shared/lib/class-session-schema";
 
 describe("Meeting link policy", () => {
   it("accepts common provider links and configured custom hosts", () => {

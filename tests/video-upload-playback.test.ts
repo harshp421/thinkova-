@@ -4,19 +4,20 @@ import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 import { dbManager } from "../backend/database/client";
+import { createVideoUpload, videoUploadUrl } from "../backend/lib/video-uploads";
 import { createTestSession } from "./fixtures";
-import { SESSION_COOKIE_NAME } from "../src/lib/auth-session";
+import { SESSION_COOKIE_NAME } from "../backend/lib/auth-session";
 import {
   isValidVideoUrl,
   resolveSafeLocalVideoPath,
   validateVideoUploadInput,
-} from "../src/lib/video-storage";
-import { POST as uploadVideo } from "../src/app/api/tutor/videos/upload/route";
-import { GET as getTutorVideos, POST as postTutorVideo } from "../src/app/api/tutor/videos/route";
-import { GET as getLearningVideos } from "../src/app/api/learning/videos/route";
-import { GET as streamVideo } from "../src/app/api/learning/videos/stream/[filename]/route";
-import { POST as completeUpload, PUT as transferVideo } from "../src/app/api/tutor/videos/upload/[uploadId]/route";
-import { GET as getBlobVideo } from "../src/app/api/learning/videos/blob/[uploadId]/route";
+} from "../backend/lib/video-storage";
+import { POST as uploadVideo } from "../backend/app/api/tutor/videos/upload/route";
+import { GET as getTutorVideos, POST as postTutorVideo } from "../backend/app/api/tutor/videos/route";
+import { GET as getLearningVideos } from "../backend/app/api/learning/videos/route";
+import { GET as streamVideo } from "../backend/app/api/learning/videos/stream/[filename]/route";
+import { POST as completeUpload, PUT as transferVideo } from "../backend/app/api/tutor/videos/upload/[uploadId]/route";
+import { GET as getBlobVideo } from "../backend/app/api/learning/videos/blob/[uploadId]/route";
 
 describe("Tutor Video Upload, Catalog & Student Playback Pipeline", () => {
   let tempUploadDir = "";
@@ -182,13 +183,29 @@ describe("Tutor Video Upload, Catalog & Student Playback Pipeline", () => {
     });
   }
 
+  async function legacyTicket(sizeBytes: number, local: boolean) {
+    const { upload, uploadUrl } = await createVideoUpload({ ownerUserId: "tutor_rohan", courseId: "robotics-starter",
+      batchId: "batch_rohan_01", weekNumber: 3, originalFileName: "lesson.mp4", contentType: "video/mp4",
+      sizeBytes, ext: ".mp4" }, local);
+    return { uploadId: upload.id, videoId: upload.id, uploadUrl: "/api/tutor/videos/upload/" + upload.id,
+      directUrl: uploadUrl, videoUrl: videoUploadUrl(upload.id) };
+  }
+
+  it("issues only a backend staging URL for new recordings", async () => {
+    configureAzure();
+    const ticket = await (await uploadVideo(uploadRequest())).json();
+    expect(ticket.uploadUrl).toBe("/api/tutor/videos/upload/" + ticket.videoId);
+    expect(ticket.videoUrl).toBeUndefined();
+    expect(await dbManager.schools.getVideoUpload(ticket.videoId)).toMatchObject({reviewRequired:true,status:"UPLOADING"});
+  });
+
   it.each(["azure_blob", "local_disk"])("allocates an ID before streaming bytes through the backend to %s", async storage => {
     if (storage === "azure_blob") configureAzure();
-    const ticket = await (await uploadVideo(uploadRequest({ transfer: "backend" }))).json();
+    const ticket = await legacyTicket(1024, storage === "local_disk");
     const id = ticket.videoId;
     expect(id).toMatch(/^[a-f0-9-]{36}$/);
     expect(ticket.uploadUrl).toBe("/api/tutor/videos/upload/" + id);
-    expect(JSON.stringify(ticket)).not.toContain("sig=");
+    expect(ticket.uploadUrl).not.toContain("sig=");
     const pending = await dbManager.schools.getVideoUpload(id);
     expect(pending).toMatchObject({ status: "UPLOADING", storage });
     expect(pending?.blobName).toContain(id);
@@ -222,7 +239,7 @@ describe("Tutor Video Upload, Catalog & Student Playback Pipeline", () => {
     const chunk = new Uint8Array(64 * 1024).fill(37);
     const sizeBytes = 12 * 1024 * 1024;
     const ids = await Promise.all([1, 2].map(async () => {
-      const ticket = await (await uploadVideo(uploadRequest({ transfer: "backend", sizeBytes }))).json();
+      const ticket = await legacyTicket(sizeBytes, true);
       let remaining = sizeBytes;
       const body = new ReadableStream<Uint8Array>({
         pull(controller) {
@@ -244,10 +261,8 @@ describe("Tutor Video Upload, Catalog & Student Playback Pipeline", () => {
 
   it("5. Verifies direct Azure upload before publishing and gives enrolled parents short-lived playback", async () => {
     configureAzure();
-    const response = await uploadVideo(uploadRequest());
-    expect(response.status).toBe(200);
-    const ticket = await response.json();
-    const sas = new URL(ticket.uploadUrl);
+    const ticket = await legacyTicket(1024, false);
+    const sas = new URL(ticket.directUrl!);
     expect(sas.hostname).toBe("thinkovavideos.blob.core.windows.net");
     expect(sas.searchParams.get("sp")).toBe("c");
     expect(sas.searchParams.get("spr")).toBe("https");
@@ -353,26 +368,11 @@ describe("Tutor Video Upload, Catalog & Student Playback Pipeline", () => {
     expect((await uploadVideo(wrongBatchReq)).status).toBe(403);
   });
 
-  it("3. Uploads MP4 file via /api/tutor/videos/upload and streams Range (206) requests to authenticated learners", async () => {
+  it("Streams existing disk recordings with Range (206) requests to authenticated learners", async () => {
     const payloadBytes = new TextEncoder().encode("0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ");
-    const formData = new FormData();
-    formData.append("courseId", "robotics-starter");
-    formData.append("weekNumber", "3");
-    formData.append("batchId", "batch_rohan_01");
-    formData.append("file", new File([payloadBytes], "week3-sonar.mp4", { type: "video/mp4" }));
-
-    const uploadReq = new NextRequest("http://localhost:3000/api/tutor/videos/upload", {
-      method: "POST",
-      headers: { Cookie: `${SESSION_COOKIE_NAME}=${tutorToken}` },
-      body: formData,
-    });
-    const uploadRes = await uploadVideo(uploadReq);
-    expect(uploadRes.status).toBe(200);
-
-    const uploaded = await uploadRes.json();
-    expect(uploaded.success).toBe(true);
-    expect(uploaded.storage).toBe("local_disk");
-    expect(uploaded.videoUrl).toMatch(/^\/api\/learning\/videos\/stream\/robotics-starter-w3-[a-f0-9]+\.mp4$/);
+    const filename = "robotics-starter-w3-abc123.mp4";
+    await fs.writeFile(path.join(tempUploadDir, filename), payloadBytes);
+    const uploaded = { filename, videoUrl: "/api/learning/videos/stream/" + filename };
 
     // Unauthenticated stream request must fail with 401
     const unauthStream = await streamVideo(

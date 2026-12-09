@@ -59,7 +59,14 @@ export class MongoDatabaseDriver implements IDatabaseDriver {
           return false;
         }
 
+        const maxPoolSize = Number(process.env.MONGO_MAX_POOL_SIZE || 20);
+        if (!Number.isSafeInteger(maxPoolSize) || maxPoolSize < 1) {
+          throw new Error("MONGO_MAX_POOL_SIZE must be a positive integer.");
+        }
         this.client = new MongoClient(this.connectionUri, {
+          maxPoolSize,
+          minPoolSize: 0,
+          waitQueueTimeoutMS: 10000,
           connectTimeoutMS: 10000,
           serverSelectionTimeoutMS: 10000,
         });
@@ -70,6 +77,9 @@ export class MongoDatabaseDriver implements IDatabaseDriver {
         console.log(`[MongoDatabaseDriver] Successfully connected to MongoDB Atlas (${this.db.databaseName})`);
         return true;
       } catch (err) {
+        await this.client?.close().catch(() => undefined);
+        this.client = null;
+        this.db = null;
         console.error("[MongoDatabaseDriver] Connection error:", err);
         this.isConnected = false;
         return false;

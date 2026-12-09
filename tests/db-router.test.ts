@@ -6,7 +6,7 @@ import { PreSchemaValidator, PreSchemaValidationError } from "../backend/databas
 import { UniversalSchemaMapper } from "../backend/database/schema/mapper";
 import { MemoryDatabaseDriver } from "../backend/database/drivers/memory-driver";
 import type { IDatabaseDriver, SupportedDialect, DatabaseDriverStatus } from "../backend/database/drivers/interface";
-import { GET as getDatabaseHealth } from "../src/app/api/db/route";
+import { GET as getDatabaseHealth } from "../backend/app/api/db/route";
 
 describe("Pre-High Stable DB Routing & Pre-Schema Integration", () => {
   let router: DatabaseRouter;

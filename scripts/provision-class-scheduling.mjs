@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { parseArgs } from "node:util";
+import { fileURLToPath } from "node:url";
 import nextEnv from "@next/env";
 import { MongoClient } from "mongodb";
 
@@ -13,7 +14,7 @@ const { values } = parseArgs({
     "course-id": { type: "string" },
   },
 });
-nextEnv.loadEnvConfig(process.cwd());
+nextEnv.loadEnvConfig(fileURLToPath(new URL("../backend", import.meta.url)));
 
 const schoolsUri = process.env.SCHOOLS_DATABASE_URL?.trim();
 const commerceUri = process.env.STUDENTS_COMMERCE_DATABASE_URL?.trim();

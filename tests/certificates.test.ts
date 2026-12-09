@@ -1,9 +1,9 @@
 import { authenticateParent } from "./fixtures";
 import { dbManager } from "../backend/database/client";
 import { describe, it, expect } from "vitest";
-import { getStudentProgressData, CANONICAL_COURSES_PROGRESS } from "../src/data/progress-data";
-import { GET as getCertificates, POST as postCertificates } from "../src/app/api/learning/certificates/route";
-import { GET as downloadCertificate } from "../src/app/api/learning/certificates/download/route";
+import { getStudentProgressData, CANONICAL_COURSES_PROGRESS } from "@shared/data/progress-data";
+import { GET as getCertificates, POST as postCertificates } from "../backend/app/api/learning/certificates/route";
+import { GET as downloadCertificate } from "../backend/app/api/learning/certificates/download/route";
 import { NextRequest } from "next/server";
 
 describe("Progress & Certificates Engine and API", () => {

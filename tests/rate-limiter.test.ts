@@ -5,8 +5,8 @@ import {
   getClientIp,
   clearRateLimitStore,
   createRateLimitExceededResponse,
-} from "../src/lib/rate-limiter";
-import { proxy } from "../src/proxy";
+} from "../backend/lib/rate-limiter";
+import { proxy } from "../backend/middleware";
 
 describe("Public Endpoints Rate-Limiter & Bot / Carding Protection", () => {
   beforeEach(() => {

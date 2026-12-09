@@ -19,7 +19,8 @@ try {
     }
     $port = (docker port $name 27017/tcp).Split(':')[-1]
     $env:THINKOVA_CLASS_TEST_MONGO_URI = "mongodb://127.0.0.1:${port}/thinkova_class_test?directConnection=true"
-    node node_modules/vitest/vitest.mjs run tests/tutor-class-scheduling.test.ts tests/recording-backend-load.test.ts
+    # Serialize suites so the load test has the disposable Mongo instance to itself.
+    node node_modules/vitest/vitest.mjs run --no-file-parallelism tests/tutor-class-scheduling.test.ts tests/recording-backend-load.test.ts tests/recording-review-azure.test.ts
     if ($LASTEXITCODE -ne 0) { throw 'Recording backend tests failed.' }
 } finally {
     if ($container -and $container -match '^[a-f0-9]{64}$') { docker stop $container | Out-Null }

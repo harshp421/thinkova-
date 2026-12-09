@@ -1,5 +1,5 @@
-import { enrollmentPricing } from "../../../src/lib/enrollment-pricing";
-import { allCourses } from "../../../src/data/tracks";
+import { enrollmentPricing } from "@shared/lib/enrollment-pricing";
+import { allCourses } from "@shared/data/tracks";
 import type {
   UserEntity,
   StudentEntity,

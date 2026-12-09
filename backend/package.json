@@ -1,0 +1,20 @@
+{
+  "name": "@thinkova/backend",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "dev": "next dev --webpack -H 127.0.0.1 -p 4000",
+    "build": "next build --webpack",
+    "start": "next start -H 127.0.0.1 -p 4000"
+  },
+  "dependencies": {
+    "next": "^16.4.6",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "zod": "^3.24.1",
+    "@azure/identity": "^4.14.1",
+    "@microsoft/microsoft-graph-client": "^3.0.7",
+    "mongodb": "^7.9.0",
+    "nodemailer": "^10.3.1"
+  }
+}

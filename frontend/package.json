@@ -1,0 +1,21 @@
+{
+  "name": "@thinkova/frontend",
+  "version": "1.0.0",
+  "private": true,
+  "scripts": {
+    "dev": "next dev --webpack -H 127.0.0.1 -p 3107",
+    "build": "next build --webpack",
+    "start": "next start -H 127.0.0.1 -p 3107"
+  },
+  "dependencies": {
+    "next": "^16.4.6",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0",
+    "zod": "^3.24.1",
+    "@hookform/resolvers": "^3.9.1",
+    "clsx": "^2.1.1",
+    "lucide-react": "^0.469.0",
+    "react-hook-form": "^7.54.2",
+    "tailwind-merge": "^2.6.0"
+  }
+}

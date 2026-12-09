@@ -3,27 +3,27 @@ import { authenticateParent } from "./fixtures";
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { NextRequest } from "next/server";
 import crypto from "crypto";
-import { POST as postMailSend } from "../src/app/api/mail/send/route";
-import { POST as postSmtpSend } from "../src/app/api/smtp/send/route";
-import { POST as postLogin } from "../src/app/api/auth/login/route";
-import { POST as postCashfreeOrder } from "../src/app/api/cashfree/order/route";
-import { POST as postCashfreeWebhook } from "../src/app/api/cashfree/webhook/route";
+import { POST as postMailSend } from "../backend/app/api/mail/send/route";
+import { POST as postSmtpSend } from "../backend/app/api/smtp/send/route";
+import { POST as postLogin } from "../backend/app/api/auth/login/route";
+import { POST as postCashfreeOrder } from "../backend/app/api/cashfree/order/route";
+import { POST as postCashfreeWebhook } from "../backend/app/api/cashfree/webhook/route";
 import {
   GET as getNotificationStatus,
   POST as postNotificationStatus,
-} from "../src/app/api/notifications/status/route";
-import { GET as getCron, POST as postCron } from "../src/app/api/cron/route";
+} from "../backend/app/api/notifications/status/route";
+import { GET as getCron, POST as postCron } from "../backend/app/api/cron/route";
 import { dbManager } from "../backend/database/client";
 import { hashPassword } from "../backend/auth/crypto";
 import {
   getSessionSecret,
   createSessionToken,
   verifySessionToken,
-} from "../src/lib/auth-session";
+} from "../backend/lib/auth-session";
 import {
   getSessionSecretEdge,
   verifySessionTokenEdge,
-} from "../src/lib/auth-edge";
+} from "../frontend/src/lib/auth-edge";
 
 describe("[SEC-01] Open Email Relay Prevention Guard", () => {
   const originalCronSecret = process.env.CRON_SECRET;

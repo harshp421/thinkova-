@@ -1,8 +1,8 @@
 import { describe, it, expect, beforeEach } from "vitest";
-import { GET as getDeviceSpecimen, POST as postDeviceSpecimen } from "../src/app/api/profile/device-specimen/route";
+import { GET as getDeviceSpecimen, POST as postDeviceSpecimen } from "../backend/app/api/profile/device-specimen/route";
 import { NextRequest } from "next/server";
 import { createTestSession } from "./fixtures";
-import { SESSION_COOKIE_NAME } from "../src/lib/auth-session";
+import { SESSION_COOKIE_NAME } from "../backend/lib/auth-session";
 
 describe("Profile and Device Specimen Handshake API", () => {
   let sessionCookie = "";
@@ -101,7 +101,7 @@ describe("Profile and Device Specimen Handshake API", () => {
   it("4. AppSidebar routes profile navigation directly to /profile instead of /who-is-learning", async () => {
     // Read the AppSidebar file to verify the navItem mapping
     const fs = await import("fs");
-    const appSidebarContent = fs.readFileSync("src/components/layout/AppSidebar.tsx", "utf8");
+    const appSidebarContent = fs.readFileSync("frontend/src/components/layout/AppSidebar.tsx", "utf8");
 
     // Profile item must route to /profile
     expect(appSidebarContent).toContain('id: "profile"');

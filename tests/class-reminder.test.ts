@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach } from "vitest";
 import { classReminderJob, clearSentRemindersCache } from "../backend/jobs/class-reminder-job";
 import { preAggregators } from "../backend/aggregators";
 import { whatsappTemplates } from "../backend/templates/whatsapp-templates";
-import { GET, POST } from "../src/app/api/cron/class-reminders/route";
+import { GET, POST } from "../backend/app/api/cron/class-reminders/route";
 import { NextRequest } from "next/server";
 import type { CronTrigger } from "../backend/cron/types";
 import { seedDynamicTestData } from "./fixtures";
