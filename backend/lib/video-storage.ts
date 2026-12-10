@@ -2,7 +2,9 @@ import crypto from "node:crypto";
 import fs from "node:fs/promises";
 import path from "node:path";
 
-export const MAX_VIDEO_UPLOAD_BYTES = 500 * 1024 * 1024; // 500 MB
+export const MAX_VIDEO_UPLOAD_BYTES = 500 * 1024 * 1024;
+export const MAX_RESUMABLE_VIDEO_BYTES = 1024 ** 3;
+export const VIDEO_SOURCE_CHUNK_BYTES = 8 * 1024 * 1024;
 const ALLOWED_VIDEO_EXTENSIONS = new Set([".mp4", ".webm", ".mov", ".m4v"]);
 const ALLOWED_VIDEO_MIME_TYPES = new Set([
   "video/mp4",
@@ -25,6 +27,14 @@ export interface AzureBlobConfig {
   containerName: string;
   endpointSuffix: string;
   isPublicContainer: boolean;
+}
+
+export interface BlobSasOptions {
+  cacheControl?: string;
+  contentDisposition?: string;
+  contentType?: string;
+  baseUrl?: string;
+  stripContainer?: boolean;
 }
 
 export interface VideoUploadResult {
@@ -97,6 +107,7 @@ export function validateVideoUploadInput(input: {
   fileName: string;
   mimeType?: string;
   sizeBytes: number;
+  maxBytes?: number;
 }): { ok: true; ext: string; contentType: string } | { ok: false; error: string } {
   const ext = path.extname(input.fileName || "").toLowerCase();
   if (!ALLOWED_VIDEO_EXTENSIONS.has(ext)) {
@@ -118,10 +129,11 @@ export function validateVideoUploadInput(input: {
     return { ok: false, error: "Uploaded video file is empty." };
   }
 
-  if (input.sizeBytes > MAX_VIDEO_UPLOAD_BYTES) {
+  const limit = input.maxBytes ?? MAX_VIDEO_UPLOAD_BYTES;
+  if (input.sizeBytes > limit) {
     return {
       ok: false,
-      error: `Video exceeds maximum upload limit of ${Math.round(MAX_VIDEO_UPLOAD_BYTES / (1024 * 1024))} MB.`,
+      error: `Video exceeds maximum upload limit of ${Math.round(limit / (1024 * 1024))} MB.`,
     };
   }
 
@@ -216,7 +228,8 @@ export function generateBlobSas(
   config: AzureBlobConfig,
   blobName: string,
   permissions = "r",
-  expiresAt = new Date(Date.now() + 2 * 60 * 60 * 1000)
+  expiresAt = new Date(Date.now() + 2 * 60 * 60 * 1000),
+  options?: BlobSasOptions
 ): string {
   const now = new Date();
   const start = new Date(now.getTime() - 5 * 60 * 1000).toISOString().replace(/\.\d{3}Z$/, "Z");
@@ -224,7 +237,11 @@ export function generateBlobSas(
     .toISOString()
     .replace(/\.\d{3}Z$/, "Z");
   const version = "2021-12-02";
-  const canonicalizedResource = `/blob/${config.accountName}/${config.containerName}/${blobName}`;
+  const normalizedBlobName = blobName.replace(/^\/+/, "");
+  const canonicalizedResource = `/blob/${config.accountName}/${config.containerName}/${normalizedBlobName}`;
+  const rscc = options?.cacheControl?.trim() ?? "";
+  const rscd = options?.contentDisposition?.trim() ?? "";
+  const rsct = options?.contentType?.trim() ?? "";
 
   const stringToSign = [
     permissions,
@@ -238,11 +255,11 @@ export function generateBlobSas(
     "b", // signedResource (blob)
     "", // signedSnapshotTime
     "", // signedEncryptionScope
-    "", // rscc
-    "", // rscd
+    rscc,
+    rscd,
     "", // rsce
     "", // rscl
-    "", // rsct
+    rsct,
   ].join("\n");
 
   const sig = crypto
@@ -259,8 +276,24 @@ export function generateBlobSas(
     spr: "https",
     sig,
   });
+  if (rscc) query.set("rscc", rscc);
+  if (rscd) query.set("rscd", rscd);
+  if (rsct) query.set("rsct", rsct);
 
-  return `https://${config.accountName}.blob.${config.endpointSuffix}/${config.containerName}/${blobName}?${query.toString()}`;
+  let originBase = `https://${config.accountName}.blob.${config.endpointSuffix}`;
+  if (options?.baseUrl) {
+    const parsed = new URL(options.baseUrl);
+    if (parsed.protocol !== "https:" || parsed.username || parsed.password || parsed.search || parsed.hash) {
+      throw new Error("Blob SAS baseUrl must be a clean HTTPS URL without credentials, query, or fragment.");
+    }
+    const cleanPath = parsed.pathname.replace(/\/+$/, "");
+    originBase = `${parsed.origin}${cleanPath}`;
+  }
+  const resourcePath = options?.baseUrl && options?.stripContainer
+    ? `/${normalizedBlobName}`
+    : `/${config.containerName}/${normalizedBlobName}`;
+
+  return `${originBase}${resourcePath}?${query.toString()}`;
 }
 
 export async function uploadToAzureBlob(

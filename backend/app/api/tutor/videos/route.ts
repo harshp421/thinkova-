@@ -8,6 +8,7 @@ import {
 } from "@backend/lib/tutor-access";
 import { getAzureBlobConfig, isValidVideoUrl } from "@backend/lib/video-storage";
 import { videoUploadId } from "@backend/lib/video-uploads";
+import { assignedRecordingCourses, latestPublications } from "@backend/recordings/library";
 
 export const runtime = "nodejs";
 
@@ -24,9 +25,10 @@ export async function GET(req: NextRequest) {
     const access = await verifyTutorVideoAccess(session, batchId);
     if (!access.allowed) return NextResponse.json({ error: access.error }, { status: access.status });
 
-    const [shared, courses] = await Promise.all([
+    const [shared, courses, assignment] = await Promise.all([
       dbManager.commerce.getSharedCurriculum(courseId, batchId),
       getMergedCourseCatalog(),
+      assignedRecordingCourses(session, batchId),
     ]);
 
     const fallback = resolveCourseFallback(courseId, shared.course);
@@ -60,7 +62,8 @@ export async function GET(req: NextRequest) {
       courseId,
       batchId: batchId || null,
       courseTitle: shared.course?.title || fallback.courseTitle,
-      courses,
+      courses: courses.filter(course => !assignment.courseIds || assignment.courseIds.includes(course.id)),
+      recordings: assignment.tutor ? await latestPublications(assignment.tutor.id) : [],
       weeklyPlan,
       videos: shared.videos,
       storageMode: getAzureBlobConfig() ? "azure_blob" : "local_disk",
@@ -90,6 +93,9 @@ export async function POST(req: NextRequest) {
     const notes = body.notes ? String(body.notes).trim() : undefined;
     const batchId = body.batchId ? String(body.batchId).trim() : undefined;
 
+    if (session.role === "TUTOR" && !batchId) {
+      return NextResponse.json({ error: "Choose an assigned batch before publishing." }, { status: 403 });
+    }
     const authCheck = await verifyTutorVideoAccess(session, batchId);
     if (!authCheck.allowed) {
       return NextResponse.json({ error: authCheck.error }, { status: authCheck.status });
@@ -97,6 +103,10 @@ export async function POST(req: NextRequest) {
 
     if (!courseId) {
       return NextResponse.json({ error: "Missing required 'courseId' parameter" }, { status: 400 });
+    }
+    const { courseIds } = await assignedRecordingCourses(session, batchId);
+    if (courseIds && !courseIds.includes(courseId)) {
+      return NextResponse.json({ error: "An active tutor assignment for this course is required." }, { status: 403 });
     }
     if (!Number.isInteger(weekNumber) || weekNumber < 1 || weekNumber > 16) {
       return NextResponse.json({ error: "Invalid 'weekNumber'. Expected an integer between 1 and 16." }, { status: 400 });
