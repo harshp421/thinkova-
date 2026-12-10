@@ -133,7 +133,7 @@ function LoginForm() {
           </h1>
           <p className="mt-1.5 text-sm leading-[22px] text-[#667085]">
             {isAdminRequested
-              ? (errorParam === "admin_required" ? "Your current account cannot approve recordings. Sign in with your ThinkOva super-admin account." : "Sign in with your ThinkOva super-admin account to review recordings.")
+              ? (errorParam === "admin_required" ? "Sign in with your ThinkOva super-admin account to access the recordings library." : "Sign in with your ThinkOva super-admin account to view published recordings.")
               : isTutorRequested
               ? "Tutors access cohort rosters, assessments, and lab schedules."
               : "Parents manage the account. Children pick their profile next."}

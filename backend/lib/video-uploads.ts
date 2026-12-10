@@ -27,6 +27,11 @@ export async function createVideoUpload(input: {
   contentType: string;
   sizeBytes: number;
   ext: string;
+  chunkSize?: number;
+  sourceIdentity?: string;
+  tutorId?: string;
+  tutorName?: string;
+  courseTitle?: string;
 }, local = false, reviewRequired = false) {
   if (local && process.env.NODE_ENV === "production") throw new Error("Private Azure storage is required.");
   if (process.env.NODE_ENV === "production" && dbRouter.getDriverForDomain("schools").dialect !== "mongodb") {
@@ -34,11 +39,14 @@ export async function createVideoUpload(input: {
   }
   const config = local ? undefined : requireAzureVideoStorage();
   const id = crypto.randomUUID();
-  const expiresAt = new Date(Date.now() + 30 * 60 * 1000);
+  const expiresAt = new Date(Date.now() + (input.chunkSize ? 24 * 60 : 30) * 60_000);
   const upload: VideoUploadEntity = {
     id,
     reviewRequired,
     ownerUserId: input.ownerUserId,
+    ...(input.tutorId ? { tutorId: input.tutorId } : {}),
+    ...(input.tutorName ? { tutorName: input.tutorName } : {}),
+    ...(input.courseTitle ? { courseTitle: input.courseTitle } : {}),
     courseId: input.courseId,
     batchId: input.batchId,
     weekNumber: input.weekNumber,
@@ -49,6 +57,7 @@ export async function createVideoUpload(input: {
     originalFileName: input.originalFileName,
     contentType: input.contentType,
     sizeBytes: input.sizeBytes,
+    ...(input.chunkSize ? { chunkSize: input.chunkSize, sourceIdentity: input.sourceIdentity, chunks: {} } : {}),
     status: "UPLOADING",
     createdAt: new Date(),
     expiresAt,

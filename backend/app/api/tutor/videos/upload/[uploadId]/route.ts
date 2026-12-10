@@ -3,8 +3,9 @@ import { dbManager } from "@backend/database/client";
 import { getSessionFromRequest } from "@backend/lib/auth-session";
 import { verifyTutorVideoAccess } from "@backend/lib/tutor-access";
 import { verifyVideoUpload, videoUploadUrl } from "@backend/lib/video-uploads";
-import { stageRecording, stagedPreview } from "@backend/recordings/review";
+import { publishRecording, stagedPreview } from "@backend/recordings/review";
 import { storeVideoStream } from "@backend/recordings/store-video";
+import { queueSourceUpload, receiveSourceChunk } from "@backend/recordings/source-chunks";
 import { applyVideoCors, checkVideoApiCors } from "@backend/lib/video-api-cors";
 
 export const runtime = "nodejs";
@@ -25,8 +26,29 @@ async function handle(req: NextRequest, { params }: Context) {
   const access = await verifyTutorVideoAccess(session, upload.batchId);
   if (!access.allowed) return NextResponse.json({ error: access.error }, { status: access.status });
   try {
+    if (upload.status === "EXPIRED") return NextResponse.json({ error: "Upload ticket expired." }, { status: 410 });
+    if (upload.status === "UNPUBLISHED") return NextResponse.json({ error: "Recording unavailable." }, { status: 404 });
+    if (upload.chunkSize && (req.method !== "GET" || req.nextUrl.searchParams.has("status"))) {
+      if (!upload.job && upload.status !== "READY" && Date.now() >= new Date(upload.expiresAt).getTime()) {
+        return NextResponse.json({ error: "Upload ticket expired." }, { status: 410 });
+      }
+      if (req.method === "PUT") {
+        const chunk = req.nextUrl.searchParams.get("chunk");
+        await receiveSourceChunk(upload, chunk !== null && /^\d+$/.test(chunk) ? Number(chunk) : NaN,
+          req.headers.get("x-chunk-sha256") ?? "", req);
+        return NextResponse.json({ success: true });
+      }
+      if (req.method === "POST" && upload.status !== "READY") await queueSourceUpload(upload);
+      const status = upload.status === "READY" ? "READY" : req.method === "POST" ? "queued" : upload.job?.state ?? "UPLOADING";
+      return NextResponse.json({
+        success: true, videoId: upload.id, status, progress: upload.job?.progress ?? 0,
+        chunkSize: upload.chunkSize, chunks: upload.chunks ?? {}, sourceIdentity: upload.sourceIdentity,
+        error: upload.job?.state === "failed" ? "Processing failed. Retry the staged recording." : undefined,
+        videoUrl: status === "READY" ? videoUploadUrl(upload.id) : undefined,
+      }, { headers: { "Cache-Control": "private, no-store" } });
+    }
     if (req.method === "GET") {
-      if (upload.reviewRequired && ["PENDING_REVIEW", "APPROVED"].includes(upload.status)) return stagedPreview(upload);
+      if (upload.reviewRequired && ["STAGED", "PENDING_REVIEW", "APPROVED"].includes(upload.status)) return stagedPreview(upload);
       if (upload.status === "READY" && upload.storage === "azure_blob") {
         return new NextResponse(null, {
           status: 307,
@@ -40,9 +62,9 @@ async function handle(req: NextRequest, { params }: Context) {
       return NextResponse.json({ error: "File length or content type differs from the upload request." }, { status: 400 });
     }
     if (upload.reviewRequired) {
-      const status = req.method === "PUT" ? await stageRecording(upload, req.body!, req.signal) : upload.status;
-      if (status === "UPLOADING") return NextResponse.json({ error: "Transfer incomplete." }, { status: 409 });
-      return NextResponse.json({ success: true, uploadId, videoId: uploadId, status });
+      const status = await publishRecording(upload, req.signal, req.method === "PUT" ? req.body! : undefined);
+      return NextResponse.json({ success: true, uploadId, videoId: uploadId, status,
+        videoUrl: videoUploadUrl(uploadId), storage: upload.storage });
     }
     if (req.method === "POST" && upload.storage === "local_disk" && upload.status !== "READY") {
       return NextResponse.json({ error: "Video transfer is incomplete." }, { status: 409 });
@@ -56,7 +78,9 @@ async function handle(req: NextRequest, { params }: Context) {
       storage: ready.storage ?? "azure_blob",
     }, { headers: { "Cache-Control": "no-store" } });
   } catch (error) {
-    return NextResponse.json({ error: error instanceof Error ? error.message : "Video verification failed" }, { status: 409 });
+    const current = upload.reviewRequired ? await dbManager.schools.getVideoUpload(uploadId).catch(() => null) : null;
+    const resumable = current && ["STAGED", "PENDING_REVIEW", "APPROVED", "READY"].includes(current.status);
+    return NextResponse.json({ error: error instanceof Error ? error.message : "Video verification failed", resumable: Boolean(resumable) }, { status: 409 });
   }
 }
 
