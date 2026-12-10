@@ -784,17 +784,14 @@ export class PreSchemaCommerceRepository implements ICommerceRepository {
       { sort: { weekNumber: "asc" } },
       "schools"
     );
-    const videos = batchId
-      ? allCourseVideos.filter((v) => !v.batchId || v.batchId === batchId)
-      : allCourseVideos;
+    const videos = allCourseVideos.filter(v => !v.batchId || v.batchId === batchId);
 
     // Merge real videos into weeklyPlan (batch-specific takes precedence over course-wide)
     const basePlan = course?.weeklyPlan || [];
     const mergedPlan: CourseWeeklyPlanItem[] = basePlan.map((wp) => {
       const matchingVideo =
         (batchId ? videos.find((v) => v.weekNumber === wp.week && v.batchId === batchId) : undefined) ||
-        videos.find((v) => v.weekNumber === wp.week && !v.batchId) ||
-        videos.find((v) => v.weekNumber === wp.week);
+        videos.find((v) => v.weekNumber === wp.week && !v.batchId);
       return {
         ...wp,
         videoUrl: matchingVideo?.videoUrl || wp.videoUrl,

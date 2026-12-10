@@ -38,9 +38,13 @@ describe("Video API CORS with virtual authenticated sessions", () => {
 
   async function tutorSession() {
     await dbManager.schools.upsertTutor({
-      id: "cors_tutor", email: "cors-tutor@example.test", fullName: "Virtual Tutor", phone: "9999999999",
+      id: "cors_tutor", userId: "cors_tutor", email: "cors-tutor@example.test", fullName: "Virtual Tutor", phone: "9999999999",
       backgroundVerified: true, status: "ACTIVE", createdAt: new Date(),
     });
+    await dbRouter.upsert("batches", { id: "cors-batch", tutorId: "cors_tutor" }, "schools");
+    await dbRouter.upsert("courses", { id: "robotics-starter", title: "Robotics Starter", status: "ACTIVE" }, "schools");
+    await dbRouter.upsert("batch_course_assignments", { id: "cors-recording-assignment", batchId: "cors-batch",
+      courseId: "robotics-starter", status: "ACTIVE" }, "schools");
     return createTestSession({ userId: "cors_tutor", email: "cors-tutor@example.test", username: "cors-tutor", fullName: "Virtual Tutor", role: "TUTOR" });
   }
 
@@ -107,7 +111,7 @@ describe("Video API CORS with virtual authenticated sessions", () => {
     const req = new NextRequest(`${API}${PATH}`, {
       method: "POST",
       headers: { Origin: DASHBOARD, Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
-      body: JSON.stringify({ courseId: "robotics-starter", weekNumber: 1, fileName: "class.mp4", contentType: "video/mp4", sizeBytes: 1024 }),
+      body: JSON.stringify({ courseId: "robotics-starter", batchId: "cors-batch", weekNumber: 1, fileName: "class.mp4", contentType: "video/mp4", sizeBytes: 1024 }),
     });
     const gate = await proxy(req);
     expect(gate.headers.get("x-middleware-next")).toBe("1");

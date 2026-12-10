@@ -214,6 +214,11 @@ async function provisionDashboard(dashboard, commerce) {
       { name: "attendance_by_class", unique: true },
     ),
     dashboard.collection("tutor_activity").createIndex({ day: 1, tutorId: 1 }, { name: "activity_by_day" }),
+    dashboard.collection("tutor_recording_publications").createIndex({ tutorId: 1, publishedAt: -1 }, { name: "recordings_by_tutor" }),
+    dashboard.collection("tutor_recording_publications").createIndex(
+      { courseId: 1, weekNumber: 1, batchId: 1, publishedAt: -1 }, { name: "recordings_by_lesson_audience" },
+    ),
+    dashboard.collection("tutor_recording_publications").createIndex({ publishedAt: -1 }, { name: "recent_recording_notifications" }),
     commerce.collection("enrollments").createIndex(
       { cohortBatchId: 1, courseId: 1, status: 1, studentId: 1 },
       { name: "enrollment_by_class_scope" },
