@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
-import { dbManager } from "../backend/database/client";
+import { dbManager, dbRouter } from "../backend/database/client";
 import { createVideoUpload, videoUploadUrl } from "../backend/lib/video-uploads";
 import { createTestSession } from "./fixtures";
 import { SESSION_COOKIE_NAME } from "../backend/lib/auth-session";
@@ -34,6 +34,7 @@ describe("Tutor Video Upload, Catalog & Student Playback Pipeline", () => {
 
     await dbManager.schools.upsertTutor({
       id: "tutor_rohan",
+      userId: "tutor_rohan",
       fullName: "Rohan Mehta",
       email: "rohan.tutor@thinkova.ai",
       phone: "9876500001",
@@ -87,6 +88,10 @@ describe("Tutor Video Upload, Catalog & Student Playback Pipeline", () => {
       status: "RUNNING",
       createdAt: new Date(),
     });
+
+    await dbRouter.upsert("courses", { id: "robotics-starter", title: "Robotics Starter", status: "ACTIVE" }, "schools");
+    await dbRouter.upsert("batch_course_assignments", { id: "recording-assignment", batchId: "batch_rohan_01",
+      courseId: "robotics-starter", status: "ACTIVE" }, "schools");
 
     await dbManager.commerce.upsertUser({
       id: "usr_parent_vid_1",
@@ -299,6 +304,15 @@ describe("Tutor Video Upload, Catalog & Student Playback Pipeline", () => {
     });
     expect((await getBlobVideo(parentRequest, context)).status).toBe(404);
     expect((await publish()).status).toBe(200);
+    const record = await dbManager.schools.getVideoUpload(ticket.uploadId);
+    expect(record).toBeTruthy();
+    const metadata = { durationSeconds: 12.5, width: 1280, height: 720, hasAudio: true, chapters: [] };
+    await dbManager.schools.upsertVideoUpload({ ...record!, metadata });
+    const lesson = await getLearningVideos(new NextRequest(
+      "http://localhost:3000/api/learning/videos?studentId=stu_vid_1&courseId=robotics-starter&weekNumber=3",
+      { headers: { Cookie: `${SESSION_COOKIE_NAME}=${parentToken}` } },
+    ));
+    expect(await lesson.json()).toMatchObject({ video: { videoUrl: ticket.videoUrl, metadata } });
     const playback = await getBlobVideo(parentRequest, context);
     expect(playback.status).toBe(307);
     expect(playback.headers.get("cache-control")).toBe("private, no-store");
@@ -311,10 +325,18 @@ describe("Tutor Video Upload, Catalog & Student Playback Pipeline", () => {
   it("6. Rejects unavailable storage, invalid metadata, unknown batches and other tutors' upload completion", async () => {
     expect((await uploadVideo(uploadRequest())).status).toBe(503);
     configureAzure();
+    expect((await uploadVideo(uploadRequest({ batchId: null }))).status).toBe(400);
+    expect((await uploadVideo(uploadRequest({ batchId: undefined }))).status).toBe(403);
     expect((await uploadVideo(uploadRequest({ batchId: "missing" }))).status).toBe(404);
     expect((await uploadVideo(uploadRequest({ batchId: "batch_other_01" }))).status).toBe(403);
     expect((await uploadVideo(uploadRequest({ courseId: "missing-course" }))).status).toBe(404);
     expect((await uploadVideo(uploadRequest({ sizeBytes: 501 * 1024 * 1024 }))).status).toBe(400);
+    const large = { transfer: "chunks", sourceIdentity: "a".repeat(64), sizeBytes: 1024 ** 3 };
+    const reserved = await uploadVideo(uploadRequest(large));
+    expect(reserved.status).toBe(200);
+    const largeTicket = await reserved.json();
+    expect(large.sizeBytes / largeTicket.chunkSize).toBe(128);
+    expect((await uploadVideo(uploadRequest({ ...large, sizeBytes: large.sizeBytes + 1 }))).status).toBe(400);
     expect((await uploadVideo(uploadRequest({ fileName: "bad.exe" }))).status).toBe(400);
     const ticket = await (await uploadVideo(uploadRequest())).json();
     const otherToken = await createTestSession({ userId: "tutor_other", email: "other.tutor@thinkova.ai", username: "other", fullName: "Other Mentor", role: "TUTOR" });
@@ -404,7 +426,7 @@ describe("Tutor Video Upload, Catalog & Student Playback Pipeline", () => {
     );
     expect(catalogRes.status).toBe(200);
     const catalogData = await catalogRes.json();
-    expect(catalogData.courses.length).toBeGreaterThanOrEqual(8);
+    expect(catalogData.courses.map((course: { id: string }) => course.id)).toEqual(["robotics-starter"]);
     expect(catalogData.weeklyPlan.length).toBeGreaterThanOrEqual(6);
 
     // Publish video for Week 3

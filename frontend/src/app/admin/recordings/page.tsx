@@ -2,44 +2,57 @@
 import { useEffect, useState } from "react";
 
 type Entry = { id: string; originalFileName: string; courseId: string; batchId?: string; weekNumber: number; status: string };
+type Notice = { id: string; tutorName: string; courseTitle: string; batchId?: string; title: string; videoUrl: string; publishedAt: string };
 const endpoint = "/api/admin/recordings";
 
-export default function RecordingReview() {
+export default function PublishedRecordings() {
   const [rows, setRows] = useState<Entry[]>([]);
   const [message, setMessage] = useState("Loading recordings…");
-  const [busy, setBusy] = useState(false);
+  const [notifications, setNotifications] = useState<Notice[]>([]);
+  const [unpublishing, setUnpublishing] = useState<string>();
+  async function unpublish(id: string) {
+    setUnpublishing(id);
+    try {
+      const response = await fetch(endpoint, { method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ action: "unpublish", id }) });
+      if (!response.ok) throw new Error((await response.json()).error || "Could not unpublish the recording.");
+      await refresh();
+    } catch (error) { setMessage(error instanceof Error ? error.message : "Could not unpublish the recording."); }
+    finally { setUnpublishing(undefined); }
+  }
   async function refresh() {
     try {
       const res = await fetch(endpoint, { cache: "no-store" });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error);
       setRows(data.recordings);
-      setMessage(data.recordings.length ? "" : "No recordings awaiting review.");
+      setNotifications(data.notifications ?? []);
+      setMessage(data.recordings.length ? "" : "No published recordings.");
     } catch (err) { setMessage(err instanceof Error ? err.message : "Could not load recordings."); }
   }
-  useEffect(() => { void refresh(); }, []);
-  async function decide(id: string, decision: string) {
-    setBusy(true);
-    try {
-      const res = await fetch(endpoint, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ id, decision }) });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error);
-      await refresh();
-      setMessage(data.status === "READY" ? "Recording approved and stored in Azure." : "Recording rejected.");
-    } catch (err) { setMessage(err instanceof Error ? err.message : "Review failed."); }
-    finally { setBusy(false); }
-  }
+  useEffect(() => {
+    void refresh();
+    const timer = setInterval(() => void refresh(), 10_000);
+    return () => clearInterval(timer);
+  }, []);
   return <main className="mx-auto max-w-3xl space-y-5 p-8">
-    <h1 className="text-3xl font-bold">Recording approvals</h1>
-    <button onClick={refresh} disabled={busy}>Refresh queue</button>
+    <h1 className="text-3xl font-bold">Published recordings</h1>
+    <button onClick={refresh}>Refresh recordings</button>
     <p role="status">{message}</p>
+    {notifications.length > 0 && <section aria-label="Recording notifications" className="space-y-3" aria-live="polite">
+      <h2 className="text-xl font-semibold">Recording notifications</h2>
+      {notifications.map(notice => <article key={notice.id} className="rounded-xl border bg-white p-4">
+        <p><strong>{notice.tutorName}</strong> published <strong>{notice.title}</strong> for {notice.courseTitle}.</p>
+        <p className="text-sm text-stone-600">{notice.batchId || "Course-wide"} · {new Date(notice.publishedAt).toLocaleString()}</p>
+        <a className="text-sm font-semibold underline" href={notice.videoUrl}>Play recording</a>
+      </article>)}
+    </section>}
     {rows.map(row => <article key={row.id} className="space-y-3 rounded-xl border bg-white p-5">
       <h2 className="font-semibold">{row.originalFileName}</h2>
       <p>{row.courseId} · Week {row.weekNumber} · {row.batchId || "Course-wide"}</p>
-      <video controls preload="none" className="w-full" src={endpoint + "?preview=" + encodeURIComponent(row.id)} />
-      <div className="flex gap-5"><button disabled={busy} onClick={() => decide(row.id, "approve")}>
-        {row.status === "APPROVED" ? "Retry Azure transfer" : "Approve and upload"}</button>
-        {row.status === "PENDING_REVIEW" && <button disabled={busy} onClick={() => decide(row.id, "reject")}>Reject</button>}</div>
+      <button type="button" disabled={Boolean(unpublishing)} className="text-sm font-semibold underline"
+        onClick={() => void unpublish(row.id)}>{unpublishing === row.id ? "Unpublishing…" : "Unpublish recording"}</button>
+      <video controls preload="none" className="w-full" src={"/api/learning/videos/blob/" + encodeURIComponent(row.id)} />
     </article>)}
   </main>;
 }

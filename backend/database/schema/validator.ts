@@ -283,6 +283,7 @@ export class PreSchemaValidator {
       studentId,
       cohortBatchId,
       levelNumber: Number(data.levelNumber || 1),
+      courseId: data.courseId,
       levelTitle: data.levelTitle || `Level ${data.levelNumber || 1}`,
       attendance: (data.attendance || "PRESENT") as AssessmentEntity["attendance"],
       projectTitle: data.projectTitle || "Student AI Project",

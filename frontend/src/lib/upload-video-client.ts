@@ -6,6 +6,23 @@ interface UploadResponse {
   storage?: "azure_blob" | "local_disk";
 }
 
+export class ResumableVideoUploadError extends Error {
+  constructor(public readonly videoId: string) {
+    super("The transfer was interrupted. Resume to continue sending the staged recording.");
+  }
+}
+
+export async function resumeTutorVideo(videoId: string): Promise<UploadResponse> {
+  const response = await fetch("/api/tutor/videos/upload/" + encodeURIComponent(videoId), { method: "POST" })
+    .catch(() => null);
+  const result = await response?.json().catch(() => null);
+  if (!response || !result || result.resumable) throw new ResumableVideoUploadError(videoId);
+  if (!response.ok || !result.success || result.videoId !== videoId || !result.videoUrl) {
+    throw new Error(result.error || "Video verification failed.");
+  }
+  return result;
+}
+
 function sendFile(url: string, method: string, data: File, headers: Record<string, string>, onProgress: (percent: number) => void): Promise<string> {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
@@ -53,11 +70,14 @@ export async function uploadTutorVideo(input: {
     result = JSON.parse(await sendFile(endpoint, "PUT", file, ticket.headers, onProgress));
   } catch (transferError) {
     // A lost response can follow a successful transfer. Check the original ID before asking for another file.
-    const verified = await fetch(endpoint, { method: "POST" }).catch(() => null);
-    if (!verified?.ok) throw transferError;
-    result = await verified.json();
+    try {
+      result = await resumeTutorVideo(ticket.videoId);
+    } catch (error) {
+      if (error instanceof ResumableVideoUploadError) throw error;
+      throw transferError;
+    }
   }
-  if (!result.success || result.videoId !== ticket.videoId || (!result.videoUrl && !["PENDING_REVIEW", "APPROVED", "READY"].includes(result.status || ""))) throw new Error("Video verification failed.");
+  if (!result.success || result.videoId !== ticket.videoId || !result.videoUrl) throw new Error("Video verification failed.");
   onProgress(100);
   return result;
 }

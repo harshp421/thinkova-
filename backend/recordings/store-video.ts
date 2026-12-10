@@ -35,13 +35,16 @@ export async function storeVideoStream(upload: VideoUploadEntity, body: Readable
     if (!path) throw new Error("Invalid video storage path.");
     await mkdir(getLocalVideoDir(), { recursive: true });
     const temp = path + "." + randomUUID() + ".part";
+    const output = createWriteStream(temp, { flags: "wx" });
+    const closed = new Promise<void>(resolve => output.once("close", resolve));
     try {
-      await pipeline(chunks, createWriteStream(temp, { flags: "wx" }), { signal });
+      await pipeline(chunks, output, { signal });
       // Atomic create-only publication. Concurrent retries cannot replace a completed file.
       try { await link(temp, path); }
       catch (err) { if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err; }
       if ((await stat(path)).size !== upload.sizeBytes) throw new Error("Stored video size does not match.");
     } finally {
+      await closed;
       await unlink(temp).catch(err => { if (err.code !== "ENOENT") throw err; });
     }
     const ready = { ...upload, status: "READY" as const, completedAt: new Date() };

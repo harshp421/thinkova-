@@ -2,6 +2,8 @@ import { requireStudentAccess } from "@backend/lib/student-access";
 import { resolveCourseFallback } from "@backend/lib/tutor-access";
 import { NextRequest, NextResponse } from "next/server";
 import { dbManager } from "@backend/database/client";
+import { videoUploadId } from "@backend/lib/video-uploads";
+import { listCourseRecordings } from "@backend/recordings/library";
 
 export async function GET(req: NextRequest) {
   try {
@@ -23,9 +25,10 @@ export async function GET(req: NextRequest) {
     const studentProgress = await dbManager.commerce.getCourseProgressByStudent(studentId!, courseId);
 
     // Dynamic fetch from thinkova_schools.course_videos & shared curriculum (preferring student's batch, fallback to course-wide)
-    const [video, shared] = await Promise.all([
+    const [video, shared, recordings] = await Promise.all([
       dbManager.schools.getCourseVideoByWeek(courseId, weekNumber, enrolled.cohortBatchId),
       dbManager.commerce.getSharedCurriculum(courseId, enrolled.cohortBatchId),
+      listCourseRecordings(courseId, weekNumber, enrolled.cohortBatchId),
     ]);
 
     const fallback = resolveCourseFallback(courseId, shared.course);
@@ -45,6 +48,11 @@ export async function GET(req: NextRequest) {
         }
       : null;
 
+    const uploadId = resolvedVideoUrl ? videoUploadId(resolvedVideoUrl) : undefined;
+    const upload = uploadId ? await dbManager.schools.getVideoUpload(uploadId) : null;
+    const metadata = upload?.status === "READY" && upload.courseId === courseId && upload.weekNumber === weekNumber &&
+      (!upload.batchId || upload.batchId === enrolled.cohortBatchId) ? upload.metadata : undefined;
+
     return NextResponse.json({
       success: true,
       courseId,
@@ -53,7 +61,9 @@ export async function GET(req: NextRequest) {
       isEnrolled: true,
       courseTitle: shared.course?.title || fallback.courseTitle,
       hasUploadedVideo,
-      video: resolvedVideo,
+      video: resolvedVideo && metadata ? { ...resolvedVideo, metadata } : resolvedVideo,
+      recordings: recordings.map(({ _id, title, videoUrl, metadata, tutorName }) =>
+        ({ id: _id, title, videoUrl, metadata, tutorName })),
       weeklyPlan,
       currentMilestone: studentProgress?.milestones.find((m) => m.weekNumber === weekNumber) || null,
     });

@@ -2,6 +2,7 @@ import { getSessionFromRequest } from "@backend/lib/auth-session";
 import { NextRequest, NextResponse } from "next/server";
 import { dbManager } from "@backend/database/client";
 import { AssessmentEntity } from "@backend/database/types";
+import { assignedRecordingCourses } from "@backend/recordings/library";
 
 export const runtime = "nodejs";
 
@@ -18,6 +19,7 @@ export async function GET(req: NextRequest) {
 
     if (batchId) {
       assessments = await dbManager.commerce.getAssessmentsByBatchId(batchId);
+      if (studentId) assessments = assessments.filter(item => item.studentId === studentId);
     } else if (studentId) {
       assessments = await dbManager.commerce.getAssessmentsByStudentId(studentId);
     } else {
@@ -25,7 +27,7 @@ export async function GET(req: NextRequest) {
     }
 
     if (session.role === "TUTOR") {
-      const tutor = (await dbManager.schools.listAllTutors()).find(item => item.email.toLowerCase() === session.email.toLowerCase());
+      const { tutor } = await assignedRecordingCourses(session, batchId ?? undefined);
       const allowed = new Set(tutor ? (await dbManager.schools.listBatchesByTutorId(tutor.id)).map(b => b.id) : []);
       assessments = assessments.filter(item => allowed.has(item.cohortBatchId));
     }
@@ -48,7 +50,8 @@ export async function POST(req: NextRequest) {
     const body = await req.json();
 
     const studentId = String(body.studentId || "").trim();
-    const cohortBatchId = String(body.cohortBatchId || "batch_pune_campus_01").trim();
+    const cohortBatchId = String(body.cohortBatchId || "").trim();
+    const requestedCourseId = String(body.courseId || "").trim();
     const levelNumber = Number(body.levelNumber || 1);
     const levelTitle = String(body.levelTitle || `Level ${levelNumber} Assessment`).trim();
     const attendance = (body.attendance === "ABSENT" ? "ABSENT" : "PRESENT") as "PRESENT" | "ABSENT";
@@ -58,23 +61,26 @@ export async function POST(req: NextRequest) {
     const tutorFeedback = String(body.tutorFeedback || "Great participation in lab session.").trim();
     const safetyPledgeVerified = Boolean(body.safetyPledgeVerified ?? true);
 
-    if (!studentId) {
-      return NextResponse.json({ error: "Missing required studentId parameter." }, { status: 400 });
+    if (!studentId || !cohortBatchId) {
+      return NextResponse.json({ error: "Choose a student and batch." }, { status: 400 });
     }
 
-    if (session.role === "TUTOR") {
-      const batch = await dbManager.schools.getBatch(cohortBatchId);
-      const tutor = batch && await dbManager.schools.getTutor(batch.tutorId);
-      const roster = await dbManager.commerce.getEnrollmentsByBatchId(cohortBatchId);
-      if (tutor?.email.toLowerCase() !== session.email.toLowerCase() || !roster.some(e => e.studentId === studentId && e.status === "ENROLLED")) {
-        return NextResponse.json({ error: "Forbidden" }, { status: 403 });
-      }
+    const { courseIds } = await assignedRecordingCourses(session, cohortBatchId);
+    const enrollments = await dbManager.commerce.getEnrollmentsByStudentId(studentId);
+    const eligible = [...new Set(enrollments.filter(enrollment => enrollment.status === "ENROLLED" &&
+      enrollment.cohortBatchId === cohortBatchId && enrollment.courseId && (!courseIds || courseIds.includes(enrollment.courseId)))
+      .map(enrollment => enrollment.courseId!))];
+    const courseId = requestedCourseId || (eligible.length === 1 ? eligible[0] : undefined);
+    if (!courseId || !eligible.includes(courseId)) {
+      return NextResponse.json({ error: eligible.length > 1 && !courseId ? "Choose the student's course." : "Student is outside the assigned course and batch." },
+        { status: eligible.length > 1 && !courseId ? 400 : 403 });
     }
     const assessmentId = `asm_${studentId}_lvl${levelNumber}_${Date.now()}`;
 
     const assessment: AssessmentEntity = {
       id: assessmentId,
       studentId,
+      courseId,
       cohortBatchId,
       levelNumber,
       levelTitle,
@@ -92,7 +98,7 @@ export async function POST(req: NextRequest) {
 
     // 2. Synchronize Milestone progress with CourseProgress in DB
     try {
-      const progress = await dbManager.commerce.getCourseProgressByStudent(studentId);
+      const progress = await dbManager.commerce.getCourseProgressByStudent(studentId, courseId);
       if (progress && attendance === "PRESENT" && tutorScore >= 3) {
         const updatedMilestones = (progress.milestones || []).map((m) => {
           if (m.weekNumber === levelNumber) {
