@@ -1,5 +1,7 @@
 "use client";
 
+import type { RecordingMetadata } from "@shared/types/recording-metadata";
+
 import React, { useState, useEffect, useRef, useCallback } from "react";
 import Image from "next/image";
 import {
@@ -39,6 +41,16 @@ function getEmbedUrl(url?: string): { isEmbed: boolean; src: string } | null {
     isEmbed: false,
     src: trimmed,
   };
+}
+
+function resolveProtectedVideoSrc(rawUrl: string, studentId: string, nonce: number): string {
+  if (!rawUrl.startsWith("/api/learning/videos/blob/")) return rawUrl;
+  const [basePath, existingQuery] = rawUrl.split("?");
+  const qs = new URLSearchParams(existingQuery || "");
+  if (studentId) qs.set("studentId", studentId);
+  if (nonce > 0) qs.set("r", String(nonce));
+  const query = qs.toString();
+  return query ? `${basePath}?${query}` : basePath!;
 }
 
 export interface LessonPlayerSectionProps {
@@ -106,6 +118,11 @@ export function LessonPlayerSection({
   ]);
 
   const playerContainerRef = useRef<HTMLDivElement>(null);
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const pendingSeekRef = useRef<{ time: number; shouldPlay: boolean } | null>(null);
+  const [playbackNonce, setPlaybackNonce] = useState(0);
+  const [playbackRetryCount, setPlaybackRetryCount] = useState(0);
+  const [playbackError, setPlaybackError] = useState<string | null>(null);
   const [tutorVideo, setTutorVideo] = useState<{
     id?: string;
     title?: string;
@@ -113,7 +130,19 @@ export function LessonPlayerSection({
     duration?: string;
     tutorName?: string;
     notes?: string;
+    metadata?: RecordingMetadata;
   } | null>(null);
+  const [availableRecordings, setAvailableRecordings] = useState<{
+    id: string; title: string; videoUrl: string; tutorName?: string; metadata?: RecordingMetadata;
+  }[]>([]);
+  const [playbackDetails, setPlaybackDetails] = useState<{
+    url: string;
+    durationSeconds?: number;
+    width: number;
+    height: number;
+  } | null>(null);
+  const metadata = tutorVideo?.metadata ??
+    (playbackDetails && playbackDetails.url === tutorVideo?.videoUrl ? playbackDetails : undefined);
   const [resolvedCourseTitle, setResolvedCourseTitle] = useState<string>(propCourseTitle || "ThinkOva Lab Studio");
   const [weeklyPlan, setWeeklyPlan] = useState<Array<{
     week: number;
@@ -137,6 +166,7 @@ export function LessonPlayerSection({
         const data = await res.json();
         if (data?.courseTitle) setResolvedCourseTitle(data.courseTitle);
         if (Array.isArray(data?.weeklyPlan)) setWeeklyPlan(data.weeklyPlan);
+        setAvailableRecordings(Array.isArray(data.recordings) ? data.recordings : []);
         if (data?.video?.videoUrl) {
           setTutorVideo(data.video);
         } else {
@@ -154,9 +184,20 @@ export function LessonPlayerSection({
     fetchTutorVideo();
   }, [fetchTutorVideo]);
 
-  // Dynamic video timeline advancement (Lesson moving animation)
   useEffect(() => {
-    if (!isPlaying || isLessonCompleted) return;
+    pendingSeekRef.current = null;
+    setPlaybackError(null);
+    setPlaybackRetryCount(0);
+    setPlaybackNonce(0);
+    if (tutorVideo?.videoUrl) {
+      setCurrentTimeSeconds(0);
+      setIsPlaying(false);
+    }
+  }, [tutorVideo?.videoUrl]);
+
+  // Dynamic video timeline advancement (only when no real video is loaded)
+  useEffect(() => {
+    if (tutorVideo?.videoUrl || !isPlaying || isLessonCompleted) return;
     const interval = setInterval(() => {
       setCurrentTimeSeconds((prev) => {
         const next = prev + playbackSpeed;
@@ -169,7 +210,7 @@ export function LessonPlayerSection({
       });
     }, 1000);
     return () => clearInterval(interval);
-  }, [isPlaying, isLessonCompleted, playbackSpeed, setIsLessonCompleted]);
+  }, [tutorVideo?.videoUrl, isPlaying, isLessonCompleted, playbackSpeed, setIsLessonCompleted]);
 
   // Auto countdown to quiz upon completion (Image 5)
   useEffect(() => {
@@ -184,12 +225,59 @@ export function LessonPlayerSection({
     return () => clearInterval(timer);
   }, [isLessonCompleted, isPausedCountdown, countdown, onNavigateQuiz]);
 
+  const seekVideoTo = useCallback((seconds: number) => {
+    setCurrentTimeSeconds(seconds);
+    setIsPlaying(true);
+    const el = videoRef.current;
+    if (el) {
+      el.currentTime = seconds;
+      void el.play().catch(() => undefined);
+    }
+  }, []);
+
+  const handleVideoError = useCallback(async (currentTarget: HTMLVideoElement) => {
+    const rawUrl = tutorVideo?.videoUrl;
+    if (!rawUrl || !rawUrl.startsWith("/api/learning/videos/blob/") || playbackRetryCount >= 2) {
+      setPlaybackError("Unable to load this recording right now. Check your connection or reload.");
+      return;
+    }
+
+    const resumeTime = Number.isFinite(currentTarget.currentTime) ? currentTarget.currentTime : 0;
+    const shouldPlay = !currentTarget.paused;
+
+    try {
+      const probeUrl = resolveProtectedVideoSrc(rawUrl, studentId, playbackNonce + 1);
+      const authRes = await fetch(probeUrl, {
+        method: "HEAD",
+        credentials: "include",
+        redirect: "manual",
+        cache: "no-store",
+      });
+      if ([401, 403, 404].includes(authRes.status)) {
+        setPlaybackError(
+          "Your session or enrollment access to this recording is no longer active. Refresh or sign in again."
+        );
+        return;
+      }
+    } catch {
+      // Allow bounded reauthorization retry when HEAD probe fails transiently.
+    }
+
+    pendingSeekRef.current = { time: resumeTime, shouldPlay };
+    setPlaybackRetryCount((count) => count + 1);
+    setPlaybackNonce((nonce) => nonce + 1);
+  }, [tutorVideo?.videoUrl, playbackRetryCount, playbackNonce, studentId]);
+
   const handleWatchAgain = () => {
     setCurrentTimeSeconds(0);
     setIsLessonCompleted(false);
     setIsPlaying(true);
     setCountdown(8);
     setIsPausedCountdown(false);
+    if (videoRef.current) {
+      videoRef.current.currentTime = 0;
+      void videoRef.current.play().catch(() => undefined);
+    }
   };
 
   const handleSkipToEnd = () => {
@@ -376,12 +464,68 @@ export function LessonPlayerSection({
                         allowFullScreen
                       />
                     ) : (
-                      <video
-                        src={tutorVideo.videoUrl}
-                        controls
-                        autoPlay
-                        className="w-full h-full object-contain"
-                      />
+                      <>
+                        <video
+                          ref={videoRef}
+                          src={resolveProtectedVideoSrc(tutorVideo.videoUrl, studentId, playbackNonce)}
+                          onLoadedMetadata={({ currentTarget }) => {
+                            setPlaybackError(null);
+                            setPlaybackDetails({
+                              url: tutorVideo.videoUrl!,
+                              durationSeconds: Number.isFinite(currentTarget.duration) ? currentTarget.duration : undefined,
+                              width: currentTarget.videoWidth,
+                              height: currentTarget.videoHeight,
+                            });
+                            const pending = pendingSeekRef.current;
+                            if (pending) {
+                              pendingSeekRef.current = null;
+                              const targetTime =
+                                Number.isFinite(currentTarget.duration) && currentTarget.duration > 0
+                                  ? Math.min(pending.time, currentTarget.duration)
+                                  : pending.time;
+                              currentTarget.currentTime = targetTime;
+                              if (pending.shouldPlay) {
+                                void currentTarget.play().catch(() => undefined);
+                              }
+                            }
+                          }}
+                          onTimeUpdate={({ currentTarget }) => setCurrentTimeSeconds(currentTarget.currentTime)}
+                          onPlay={() => setIsPlaying(true)}
+                          onPause={() => setIsPlaying(false)}
+                          onEnded={() => {
+                            setIsPlaying(false);
+                            setIsLessonCompleted(true);
+                          }}
+                          onError={({ currentTarget }) => {
+                            void handleVideoError(currentTarget);
+                          }}
+                          controls
+                          playsInline
+                          preload="metadata"
+                          controlsList="nodownload"
+                          className="w-full h-full object-contain"
+                        />
+                        {playbackError && (
+                          <div
+                            role="alert"
+                            className="absolute inset-0 z-10 flex flex-col items-center justify-center bg-black/85 p-6 text-center text-white"
+                          >
+                            <p className="max-w-md text-xs sm:text-sm text-white/90">{playbackError}</p>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setPlaybackError(null);
+                                setPlaybackRetryCount(0);
+                                setPlaybackNonce((nonce) => nonce + 1);
+                              }}
+                              className="mt-4 inline-flex items-center gap-2 rounded-full bg-[#FF6026] hover:bg-[#E8531C] px-5 py-2 text-xs font-semibold text-white transition cursor-pointer"
+                            >
+                              <RefreshCw className="size-3.5" />
+                              <span>Reload video</span>
+                            </button>
+                          </div>
+                        )}
+                      </>
                     )}
                   </div>
                 );
@@ -424,6 +568,52 @@ export function LessonPlayerSection({
               </div>
             )}
           </div>
+
+          {availableRecordings.length > 0 && (
+            <section aria-label="Lesson recordings" className="rounded-2xl border border-[#E3E0D9] bg-white p-4">
+              <h2 className="font-semibold">Lesson recordings</h2>
+              <ul className="mt-2 space-y-1">
+                {availableRecordings.map(recording => (
+                  <li key={recording.id}>
+                    <button type="button" aria-pressed={tutorVideo?.videoUrl === recording.videoUrl}
+                      onClick={() => {
+                        setIsLessonCompleted(false);
+                        setTutorVideo(recording);
+                      }} className="text-left text-sm font-medium underline">
+                      {recording.title}
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </section>
+          )}
+
+          {metadata && (
+            <section className="rounded-2xl border border-[#E3E0D9] bg-white p-4 sm:p-5">
+              <h2 className="font-semibold text-[#0B0C0F]">What you get from the video</h2>
+              <ul className="mt-2 flex flex-wrap gap-x-5 gap-y-1 text-sm text-[#5A5F6B]">
+                {metadata.durationSeconds !== undefined && <li>{formatTime(metadata.durationSeconds)} runtime</li>}
+                {Boolean(metadata.width && metadata.height) && <li>{metadata.width} × {metadata.height} resolution</li>}
+                {"hasAudio" in metadata && <li>{metadata.hasAudio ? "Audio included" : "Silent recording"}</li>}
+              </ul>
+              {"chapters" in metadata && metadata.chapters.length > 0 && (
+                <ul className="mt-3 space-y-1 text-sm">
+                  {metadata.chapters.map((chapter, index) => (
+                    <li key={index}>
+                      <button
+                        type="button"
+                        onClick={() => seekVideoTo(chapter.startsAtSeconds)}
+                        className="text-left hover:text-[#FF6026] transition cursor-pointer"
+                      >
+                        <span className="mr-2 tabular-nums text-[#5A5F6B]">{formatTime(chapter.startsAtSeconds)}</span>
+                        {chapter.title}
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </section>
+          )}
 
           {/* Sub-tabs below Video */}
           <div className="flex items-center gap-6 border-b border-[#E3E0D9]">
@@ -495,10 +685,7 @@ export function LessonPlayerSection({
                   return (
                     <div
                       key={ch.id}
-                      onClick={() => {
-                        setCurrentTimeSeconds(ch.startSec);
-                        setIsPlaying(true);
-                      }}
+                      onClick={() => seekVideoTo(ch.startSec)}
                       className={cn(
                         "flex items-center justify-between p-3.5 text-xs transition cursor-pointer",
                         isCurrentPlaying ? "bg-[#FFF8F5]" : "hover:bg-[#FAF9F5]"
@@ -570,10 +757,7 @@ export function LessonPlayerSection({
                   {savedNotes.map((note) => (
                     <div
                       key={note.id}
-                      onClick={() => {
-                        setCurrentTimeSeconds(note.timeSec);
-                        setIsPlaying(true);
-                      }}
+                      onClick={() => seekVideoTo(note.timeSec)}
                       className="flex items-center gap-3.5 rounded-full border border-[#E3E0D9] bg-white px-5 py-3 text-xs sm:text-[13px] shadow-xs hover:border-[#FF6026] transition cursor-pointer"
                       title="Click to jump to this moment in the video"
                     >

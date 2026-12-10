@@ -53,7 +53,7 @@ export async function GET(
     const courseId = activeEnrollment.courseId || "robotics-starter";
     const [dbCourse, tutorVideos, courseProgress, assessments] = await Promise.all([
       dbManager.schools.getCourseById(courseId),
-      dbManager.schools.getCourseVideos(courseId),
+      dbManager.schools.getCourseVideos(courseId, activeEnrollment.cohortBatchId),
       dbManager.commerce.getCourseProgressByStudent(student.id, courseId),
       dbManager.commerce.getAssessmentsByStudentId(student.id),
     ]);
@@ -61,7 +61,10 @@ export async function GET(
     const fallbackCourse = getCourseById(courseId) || allCourses[0];
     const course = dbCourse || fallbackCourse;
 
-    const videoMap = new Map(tutorVideos.map((v) => [v.weekNumber, v.videoUrl]));
+    const videoMap = new Map(tutorVideos.filter(v => !v.batchId).map(v => [v.weekNumber, v.videoUrl]));
+    for (const video of tutorVideos) {
+      if (video.batchId && video.batchId === activeEnrollment.cohortBatchId) videoMap.set(video.weekNumber, video.videoUrl);
+    }
     const weeklyPlan = dbCourse?.weeklyPlan || fallbackCourse?.weeklyPlan || [];
 
     // Derive completed milestones from MongoDB Atlas
@@ -73,7 +76,7 @@ export async function GET(
     }
     if (assessments) {
       assessments.forEach((a) => {
-        if (a.attendance === "PRESENT" && a.tutorScore >= 3) {
+        if (a.cohortBatchId === activeEnrollment.cohortBatchId && (a.courseId === courseId || (!a.courseId && enrollments.filter(e => e.cohortBatchId === a.cohortBatchId).length === 1)) && a.attendance === "PRESENT" && a.tutorScore >= 3) {
           completedSet.add(a.levelNumber);
         }
       });

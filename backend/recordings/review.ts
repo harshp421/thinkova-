@@ -8,14 +8,17 @@ import { pipeline } from "node:stream/promises";
 import { dbRouter } from "../database/client";
 import type { MongoDatabaseDriver } from "../database/drivers/mongo-driver";
 import type { VideoUploadEntity } from "../database/types";
-import { generateBlobSas, getAzureVideoProperties, getLocalVideoDir } from "../lib/video-storage";
+import { getAzureVideoProperties, getLocalVideoDir } from "../lib/video-storage";
 import { requireAzureVideoStorage, videoUploadUrl } from "../lib/video-uploads";
 import { limitedBody } from "./store-video";
 import { smallerMp4 } from "./compress";
+import { probeRecording } from "./probe";
+import { transferRecordingBlocks } from "./azure-blocks";
+import { publications } from "./library";
 
-function driver() {
+export function recordingDriver() {
   const db = dbRouter.getDriverForDomain("schools");
-  if (db.dialect !== "mongodb" || !("withDatabase" in db)) throw new Error("Recording review requires MongoDB.");
+  if (db.dialect !== "mongodb" || !("withDatabase" in db)) throw new Error("Recording upload requires MongoDB.");
   return db as MongoDatabaseDriver;
 }
 
@@ -24,7 +27,7 @@ export function stagingPath(id: string) {
   return path.join(process.env.VIDEO_REVIEW_DIR || path.join(getLocalVideoDir(), "..", "review"), id);
 }
 
-export async function stageRecording(upload: VideoUploadEntity, body: ReadableStream<Uint8Array>, signal: AbortSignal) {
+async function stageRecording(upload: VideoUploadEntity, body: ReadableStream<Uint8Array>, signal: AbortSignal) {
   if (upload.status !== "UPLOADING") return upload.status;
   if (new Date(upload.expiresAt).getTime() <= Date.now()) throw new Error("Upload ticket expired.");
   const target = stagingPath(upload.id);
@@ -32,15 +35,21 @@ export async function stageRecording(upload: VideoUploadEntity, body: ReadableSt
   await mkdir(path.dirname(target), { recursive: true, mode: 0o700 });
   try {
     await pipeline(limitedBody(body, upload.sizeBytes), createWriteStream(temp, { flags: "wx", mode: 0o600 }), { signal });
-    const candidate = upload.contentType === "video/mp4" ? await smallerMp4(temp, temp + ".mp4", signal) : temp;
+    const normalizeToMp4 = upload.contentType === "video/mp4" || upload.contentType === "video/quicktime";
+    const candidate = normalizeToMp4
+      ? await smallerMp4(temp, temp + ".mp4", signal, upload.contentType)
+      : temp;
     try { await link(candidate, target); }
     catch (err) { if ((err as NodeJS.ErrnoException).code !== "EEXIST") throw err; }
     const storedSizeBytes = (await stat(target)).size;
-    const updated = await driver().withDatabase(db => db.collection<VideoUploadEntity>("video_uploads").findOneAndUpdate(
-      { id: upload.id, status: "UPLOADING" }, { $set: { status: "PENDING_REVIEW", storedSizeBytes } }, { returnDocument: "after" },
+    const normalizedContentType = normalizeToMp4 ? "video/mp4" : upload.contentType;
+    const updated = await recordingDriver().withDatabase(db => db.collection<VideoUploadEntity>("video_uploads").findOneAndUpdate(
+      { id: upload.id, status: "UPLOADING" },
+      { $set: { status: "STAGED", storedSizeBytes, ...(normalizedContentType !== upload.contentType ? { contentType: normalizedContentType } : {}) } },
+      { returnDocument: "after" },
     ));
     if (updated) return updated.status;
-    const current = await driver().withDatabase(db => db.collection<VideoUploadEntity>("video_uploads").findOne({ id: upload.id }));
+    const current = await recordingDriver().withDatabase(db => db.collection<VideoUploadEntity>("video_uploads").findOne({ id: upload.id }));
     if (!current) throw new Error("Recording unavailable.");
     if (current.status === "REJECTED" || current.status === "READY") await unlink(target).catch(() => undefined);
     return current.status;
@@ -49,58 +58,69 @@ export async function stageRecording(upload: VideoUploadEntity, body: ReadableSt
   }
 }
 
-export function reviewQueue() {
-  return driver().withDatabase(db => db.collection<VideoUploadEntity>("video_uploads")
-    .find({ reviewRequired: true, status: { $in: ["PENDING_REVIEW", "APPROVED"] } })
-    .project({ _id: 0, id: 1, originalFileName: 1, courseId: 1, batchId: 1, weekNumber: 1, status: 1 })
-    .sort({ createdAt: 1 }).limit(100).toArray());
-}
-
-export async function decideRecording(id: string, reviewer: string, approve: boolean) {
-  const file = stagingPath(id);
-  const next = approve ? "APPROVED" : "REJECTED";
-  const mongo = driver();
-  const upload = await mongo.withDatabase(async db => {
-    const rows = db.collection<VideoUploadEntity>("video_uploads");
-    return await rows.findOneAndUpdate({ id, reviewRequired: true, status: "PENDING_REVIEW" },
-      { $set: { status: next, reviewedBy: reviewer, reviewedAt: new Date() } }, { returnDocument: "after" })
-      ?? await rows.findOne({ id, reviewRequired: true });
-  });
-  if (!upload) throw new Error("Recording unavailable.");
-  if (approve && upload.status === "READY") return "READY";
-  if (upload.status !== next) throw new Error("Recording already has a different review decision.");
-  if (!approve) {
-    await unlink(file).catch(err => { if (err.code !== "ENOENT") throw err; });
-    return next;
+export async function publishRecording(upload: VideoUploadEntity, signal: AbortSignal, body?: ReadableStream<Uint8Array>, token?: string) {
+  const { id } = upload;
+  if (upload.status === "READY") return "READY";
+  const mongo = recordingDriver();
+  if (upload.status === "UPLOADING" && body) {
+    await stageRecording(upload, body, signal);
+    const current = await mongo.withDatabase(db => db.collection<VideoUploadEntity>("video_uploads").findOne({ id }));
+    if (!current) throw new Error("Recording unavailable.");
+    upload = current;
   }
+  if (upload.status === "READY") return "READY";
+  // Previously staged files can be resumed by the owner without an approval action.
+  const publishable: VideoUploadEntity["status"][] = ["STAGED", "PENDING_REVIEW", "APPROVED"];
+  if (!publishable.includes(upload.status)) throw new Error("Recording is unavailable or the upload is incomplete.");
+  const file = stagingPath(id);
   const config = requireAzureVideoStorage();
   if (config.accountName !== upload.storageAccount || config.containerName !== upload.containerName) throw new Error("Recording storage configuration changed.");
   const sizeBytes = upload.storedSizeBytes ?? upload.sizeBytes;
   let properties = await getAzureVideoProperties(config, upload.blobName);
   if (!properties) {
-    if ((await stat(file)).size !== sizeBytes) throw new Error("Staged file size mismatch.");
-    const url = generateBlobSas(config, upload.blobName, "c", new Date(Date.now() + 30 * 60000));
-    const body = createReadStream(file);
     try {
-      const response = await fetch(url, { method: "PUT", duplex: "half", redirect: "error", body,
-        headers: { "Content-Length": String(sizeBytes), "Content-Type": upload.contentType,
-          "x-ms-blob-type": "BlockBlob", "If-None-Match": "*" } } as unknown as RequestInit);
-      await response.body?.cancel();
-      if (!response.ok && response.status !== 412 && response.status !== 409) throw new Error("Azure transfer failed. Retry the approved recording.");
-    } finally { body.destroy(); }
-    properties = await getAzureVideoProperties(config, upload.blobName);
+      await transferRecordingBlocks(config, upload.blobName, file, sizeBytes, upload.contentType, signal);
+      properties = await getAzureVideoProperties(config, upload.blobName);
+    } catch {
+      // A retry may race a successful commit or lose the commit response.
+      signal.throwIfAborted();
+      properties = await getAzureVideoProperties(config, upload.blobName);
+      if (!properties) throw new Error("Azure transfer was interrupted. Resume with the same recording ID.");
+    }
   }
   if (!properties?.etag || properties.sizeBytes !== sizeBytes || properties.contentType !== upload.contentType) throw new Error("Azure verification failed.");
   const etag = properties.etag;
+  const metadata = await probeRecording(file, upload.contentType, signal);
   await mongo.transaction(() => mongo.withDatabase(async (db, session) => {
     const now = new Date();
-    const updated = await db.collection<VideoUploadEntity>("video_uploads").updateOne({ id, status: "APPROVED" },
-      { $set: { status: "READY", etag, completedAt: now } }, { session });
-    if (!updated.modifiedCount) return;
+    if (upload.tutorId) {
+      const tutor = await db.collection("tutors").findOne({ id: upload.tutorId, userId: upload.ownerUserId, status: "ACTIVE" }, { session });
+      const batches = await db.collection("batches").find({ tutorId: upload.tutorId,
+        ...(upload.batchId ? { id: upload.batchId } : {}) }, { session }).project({ id: 1 }).toArray();
+      const assignment = await db.collection("batch_course_assignments").findOne({
+        batchId: { $in: batches.map(batch => batch.id) }, courseId: upload.courseId, status: "ACTIVE",
+      }, { session });
+      const course = await db.collection("courses").findOne({ id: upload.courseId, status: "ACTIVE" }, { session });
+      if (!tutor || !assignment || !course) throw new Error("The tutor course assignment is no longer active.");
+    }
+    const updated = await db.collection<VideoUploadEntity>("video_uploads").updateOne({ id, status: { $in: publishable },
+      ...(token ? { "job.token": token, "job.leaseUntil": { $gt: now } } : {}) },
+      { $set: { status: "READY", etag, completedAt: now, ...(metadata ? { metadata } : {}),
+        ...(token ? { "job.state": "done" as const, "job.progress": 100 } : {}) } }, { session });
+    if (!updated.modifiedCount) {
+      if (token) throw new Error("Recording worker lease expired.");
+      return;
+    }
     const { courseId, batchId, weekNumber } = upload;
     const videoId = batchId ? `vid_${courseId}_${batchId}_w${weekNumber}` : `vid_${courseId}_w${weekNumber}`;
     await db.collection("course_videos").updateOne({ id: videoId }, { $set: { id: videoId, courseId, batchId, weekNumber,
       title: upload.originalFileName, videoUrl: videoUploadUrl(id), updatedAt: now }, $setOnInsert: { createdAt: now } }, { upsert: true, session });
+    await publications(db).updateOne({ _id: id }, { $setOnInsert: {
+      tutorId: upload.tutorId || upload.ownerUserId, tutorName: upload.tutorName || "ThinkOva tutor",
+      courseId, courseTitle: upload.courseTitle || courseId, ...(batchId ? { batchId } : {}),
+      weekNumber, title: upload.originalFileName, videoUrl: videoUploadUrl(id),
+      ...(metadata ? { metadata } : {}), publishedAt: now,
+    } }, { upsert: true, session });
   }));
   await unlink(file).catch(err => { if (err.code !== "ENOENT") throw err; });
   return "READY";

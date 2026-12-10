@@ -152,7 +152,7 @@ export default function MyLearningPage() {
       ? "build-task"
       : initialQuiz
       ? "quiz"
-      : initialLesson
+      : initialViewParam === "lesson" || initialLesson
       ? "lesson"
       : "course"
   );

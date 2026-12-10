@@ -1,4 +1,5 @@
 import type { StudentPersona } from "@shared/types/student-persona";
+import type { RecordingMetadata } from "@shared/types/recording-metadata";
 export type { StudentPersona } from "@shared/types/student-persona";
 
 /**
@@ -93,6 +94,27 @@ export interface CourseVideoEntity {
 }
 
 export interface VideoUploadEntity {
+  stagingCleanedAt?: Date;
+  orphanBlobCheckedAt?: Date;
+  unpublishedAt?: Date;
+  unpublishedBy?: string;
+  tutorId?: string;
+  tutorName?: string;
+  courseTitle?: string;
+  chunkSize?: number;
+  sourceIdentity?: string;
+  chunks?: Record<string, { bytes: number; sha256: string }>;
+  job?: {
+    state: "queued" | "running" | "failed" | "done";
+    progress: number;
+    retryAt?: Date;
+    leaseUntil?: Date;
+    token?: string;
+    attempts?: number;
+    error?: string;
+    segments?: Record<string, { start: number; duration: number; profile: string; file: string; bytes: number; sha256: string }>;
+  };
+  metadata?: RecordingMetadata;
   storedSizeBytes?: number;
   storage?: "azure_blob" | "local_disk";
   id: string;
@@ -106,7 +128,7 @@ export interface VideoUploadEntity {
   originalFileName: string;
   contentType: string;
   sizeBytes: number;
-  status: "UPLOADING" | "PENDING_REVIEW" | "APPROVED" | "REJECTED" | "READY";
+  status: "UPLOADING" | "STAGED" | "PENDING_REVIEW" | "APPROVED" | "REJECTED" | "READY" | "UNPUBLISHED" | "EXPIRED";
   reviewRequired?: boolean;
   reviewedBy?: string;
   reviewedAt?: Date;
@@ -265,6 +287,7 @@ export interface RefundEntity {
 }
 
 export interface AssessmentEntity {
+  courseId?: string;
   id: string;
   studentId: string;
   cohortBatchId: string;

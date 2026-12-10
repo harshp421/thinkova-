@@ -6,20 +6,20 @@
     "node": "22.x"
   },
   "scripts": {
-    "dev": "npm run dev:frontend",
-    "build": "npm run build:backend && npm run build:frontend",
-    "start": "npm run start:frontend",
+    "dev": "node init && npm run dev:frontend",
+    "build": "node init && npm run build:backend && npm run build:frontend",
+    "start": "node init && npm run start:frontend",
     "lint": "eslint frontend/src/ backend/app backend/lib backend/middleware.ts backend/instrumentation.ts shared/",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:connectivity": "vitest run tests/deployed-connectivity.test.ts",
     "verify": "npm run lint && npm run typecheck && npm run test && npm run build",
-    "dev:frontend": "npm run dev --workspace @thinkova/frontend",
-    "dev:backend": "npm run dev --workspace @thinkova/backend",
-    "build:backend": "npm run build --workspace @thinkova/backend",
-    "start:backend": "npm run start --workspace @thinkova/backend",
-    "build:frontend": "npm run build --workspace @thinkova/frontend",
-    "start:frontend": "npm run start --workspace @thinkova/frontend"
+    "dev:frontend": "node init && npm run dev --workspace @thinkova/frontend",
+    "dev:backend": "node init && npm run dev --workspace @thinkova/backend",
+    "build:backend": "node init && npm run build --workspace @thinkova/backend",
+    "start:backend": "node init && npm run start --workspace @thinkova/backend",
+    "build:frontend": "node init && npm run build --workspace @thinkova/frontend",
+    "start:frontend": "node init && npm run start --workspace @thinkova/frontend"
   },
   "devDependencies": {
     "@eslint/eslintrc": "^3.2.0",

@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 
-const ALLOWED_HEADERS = ["authorization", "content-type", "range"];
+const ALLOWED_HEADERS = ["authorization", "content-type", "range", "x-chunk-sha256"];
 const EXPOSED_HEADERS = ["Retry-After", "X-RateLimit-Limit", "X-RateLimit-Remaining", "X-RateLimit-Reset", "Content-Range", "Accept-Ranges"];
 
 function configuredOrigins() {

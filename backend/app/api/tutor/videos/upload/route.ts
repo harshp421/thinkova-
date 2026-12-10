@@ -1,11 +1,14 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getSessionFromRequest } from "@backend/lib/auth-session";
 import { getMergedCourseCatalog, verifyTutorVideoAccess } from "@backend/lib/tutor-access";
-import { createVideoUpload } from "@backend/lib/video-uploads";
-import { stageRecording } from "@backend/recordings/review";
+import { createVideoUpload, videoUploadUrl } from "@backend/lib/video-uploads";
+import { publishRecording } from "@backend/recordings/review";
+import { assignedRecordingCourses } from "@backend/recordings/library";
 import { z } from "zod";
 import {
   getAzureBlobConfig,
+  MAX_RESUMABLE_VIDEO_BYTES,
+  VIDEO_SOURCE_CHUNK_BYTES,
   validateVideoUploadInput,
 } from "@backend/lib/video-storage";
 
@@ -18,12 +21,13 @@ const uploadRequest = z.object({
   fileName: z.string().min(1).max(255),
   contentType: z.string().max(100),
   sizeBytes: z.number().int().positive(),
-  transfer: z.literal("backend").optional(),
+  transfer: z.enum(["backend", "chunks"]).optional(),
+  sourceIdentity: z.string().regex(/^[a-f0-9]{64}$/).optional(),
 });
 
 /**
  * POST /api/tutor/videos/upload
- * Reserves a private staging ticket or stages a multipart recording for review.
+ * Reserves a private staging ticket or publishes a multipart recording.
  */
 export async function POST(req: NextRequest) {
   try {
@@ -70,20 +74,33 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Invalid course, week, batch or video metadata." }, { status: 400 });
     }
     const { courseId, weekNumber, batchId, fileName, contentType, sizeBytes } = parsed.data;
+    if (session.role === "TUTOR" && !batchId) {
+      return NextResponse.json({ error: "Choose an assigned batch before uploading." }, { status: 403 });
+    }
+    const chunked = parsed.data.transfer === "chunks";
+    if (chunked && !parsed.data.sourceIdentity) {
+      return NextResponse.json({ error: "Source identity is required for resumable uploads." }, { status: 400 });
+    }
 
     const authCheck = await verifyTutorVideoAccess(session, batchId);
     if (!authCheck.allowed) {
       return NextResponse.json({ error: authCheck.error }, { status: authCheck.status });
     }
     const courses = await getMergedCourseCatalog();
-    if (!courses.some((course) => course.id === courseId)) {
+    const course = courses.find(course => course.id === courseId);
+    if (!course) {
       return NextResponse.json({ error: "Course not found." }, { status: 404 });
+    }
+    const { tutor, courseIds } = await assignedRecordingCourses(session, batchId);
+    if (courseIds && !courseIds.includes(courseId)) {
+      return NextResponse.json({ error: "An active tutor assignment for this course is required." }, { status: 403 });
     }
 
     const validation = validateVideoUploadInput({
       fileName,
       mimeType: contentType,
       sizeBytes,
+      maxBytes: chunked ? MAX_RESUMABLE_VIDEO_BYTES : undefined,
     });
     if (!validation.ok) {
       return NextResponse.json({ error: validation.error }, { status: 400 });
@@ -94,13 +111,17 @@ export async function POST(req: NextRequest) {
     }
     const { upload } = await createVideoUpload({
       ownerUserId: session.userId, courseId, weekNumber, batchId, originalFileName: fileName,
-      sizeBytes, ext: validation.ext, contentType: validation.contentType,
+      sizeBytes, ext: chunked || validation.ext === ".mov" ? ".mp4" : validation.ext, contentType: validation.contentType,
+      tutorId: tutor?.id, tutorName: tutor?.fullName || session.fullName, courseTitle: course.title,
+      ...(chunked ? { chunkSize: VIDEO_SOURCE_CHUNK_BYTES, sourceIdentity: parsed.data.sourceIdentity } : {}),
     }, false, true);
-    if (fileEntry) await stageRecording(upload, fileEntry.stream(), req.signal);
+    if (fileEntry) await publishRecording(upload, req.signal, fileEntry.stream());
     return NextResponse.json({
       success: true, videoId: upload.id, uploadId: upload.id, method: "PUT",
       uploadUrl: `/api/tutor/videos/upload/${upload.id}`, headers: { "Content-Type": upload.contentType },
-      status: fileEntry ? "PENDING_REVIEW" : "UPLOADING", expiresAt: upload.expiresAt,
+      status: fileEntry ? "READY" : "UPLOADING", expiresAt: upload.expiresAt,
+      ...(upload.chunkSize ? { chunkSize: upload.chunkSize } : {}),
+      ...(fileEntry ? { videoUrl: videoUploadUrl(upload.id), storage: upload.storage } : {}),
     }, { headers: { "Cache-Control": "private, no-store" } });
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : "Failed to upload video";

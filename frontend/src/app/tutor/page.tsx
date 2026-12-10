@@ -18,7 +18,7 @@ import {
 
 import { useAuth } from "@/lib/auth-context";
 import { cn } from "@/lib/utils";
-import { uploadTutorVideo } from "@/lib/upload-video-client";
+import { pendingRecording, queueRecording, readRecordingJob, uploadSourceRecording } from "@/lib/chunked-video-client";
 import { TutorClassesPanel } from "@/components/tutor/TutorClassesPanel";
 
 interface TutorBatch {
@@ -50,6 +50,7 @@ interface RosterStudent {
     currentLevel: number;
     status: string;
     paymentPlan: string;
+    courseId?: string;
   };
   progress?: { percent: number; title: string; milestones: string[] };
   parentName?: string;
@@ -120,7 +121,10 @@ export default function TutorDashboardPage() {
     grades: string;
     duration: string;
   }>>([]);
-  const [videoScope, setVideoScope] = useState<"course" | "batch">("course");
+  const [myRecordings, setMyRecordings] = useState<{
+    _id: string; title: string; courseId: string; courseTitle: string; batchId?: string; weekNumber: number; videoUrl: string;
+  }[]>([]);
+  const [videoScope, setVideoScope] = useState<"course" | "batch">("batch");
   const [storageMode, setStorageMode] = useState<"azure_blob" | "local_disk">("local_disk");
   const [sharedWeeklyPlan, setSharedWeeklyPlan] = useState<Array<{
     week: number;
@@ -141,7 +145,7 @@ export default function TutorDashboardPage() {
   const [uploadProgress, setUploadProgress] = useState<number>(0);
   const [uploadedFileName, setUploadedFileName] = useState<string>("");
   const [isSavingVideo, setIsSavingVideo] = useState<boolean>(false);
-  const [videoStatusMessage, setVideoStatusMessage] = useState<{ text: string; previewId?: string; type: "success" | "error" } | null>(null);
+  const [videoStatusMessage, setVideoStatusMessage] = useState<{ text: string; previewId?: string; resumeId?: string; type: "success" | "error" } | null>(null);
 
   const fetchSharedCurriculum = useCallback(async (cId: string, scopeBatchId?: string) => {
     setIsLoadingCurriculum(true);
@@ -151,10 +155,12 @@ export default function TutorDashboardPage() {
       const res = await fetch(`/api/tutor/videos?${qs.toString()}`);
       if (res.ok) {
         const data = await res.json();
-        setSharedWeeklyPlan(data.weeklyPlan || []);
-        if (Array.isArray(data.courses) && data.courses.length > 0) {
-          setAvailableCourses(data.courses);
-        }
+        const courses = Array.isArray(data.courses) ? data.courses : [];
+        setAvailableCourses(courses);
+        setMyRecordings(Array.isArray(data.recordings) ? data.recordings : []);
+        const assigned = courses.some((course: { id: string }) => course.id === cId);
+        setSharedWeeklyPlan(assigned ? data.weeklyPlan || [] : []);
+        if (!assigned && courses[0]) setCurriculumCourseId(courses[0].id);
         if (data.storageMode === "azure_blob" || data.storageMode === "local_disk") {
           setStorageMode(data.storageMode);
         }
@@ -194,31 +200,79 @@ export default function TutorDashboardPage() {
     }
   };
 
+  const [recordingJobId, setRecordingJobId] = useState<string>();
+  useEffect(() => {
+    setRecordingJobId(user?.id ? pendingRecording(user.id) : undefined);
+  }, [user?.id]);
+
+  useEffect(() => {
+    if (!recordingJobId || activeTab !== "curriculum-videos" || isUploadingFile) return;
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout>;
+    async function check() {
+      try {
+        const job = await readRecordingJob(recordingJobId!, controller.signal);
+        if (controller.signal.aborted) return;
+        if (job.status === "READY") {
+          setVideoStatusMessage({ text: "Recording published.", previewId: job.videoId, type: "success" });
+          await fetchSharedCurriculum(curriculumCourseId, videoScope === "batch" ? batch?.id : undefined);
+        } else if (job.status === "failed") {
+          setVideoStatusMessage({ text: job.error || "Recording processing failed.", resumeId: job.videoId, type: "error" });
+        } else if (job.status === "UPLOADING") {
+          setVideoStatusMessage({ text: "Reselect your original video to continue from the last received chunk.", type: "error" });
+        } else {
+          const stageMessage = job.progress >= 96
+            ? (job.status === "queued" ? "Waiting to upload to Azure…" : "Uploading to Azure and verifying…")
+            : (job.status === "queued" ? "Waiting for video processing…" : `Preparing video ${job.progress}%`);
+          setVideoStatusMessage({ text: stageMessage, type: "success" });
+          timer = setTimeout(check, 2500);
+        }
+      } catch {
+        if (!controller.signal.aborted) timer = setTimeout(check, 5000);
+      }
+    }
+    void check();
+    return () => { controller.abort(); clearTimeout(timer); };
+  }, [recordingJobId, activeTab, isUploadingFile, fetchSharedCurriculum, curriculumCourseId, videoScope, batch?.id]);
+
   const handleVideoFileUpload = async (file: File, weekNumber: number) => {
+    if (!user?.id) return;
+    if (user.role === "TUTOR" && !batch?.id) {
+      setVideoStatusMessage({ text: "Choose an assigned batch before uploading.", type: "error" });
+      return;
+    }
     setIsUploadingFile(true);
     setUploadProgress(0);
     setUploadVideoUrl("");
     setVideoStatusMessage(null);
     setUploadedFileName(file.name);
     detectBrowserVideoDuration(file);
-
     try {
-      const result = await uploadTutorVideo({
-        file,
-        courseId: curriculumCourseId,
-        weekNumber,
+      const result = await uploadSourceRecording({
+        owner: user.id, file, courseId: curriculumCourseId, weekNumber,
         batchId: videoScope === "batch" && batch?.id ? batch.id : undefined,
         onProgress: setUploadProgress,
       });
-
-      setVideoStatusMessage({ text: `Submitted "${file.name}" for admin review.`, previewId: result.videoId, type: "success" });
+      setRecordingJobId(result.videoId);
+      setVideoStatusMessage({ text: "Source uploaded. You can leave while the recording is processed.", type: "success" });
     } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : "Failed to upload video file.";
-      setVideoStatusMessage({ text: message, type: "error" });
+      setVideoStatusMessage({ text: err instanceof Error ? err.message : "Failed to upload video file.", type: "error" });
       setUploadedFileName("");
     } finally {
       setIsUploadingFile(false);
     }
+  };
+
+  const handleResumeVideo = async (videoId: string) => {
+    setIsUploadingFile(true);
+    try {
+      await queueRecording(videoId);
+      setRecordingJobId(videoId);
+      setVideoStatusMessage({ text: "Recording queued for processing.", type: "success" });
+    } catch (error) {
+      setVideoStatusMessage({ text: error instanceof Error ? error.message : "Could not resume the recording.",
+        resumeId: videoId, type: "error" });
+    } finally { setIsUploadingFile(false); }
   };
 
   const handleSaveVideo = async (weekNumber: number) => {
@@ -360,6 +414,11 @@ export default function TutorDashboardPage() {
     }
   };
 
+  const [assessmentCourseId, setAssessmentCourseId] = useState("");
+  const assessmentCourses = [...new Set(roster.filter(row => row.student.id === selectedStudentId)
+    .flatMap(row => row.enrollment.courseId ? [row.enrollment.courseId] : []))];
+  const selectedAssessmentCourse = assessmentCourses.includes(assessmentCourseId) ? assessmentCourseId :
+    assessmentCourses.length === 1 ? assessmentCourses[0] : "";
   const handleSaveAssessment = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedStudentId || !batch || isLoading) return;
@@ -370,6 +429,7 @@ export default function TutorDashboardPage() {
     const payload = {
       studentId: selectedStudentId,
       cohortBatchId: batch.id,
+      courseId: selectedAssessmentCourse || undefined,
       levelNumber,
       levelTitle,
       attendance: attendanceMap[selectedStudentId] || "PRESENT",
@@ -448,7 +508,7 @@ export default function TutorDashboardPage() {
   return (
     <TutorWorkspace section={activeTab} select={setActiveTab} name={displayTutorName} initials={displayTutorInitials}
       signOut={() => void logout().catch(() => setDataError("Sign-out failed. Please try again."))}>
-        {user?.role === "SUPER_ADMIN" && <a href="/admin/recordings" className="font-semibold underline">Review edited recordings</a>}
+        {user?.role === "SUPER_ADMIN" && <a href="/admin/recordings" className="font-semibold underline">View published recordings</a>}
         {dataError && <p role="alert" className="rounded-xl bg-amber-50 p-3 text-sm text-amber-900">{dataError}</p>}
         {batchSection && batches.length > 0 && <label className="block text-sm font-medium">Assigned batch
           <select value={batchId || batch?.id || ""} disabled={isLoading} onChange={e => setBatchId(e.target.value)} className="ml-2 rounded-lg border border-stone-300 bg-white px-3 py-2">
@@ -598,16 +658,26 @@ export default function TutorDashboardPage() {
                     </label>
                     <select
                       value={selectedStudentId}
-                      onChange={(e) => handleStudentSelect(e.target.value)}
+                      onChange={(e) => { handleStudentSelect(e.target.value); setAssessmentCourseId(""); }}
                       className="w-full bg-[#F8F7F4] border border-stone-200 rounded-xl px-3.5 py-2.5 text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-[#FF6026]"
                     >
-                      {roster.map((r) => (
+                      {roster.filter((row, index) => roster.findIndex(member => member.student.id === row.student.id) === index).map((r) => (
                         <option key={r.student.id} value={r.student.id}>
                           {r.student.fullName} (Grade {r.student.currentGrade})
                         </option>
                       ))}
                     </select>
                   </div>
+
+                  {assessmentCourses.length > 1 && (
+                    <label className="block text-sm font-semibold">Course
+                      <select required value={selectedAssessmentCourse} onChange={event => setAssessmentCourseId(event.target.value)}
+                        className="mt-2 block w-full rounded-xl border border-stone-200 px-3 py-2">
+                        <option value="">Choose a course</option>
+                        {assessmentCourses.map(id => <option key={id} value={id}>{id}</option>)}
+                      </select>
+                    </label>
+                  )}
 
                   <div>
                     <label className="block text-xs font-bold text-stone-700 uppercase tracking-wider mb-2">
@@ -861,14 +931,14 @@ export default function TutorDashboardPage() {
             <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4 border-b border-stone-100 pb-5">
               <div>
                 <div className="flex flex-wrap items-center gap-2.5">
-                  <h2 className="text-lg font-bold">Shared Course Curriculum &amp; Studio Videos</h2>
+                  <h2 className="text-lg font-bold">Cloud uploads</h2>
                   <span className="inline-flex items-center gap-1 rounded-full bg-stone-100 px-2.5 py-0.5 text-[11px] font-semibold text-stone-600">
                     <Cloud className="w-3 h-3 text-[#FF6026]" />
                     {storageMode === "azure_blob" ? "Azure Blob Cloud Storage" : "Direct Server Media Storage"}
                   </span>
                 </div>
                 <p className="text-xs text-stone-500 mt-1">
-                  Upload MP4/WebM/MOV recordings directly from your computer or paste a YouTube/Vimeo/CDN URL. Published videos sync instantly to the student portal.
+                  Choose a course, audience and week. File uploads publish to eligible learners after storage verification.
                 </p>
               </div>
 
@@ -893,13 +963,7 @@ export default function TutorDashboardPage() {
                         </option>
                       ))
                     ) : (
-                      <>
-                        <option value="robotics-starter">Robotics Starter: Build a Rover (Grades 5–7)</option>
-                        <option value="ai-study-helper">AI for Young Creators (Grades 5–7)</option>
-                        <option value="electronics-starter">Sensors and Smart Alarms (Grades 5–8)</option>
-                        <option value="game-design-starter">Design a Playable Game (Grades 5–7)</option>
-                        <option value="design-starter">Design a Real Product (Grades 5–8)</option>
-                      </>
+                      <option value={curriculumCourseId}>No assigned courses</option>
                     )}
                   </select>
                 </div>
@@ -917,7 +981,7 @@ export default function TutorDashboardPage() {
                       }}
                       className="rounded-xl border border-stone-300 bg-white px-3 py-1.5 text-xs font-semibold text-stone-800 shadow-sm outline-none focus:border-[#FF6026]"
                     >
-                      <option value="course">Course-wide (All Batches)</option>
+                      {user?.role === "SUPER_ADMIN" && <option value="course">Course-wide (All Batches)</option>}
                       <option value="batch">Batch Only ({batch.batchCode})</option>
                     </select>
                   </div>
@@ -950,8 +1014,24 @@ export default function TutorDashboardPage() {
               >
                 <AlertCircle className="w-4 h-4 flex-shrink-0 mt-0.5" />
                 <span>{videoStatusMessage.text} {videoStatusMessage.previewId && <a className="underline" href={`/api/tutor/videos/upload/${videoStatusMessage.previewId}`} target="_blank" rel="noreferrer">Preview recording</a>}</span>
+                {videoStatusMessage.resumeId && (
+                  <button type="button" className="font-semibold underline" disabled={isUploadingFile}
+                    onClick={() => void handleResumeVideo(videoStatusMessage.resumeId!)}>
+                    {isUploadingFile ? "Resuming…" : "Resume transfer"}
+                  </button>
+                )}
               </div>
             )}
+
+            {myRecordings.length > 0 && <section className="space-y-2 rounded-xl border border-stone-200 p-4">
+              <h3 className="font-semibold">My published recordings</h3>
+              <ul className="space-y-2 text-sm">
+                {myRecordings.map(recording => <li key={recording._id}>
+                  <a href={recording.videoUrl} className="font-medium underline">{recording.title}</a>
+                  <span className="ml-2 text-stone-600">{recording.courseTitle} · Week {recording.weekNumber} · {recording.batchId || "Course-wide"}</span>
+                </li>)}
+              </ul>
+            </section>}
 
             {/* Curriculum Week-by-Week Grid */}
             <div className="space-y-4">
@@ -1047,25 +1127,26 @@ export default function TutorDashboardPage() {
                               </div>
                               <div>
                                 <p className="text-xs font-bold text-stone-800">
-                                  Upload Video File Directly (MP4, WebM, MOV up to 500 MB)
+                                  Upload a video file up to 1 GiB
                                 </p>
                                 <p className="text-[11px] text-stone-500">
                                   {uploadedFileName
                                     ? `Selected: ${uploadedFileName}`
-                                    : "Choose a recording from your laptop — URL fills automatically after upload."}
+                                    : "MP4, M4V, WebM and MOV. Reselect the same file to resume an interrupted upload."}
                                 </p>
                               </div>
                             </div>
 
                             <label className="inline-flex items-center gap-2 rounded-xl bg-[#0B0C0F] hover:bg-stone-800 px-4 py-2 text-xs font-semibold text-white transition cursor-pointer shrink-0">
                               <Upload className="w-3.5 h-3.5" />
-                              <span>{isUploadingFile ? `Uploading ${uploadProgress}%` : "Choose Video File"}</span>
+                              <span>{isUploadingFile ? (uploadProgress >= 99 ? "Finishing source upload…" : `Uploading ${uploadProgress}%`) : "Upload and publish"}</span>
                               <input
                                 type="file"
                                 accept="video/mp4,video/webm,video/quicktime,.mp4,.webm,.mov,.m4v"
                                 disabled={isUploadingFile || isSavingVideo}
                                 onChange={(e) => {
                                   const f = e.target.files?.[0];
+                                  e.target.value = "";
                                   if (f) {
                                     void handleVideoFileUpload(f, item.week);
                                   }
@@ -1116,7 +1197,7 @@ export default function TutorDashboardPage() {
 
                         <div>
                           <label className="block text-[11px] font-bold text-stone-700 mb-1">
-                            Video Stream / Recording URL (Auto-filled on file upload, or paste YouTube / Vimeo / CDN link) *
+                            External video URL (YouTube, Vimeo, or CDN) *
                           </label>
                           <input
                             type="text"
