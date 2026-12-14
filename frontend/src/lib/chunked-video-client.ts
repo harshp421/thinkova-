@@ -80,6 +80,14 @@ export async function uploadSourceRecording(input: {
   const slice = (index: number) => file.slice(index * chunkSize, Math.min(file.size, (index + 1) * chunkSize));
   const missing: number[] = [];
   let received = 0;
+  let reported = 0;
+  const emitProgress = (percent: number) => {
+    const next = Math.min(100, Math.max(reported, Math.floor(percent)));
+    if (next > reported) {
+      reported = next;
+      onProgress(next);
+    }
+  };
   for (let index = 0; index < count; index++) {
     const confirmed = chunks[index];
     if (!confirmed) missing.push(index);
@@ -88,6 +96,9 @@ export async function uploadSourceRecording(input: {
       if (confirmed.bytes !== body.size || confirmed.sha256 !== await sha256(body)) throw new Error("Choose the original video file.");
       received += body.size;
     }
+  }
+  if (received > 0 && file.size > 0) {
+    emitProgress(Math.min(99, 100 * received / file.size));
   }
   const controller = new AbortController();
   const send = async () => {
@@ -101,7 +112,7 @@ export async function uploadSourceRecording(input: {
       });
       await responseData(response);
       received += body.size;
-      onProgress(Math.round(100 * received / file.size));
+      if (file.size > 0) emitProgress(Math.min(99, 100 * received / file.size));
     }
   };
   const work = [send(), send()];
@@ -111,5 +122,7 @@ export async function uploadSourceRecording(input: {
     await Promise.allSettled(work);
     throw error;
   }
-  return queueRecording(videoId);
+  const queued = await queueRecording(videoId);
+  emitProgress(100);
+  return queued;
 }

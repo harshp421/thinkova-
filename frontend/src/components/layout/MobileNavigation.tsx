@@ -92,7 +92,7 @@ export function MobileNavigation({ links, enrolUrl }: { links: NavLink[]; enrolU
                 onClick={() => setOpen(false)}
                 className="inline-flex min-h-11 w-full items-center justify-center rounded-[10px] border border-white/20 bg-white/5 text-[15px] font-medium text-white transition hover:bg-white/10"
               >
-                Parent log in
+                Log in
               </Link>
             )}
             <a

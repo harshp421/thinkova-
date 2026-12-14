@@ -50,6 +50,9 @@ export async function proxy(req: NextRequest) {
 
   const session = token ? await verifySessionToken(token) : null;
   const isApi = pathname.startsWith("/api/");
+  if ((pathname === "/api/admin" || pathname.startsWith("/api/admin/")) && session?.role !== "SUPER_ADMIN") {
+    return NextResponse.json({ error: "Administrator login required." }, { status: session ? 403 : 401 });
+  }
   const isTutorRoute =
     pathname === "/tutor" ||
     pathname.startsWith("/tutor/") ||
@@ -173,6 +176,7 @@ export { proxy as middleware };
 export const config = {
   runtime: "nodejs",
   matcher: [
+    "/api/admin/:path*",
     "/tutor",
     "/tutor/:path*",
     // The upload item authenticates and applies video CORS in its handler so Next can stream its body.

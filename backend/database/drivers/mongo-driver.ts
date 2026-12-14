@@ -192,16 +192,21 @@ export class MongoDatabaseDriver implements IDatabaseDriver {
       }
     }
 
-    // Ensure id and _id are explicitly populated to guarantee deterministic upsert without $or ambiguity
+    // Ensure id is set on every upsert and _id is only written on insert to avoid ImmutableField errors
     if (docId) {
       setFields.id = docId;
-      setFields._id = docId;
+    }
+
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    const updateDoc: Record<string, any> = { $set: setFields };
+    if (docId) {
+      updateDoc.$setOnInsert = { _id: docId };
     }
 
     await db.collection(collection).updateOne(
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       { id: docId } as any,
-      { $set: setFields },
+      updateDoc,
       { upsert: true, session: this.transactionSession.getStore() }
     );
   }

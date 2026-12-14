@@ -1,0 +1,211 @@
+import { randomUUID } from "node:crypto";
+import type { ClientSession, Db } from "mongodb";
+import { z } from "zod";
+import { PreSchemaValidator } from "@backend/database/schema/validator";
+import { enrollmentPricing, formatEnrollmentAmount } from "@shared/lib/enrollment-pricing";
+import { database, DashboardError } from "./access";
+import { listResource } from "./queries";
+
+const id = z.string().trim().regex(/^[\w-]{1,100}$/);
+const label = z.string().trim().min(1).max(140);
+const note = z.string().trim().min(1).max(1500);
+const grade = z.number().int().min(1).max(12);
+const price = z.number().int().positive().max(1000000).refine(value => enrollmentPricing(value).second > 0);
+const course = z.object({
+  id: z.string().regex(/^[a-z0-9][a-z0-9-]{1,79}$/), title: label, trackId: id,
+  summary: note, whatTheyBuild: note, price, minGrade: grade, maxGrade: grade,
+  weeks: z.number().int().min(1).max(52),
+}).strict().refine(data => data.minGrade <= data.maxGrade);
+const submission = z.union([
+  z.object({ kind: z.literal("LEAVE"), startDate: z.string().date(), endDate: z.string().date(), reason: note })
+    .strict().refine(data => data.startDate <= data.endDate),
+  z.object({ kind: z.literal("COURSE"), course }).strict(),
+]);
+
+function pricing(value: number) {
+  const parts = enrollmentPricing(value);
+  return { price: value, priceFormatted: formatEnrollmentAmount(value),
+    firstPartFormatted: formatEnrollmentAmount(parts.first), secondPartFormatted: formatEnrollmentAmount(parts.second),
+    twoPartsPriceFormatted: formatEnrollmentAmount(parts.total) };
+}
+
+async function createCourse(db: Db, session: ClientSession, input: z.infer<typeof course>) {
+  const track = await db.collection("tracks").findOne({ id: input.trackId, status: "ACTIVE" }, { session });
+  if (!track) throw new DashboardError(409, "An active track is required.");
+  if (await db.collection("courses").findOne({ id: input.id }, { session })) {
+    throw new DashboardError(409, "Course ID already exists.");
+  }
+  const courseRow = PreSchemaValidator.normalizeCourse({
+    ...input, ...pricing(input.price), trackName: track.name, duration: input.weeks + " weeks",
+  });
+  await db.collection<{ _id: string }>("courses").insertOne({ ...courseRow, _id: input.id }, { session });
+  await db.collection<{ courseIds: string[] }>("tracks").updateOne({ _id: track._id },
+    { $addToSet: { courseIds: input.id } }, { session });
+  return input.id;
+}
+
+async function change(actorUserId: string, action: string, perform: (db: Db, session: ClientSession) => Promise<string>) {
+  const driver = database("schools");
+  return driver.transaction(() => driver.withDatabase(async (db, session) => {
+    if (!session) throw new DashboardError(503, "Transactions required.");
+    const targetId = await perform(db, session);
+    await db.collection("audit_events").insertOne({ id: randomUUID(), action, actorUserId, targetId,
+      occurredAt: new Date() }, { session });
+    return { success: true, id: targetId };
+  }));
+}
+
+async function tutorId(db: Db, userId: string, session?: ClientSession) {
+  const profile = await db.collection("tutors").findOne({ userId, status: "ACTIVE" }, { session });
+  if (!profile?.id) throw new DashboardError(403, "An active linked tutor profile is required.");
+  return profile.id as string;
+}
+
+export async function tutorRequests(userId: string, params: URLSearchParams) {
+  const owner = await database("schools").withDatabase(db => tutorId(db, userId));
+  return listResource("requests", params, owner);
+}
+
+export function submitRequest(userId: string, body: unknown) {
+  const input = submission.parse(body);
+  return change(userId, input.kind + "_REQUESTED", async (db, session) => {
+    const owner = await tutorId(db, userId, session);
+    const requestId = randomUUID();
+    await db.collection("admin_requests").insertOne({ ...input, id: requestId, tutorId: owner,
+      status: "PENDING", createdAt: new Date() }, { session });
+    return requestId;
+  });
+}
+
+const time = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/);
+const batch = z.object({
+  schoolId: id, tutorId: id, batchCode: id, gradeLevels: z.array(grade).min(1).max(12),
+  dayOfWeek: z.enum(["Monday","Tuesday","Wednesday","Thursday","Friday","Saturday","Sunday"]),
+  startTime: time, endTime: time, maxCapacity: z.number().int().positive().max(1000),
+  startDate: z.string().date(), level5Date: z.string().date(), demoDayDate: z.string().date(),
+}).strict().refine(b => b.startTime < b.endTime && b.startDate <= b.level5Date && b.level5Date <= b.demoDayDate);
+
+export async function createResource(name: string, actor: string, body: unknown) {
+  if (name === "schools") {
+    const input = z.object({ officialName: label, city: label, state: label, board: z.enum(["CBSE","ICSE","STATE","IB"]),
+      labCapacity: z.number().int().positive().max(10000), partnerCommissionPct: z.number().min(0).max(100).default(0),
+      coordinatorName: label.optional(), coordinatorEmail: z.string().email().optional(), coordinatorPhone: label.optional(),
+    }).strict().parse(body);
+    const schoolUid = "TH-" + randomUUID().slice(0, 8).toUpperCase();
+    const school = PreSchemaValidator.normalizeSchool({ ...input, id: randomUUID(), schoolUid, status: "PENDING" });
+    const result = await change(actor, "SCHOOL_CREATED", async (db, session) => {
+      await db.collection<{ _id: string }>("schools").insertOne({ ...school, _id: schoolUid }, { session });
+      return school.id;
+    });
+    return { ...result, schoolUid };
+  }
+  if (name === "tutors") {
+    const input = z.object({ userId: id, fullName: label, phone: label }).strict().parse(body);
+    const user = await database("commerce").withDatabase(db => db.collection("users").findOne(
+      { id: input.userId, role: "TUTOR" }, { projection: { email: 1 } }));
+    if (!user?.email) throw new DashboardError(409, "A tutor login is required.");
+    return change(actor, "TUTOR_LINKED", async (db, session) => {
+      const profiles = db.collection("tutors");
+      const existing = await profiles.findOne({ $or: [{ userId: input.userId }, { email: user.email }] }, { session });
+      if (existing?.userId) throw new DashboardError(409, "Tutor already linked.");
+      if (existing) {
+        await profiles.updateOne({ _id: existing._id }, { $set: { userId: input.userId } }, { session });
+        return existing.id;
+      }
+      const tutor = PreSchemaValidator.normalizeTutor({ ...input, email: user.email, id: randomUUID(), status: "INACTIVE" });
+      await db.collection<{ _id: string }>("tutors").insertOne({ ...tutor, _id: input.userId }, { session });
+      return tutor.id;
+    });
+  }
+  if (name === "courses") {
+    const input = course.parse(body);
+    return change(actor, "COURSE_CREATED", (db, session) => createCourse(db, session, input));
+  }
+  if (name === "batches") {
+    const input = batch.parse(body);
+    return change(actor, "BATCH_CREATED", async (db, session) => {
+      const school = await db.collection("schools").findOne({ id: input.schoolId, status: "ACTIVE" }, { session });
+      if (!school || school.labCapacity < input.maxCapacity) throw new DashboardError(409, "Check school and lab capacity.");
+      await requireTutor(db, session, input.tutorId);
+      const row = PreSchemaValidator.normalizeCohortBatch({ ...input, id: randomUUID(),
+        startDate: new Date(input.startDate), level5Date: new Date(input.level5Date), demoDayDate: new Date(input.demoDayDate) });
+      if (await db.collection("batches").findOne({ batchCode: row.batchCode }, { session })) {
+        throw new DashboardError(409, "Batch code already exists.");
+      }
+      await db.collection<{ _id: string }>("batches").insertOne({ ...row, _id: row.batchCode }, { session });
+      return row.id;
+    });
+  }
+  throw new DashboardError(405, "Creation unavailable for this module.");
+}
+
+async function requireTutor(db: Db, session: ClientSession, tutorId: string) {
+  const tutor = await db.collection("tutors").findOne({ id: tutorId, status: "ACTIVE" }, { session });
+  if (!tutor?.userId || !tutor.backgroundVerified) throw new DashboardError(409, "A verified active tutor is required.");
+}
+
+export async function updateResource(name: string, actor: string, body: unknown) {
+  if (name === "requests") {
+    const input = z.object({ id, status: z.enum(["APPROVED","REJECTED"]), decisionNote: note }).strict().parse(body);
+    return change(actor, "REQUEST_" + input.status, async (db, session) => {
+      const request = await db.collection("admin_requests").findOneAndUpdate({ id: input.id, status: "PENDING" },
+        { $set: { status: input.status, decisionNote: input.decisionNote, reviewedAt: new Date(), reviewedBy: actor } }, { session });
+      if (!request) throw new DashboardError(409, "Request missing or already decided.");
+      if (input.status === "APPROVED") {
+        const tutor = await db.collection("tutors").findOne({ id: request.tutorId, status: "ACTIVE" }, { session });
+        if (!tutor) throw new DashboardError(409, "Tutor unavailable.");
+        if (request.kind === "COURSE") await createCourse(db, session, course.parse(request.course));
+      }
+      return input.id;
+    });
+  }
+  if (name === "assignments") {
+    const input = z.object({ batchId: id, courseId: id, status: z.enum(["ACTIVE","INACTIVE"]) }).strict().parse(body);
+    return change(actor, "ASSIGNMENT_" + input.status, async (db, session) => {
+      const group = await db.collection("batches").findOne({ id: input.batchId }, { session });
+      if (!group) throw new DashboardError(404, "Batch unavailable.");
+      if (input.status === "ACTIVE") {
+        await requireTutor(db, session, group.tutorId);
+        const offering = await db.collection("courses").findOne({ id: input.courseId, status: "ACTIVE" }, { session });
+        if (!offering || group.status === "COMPLETED") throw new DashboardError(409, "Course or batch unavailable.");
+      }
+      const key = input.batchId + ":" + input.courseId;
+      const rows = db.collection<{ _id: string; batchId: string; courseId: string; status: string; id: string }>("batch_course_assignments");
+      await rows.updateOne({ batchId: input.batchId, courseId: input.courseId },
+        { $set: { status: input.status }, $setOnInsert: { _id: key, id: key } }, { upsert: true, session });
+      return key;
+    });
+  }
+  if (name === "courses") {
+    const input = z.object({ id, price, expectedPrice: z.number().positive() }).strict().parse(body);
+    return change(actor, "COURSE_REPRICED", async (db, session) => {
+      const result = await db.collection("courses").updateOne({ id: input.id, price: input.expectedPrice },
+        { $set: { ...pricing(input.price), updatedAt: new Date() } }, { session });
+      if (!result.matchedCount) throw new DashboardError(409, "Reload the current course price.");
+      return input.id;
+    });
+  }
+  if (name === "batches") {
+    const input = z.object({ id, tutorId: id, expectedTutorId: id }).strict().parse(body);
+    return change(actor, "BATCH_REASSIGNED", async (db, session) => {
+      await requireTutor(db, session, input.tutorId);
+      const result = await db.collection("batches").updateOne({ id: input.id, tutorId: input.expectedTutorId,
+        status: { $ne: "COMPLETED" } }, { $set: { tutorId: input.tutorId } }, { session });
+      if (!result.matchedCount) throw new DashboardError(409, "Batch changed or unavailable.");
+      return input.id;
+    });
+  }
+  if (name === "schools" || name === "tutors") {
+    const input = name === "schools"
+      ? z.object({ id, status: z.enum(["ACTIVE","PENDING","ARCHIVED"]) }).strict().parse(body)
+      : z.object({ id, status: z.enum(["ACTIVE","INACTIVE"]), backgroundVerified: z.boolean() })
+        .strict().refine(row => row.status !== "ACTIVE" || row.backgroundVerified).parse(body);
+    const { id: target, ...fields } = input;
+    return change(actor, name.toUpperCase() + "_" + input.status, async (db, session) => {
+      const result = await db.collection(name).updateOne({ id: target }, { $set: fields }, { session });
+      if (!result.matchedCount) throw new DashboardError(404, "Record unavailable.");
+      return target;
+    });
+  }
+  throw new DashboardError(405, "Update unavailable for this module.");
+}

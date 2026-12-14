@@ -57,7 +57,8 @@ async function handle(req: NextRequest, { params }: Context) {
       }
       return NextResponse.json({ error: "Recording unavailable." }, { status: 404 });
     }
-    if (req.method === "PUT" && (!req.body || req.headers.get("content-type") !== upload.contentType ||
+    const requestContentType = req.headers.get("content-type")?.split(";")[0]?.trim().toLowerCase() ?? "";
+    if (req.method === "PUT" && (!req.body || requestContentType !== upload.contentType ||
       (req.headers.has("content-length") && Number(req.headers.get("content-length")) !== upload.sizeBytes))) {
       return NextResponse.json({ error: "File length or content type differs from the upload request." }, { status: 400 });
     }

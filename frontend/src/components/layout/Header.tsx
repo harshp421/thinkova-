@@ -122,7 +122,7 @@ export function Header() {
               href="/login"
               className="inline-block text-[14px] font-medium text-white/80 transition hover:text-white"
             >
-              Parent log in
+              Log in
             </Link>
           )}
 

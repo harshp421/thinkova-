@@ -362,7 +362,7 @@ export function TabletView() {
               href="/login"
               className="text-[14px] font-medium text-white/80 transition hover:text-white"
             >
-              Parent log in
+              Log in
             </Link>
 
             <button
@@ -433,7 +433,7 @@ export function TabletView() {
               onClick={() => setIsMenuOpen(false)}
               className="border-t border-[#23262F] pt-4 text-left font-medium text-[#FF8B4E] transition hover:text-white"
             >
-              Parent log in &rarr;
+              Log in &rarr;
             </Link>
           </nav>
         </div>
