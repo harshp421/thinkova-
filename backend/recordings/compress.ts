@@ -34,7 +34,7 @@ export async function ensureFastStartMp4(input: string, output: string, signal: 
   await run(process.env.FFMPEG_PATH || "ffmpeg", [
     "-nostdin", "-hide_banner", "-loglevel", "error", "-xerror", "-n",
     "-protocol_whitelist", "file", "-f", "mov", "-i", input,
-    "-map", "0:v:0", "-map", "0:a?", "-map", "0:s?", "-c", "copy",
+    "-map", "0:v:0", "-map", "0:a?", "-map_metadata", "0", "-map_chapters", "0", "-c", "copy",
     "-movflags", "+faststart", "-f", "mp4", output,
   ], { signal, timeout: 5 * 60_000, windowsHide: true });
   return output;
@@ -48,7 +48,7 @@ export async function smallerMp4(input: string, output: string, signal: AbortSig
     await run(process.env.FFMPEG_PATH || "ffmpeg", [
       "-nostdin", "-hide_banner", "-loglevel", "error", "-xerror", "-n",
       "-protocol_whitelist", "file", "-f", "mov", "-threads", "2", "-i", input,
-      "-map", "0:v:0", "-map", "0:a?", "-map", "0:s?", "-c:s", "copy",
+      "-map", "0:v:0", "-map", "0:a?", "-map_metadata", "0", "-map_chapters", "0",
       "-filter_threads", "1", "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2",
       "-c:v", "libx264", "-pix_fmt", "yuv420p", "-threads", "2", "-preset", "veryfast",
       "-crf", "24", "-c:a", "aac", "-b:a", "96k", "-movflags", "+faststart", "-f", "mp4", output,

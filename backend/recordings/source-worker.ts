@@ -1,4 +1,4 @@
-import { execFile } from "node:child_process";
+import { spawn } from "node:child_process";
 import { createReadStream, createWriteStream } from "node:fs";
 import { link, readFile, readdir, rmdir, stat, unlink, writeFile } from "node:fs/promises";
 import { createHash, randomUUID } from "node:crypto";
@@ -12,7 +12,7 @@ import { publishRecording, recordingDriver, stagingPath } from "./review";
 import { cleanExpiredRecordingStaging } from "./staging-cleanup";
 
 const leaseMs = 60_000;
-const profile = "h264-crf24-yuv420p-v1";
+const profile = "h264-crf24-yuv420p-v2";
 type Segment = NonNullable<NonNullable<VideoUploadEntity["job"]>["segments"]>[string];
 const rows = () => recordingDriver().withDatabase(db => Promise.resolve(db.collection<VideoUploadEntity>("video_uploads")));
 
@@ -22,20 +22,65 @@ async function digest(file: string) {
   return hash.digest("hex");
 }
 
-function ffmpeg(args: string[], signal: AbortSignal, update?: (seconds: number) => void) {
+function ffmpeg(args: string[], signal: AbortSignal, update?: (info: { seconds?: number; frame?: number }) => void) {
   return new Promise<void>((resolve, reject) => {
-    const child = execFile(process.env.FFMPEG_PATH || "ffmpeg", [
+    signal.throwIfAborted();
+    const child = spawn(process.env.FFMPEG_PATH || "ffmpeg", [
       "-nostdin", "-v", "error", "-xerror", "-n", "-progress", "pipe:1", ...args,
-    ], { signal, windowsHide: true, timeout: 25 * 60_000, maxBuffer: 2 * 1024 * 1024 },
-    error => error ? reject(new Error("FFmpeg could not prepare or validate the recording.")) : resolve());
+    ], { stdio: ["ignore", "pipe", "pipe"], windowsHide: true, signal });
+
+    let settled = false;
+    let timedOut = false;
+    const timeout = setTimeout(() => {
+      timedOut = true;
+      child.kill();
+    }, 25 * 60_000);
+
     let pending = "";
+    let stderr = "";
+    const parseLine = (line: string) => {
+      const trimmed = line.trim();
+      if (!trimmed) return;
+      const timeMatch = /^out_time_us=(\d+)$/.exec(trimmed);
+      if (timeMatch) {
+        update?.({ seconds: Number(timeMatch[1]) / 1_000_000 });
+        return;
+      }
+      const frameMatch = /^frame=(\d+)$/.exec(trimmed);
+      if (frameMatch) {
+        update?.({ frame: Number(frameMatch[1]) });
+      }
+    };
+
     child.stdout?.setEncoding("utf8").on("data", (data: string) => {
       pending += data;
       const lines = pending.split("\n");
       pending = lines.pop() ?? "";
-      for (const line of lines) {
-        const match = /^out_time_us=(\d+)/.exec(line);
-        if (match) update?.(Number(match[1]) / 1_000_000);
+      for (const line of lines) parseLine(line);
+    });
+
+    child.stderr?.setEncoding("utf8").on("data", (chunk: string) => {
+      if (stderr.length < 4096) stderr += chunk.slice(0, 4096 - stderr.length);
+    });
+
+    child.on("error", err => {
+      clearTimeout(timeout);
+      if (settled) return;
+      settled = true;
+      if (signal.aborted) reject(signal.reason);
+      else reject(new Error(err.message || "FFmpeg could not prepare or validate the recording."));
+    });
+
+    child.on("close", code => {
+      clearTimeout(timeout);
+      if (pending) parseLine(pending);
+      if (settled) return;
+      settled = true;
+      if (signal.aborted) reject(signal.reason);
+      else if (timedOut || code !== 0) {
+        reject(new Error(stderr.trim() || "FFmpeg could not prepare or validate the recording."));
+      } else {
+        resolve();
       }
     });
   });
@@ -80,45 +125,89 @@ async function validSegment(directory: string, segment: Segment | undefined, sta
 async function prepareRecording(upload: VideoUploadEntity, token: string, signal: AbortSignal) {
   const collection = await rows();
   const fenced = () => ({ id: upload.id, "job.token": token, "job.state": "running" as const, "job.leaseUntil": { $gt: new Date() } });
+  let latestPercent = upload.job?.progress ?? 0;
+  const reportProgress = (percent: number) => {
+    const clamped = Math.min(95, Math.max(0, Math.floor(percent)));
+    if (clamped <= latestPercent) return;
+    latestPercent = clamped;
+    void collection.updateOne(fenced(), { $max: { "job.progress": clamped } }).catch(() => undefined);
+  };
   const directory = sourceDirectory(upload.id);
   const source = await assembleSource(upload, directory, token, signal);
   const sourceType = upload.contentType;
-  const media = await probeRecording(source, sourceType, signal);
-  if (!media?.durationSeconds || !media.width || !media.height) throw new Error("The source has no readable video track or duration.");
-  const total = media.durationSeconds;
+  let workingSource = source;
+  let sourceInspection = await inspectPlaybackFormat(workingSource, sourceType, signal);
+  if (sourceType === "video/webm" && sourceInspection && !sourceInspection.hasContainerDuration) {
+    const indexed = path.join(directory, "source.indexed.webm");
+    const existingIndexed = await stat(indexed).catch(() => null);
+    if (!existingIndexed || existingIndexed.size <= 0) {
+      const tempIndexed = path.join(directory, `${token}.indexed.webm`);
+      try {
+        await ffmpeg([
+          "-protocol_whitelist", "file", "-f", "matroska", "-i", source,
+          "-map", "0:v:0", "-map", "0:a?", "-c", "copy", "-f", "matroska", tempIndexed,
+        ], signal);
+        await createOnce(tempIndexed, indexed);
+      } finally {
+        await unlink(tempIndexed).catch(() => undefined);
+      }
+    }
+    workingSource = indexed;
+    sourceInspection = await inspectPlaybackFormat(workingSource, "video/webm", signal);
+  }
+  const media = sourceInspection?.metadata;
+  const containerTotal = media?.durationSeconds;
+  const videoTotal = sourceInspection?.videoDurationSeconds ?? containerTotal;
+  const audioTotal = sourceInspection?.audioDurationSeconds;
+  if (!videoTotal || videoTotal <= 0 || !media?.width || !media.height) {
+    throw new Error("The source has no readable video track or duration.");
+  }
   const segmentSetting = Number(process.env.VIDEO_SEGMENT_SECONDS ?? 60);
   const segmentSeconds = Number.isInteger(segmentSetting) && segmentSetting >= 1 && segmentSetting <= 120 ? segmentSetting : 60;
-  if (Math.ceil(total / segmentSeconds) > 2_000) throw new Error("The recording is too long to process.");
+  if (Math.ceil(videoTotal / segmentSeconds) > 2_000) throw new Error("The recording is too long to process.");
+  const targetFps = Math.max(15, Math.min(60, Math.round(sourceInspection?.frameRate ?? 24)));
   const demuxer = sourceType === "video/webm" ? "matroska" : "mov";
   const inputs = ["-protocol_whitelist", "file", "-f", demuxer];
   const files: string[] = [];
-  for (let start = 0, index = 0; start < total; index++) {
+  for (let start = 0, index = 0; start < videoTotal; index++) {
     signal.throwIfAborted();
-    const remaining = total - start;
+    const remaining = videoTotal - start;
     // MP4 track durations can extend past the last video frame. Keep a tiny tail in the preceding segment.
-    const duration = remaining <= segmentSeconds + 0.25 ? remaining : segmentSeconds;
+    const isFinal = remaining <= segmentSeconds + 0.25;
+    const duration = isFinal ? remaining : segmentSeconds;
     const saved = upload.job?.segments?.[index];
     if (saved && await validSegment(directory, saved, start, duration)) {
       files.push(saved.file);
       start += duration;
+      reportProgress(88 * start / videoTotal);
       continue;
     }
     const name = `${token}.${index}.mp4`;
     const file = path.join(directory, name);
-    let latestPercent = 0;
-    await ffmpeg([...inputs, "-ss", String(start), "-accurate_seek", "-i", source, "-t", String(duration),
+    await ffmpeg([
+      ...inputs, "-ss", String(start), "-accurate_seek", "-i", workingSource,
+      ...(!isFinal ? ["-frames:v", String(Math.round(duration * targetFps))] : []),
       "-map", "0:v:0", "-an", "-filter_threads", "1", "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2",
-      "-c:v", "libx264", "-threads", "2", "-preset", "veryfast", "-crf", "24", "-pix_fmt", "yuv420p", file],
-    signal, seconds => {
-      const progress = Math.min(94, Math.floor(95 * (start + Math.min(seconds, duration)) / total));
-      if (progress <= latestPercent) return;
-      latestPercent = progress;
-      void collection.updateOne(fenced(), { $max: { "job.progress": progress } }).catch(() => undefined);
+      "-fps_mode", "cfr", "-r", String(targetFps), "-video_track_timescale", "90000", "-avoid_negative_ts", "make_zero",
+      "-c:v", "libx264", "-threads", "2", "-preset", "veryfast", "-crf", "24", "-pix_fmt", "yuv420p", file,
+    ], signal, info => {
+      const elapsed = info.seconds ?? (info.frame !== undefined ? info.frame / targetFps : undefined);
+      if (elapsed !== undefined) {
+        reportProgress(88 * (start + Math.min(elapsed, duration)) / videoTotal);
+      }
     });
     const checked = await probeRecording(file, "video/mp4", signal);
-    if (!checked?.durationSeconds || Math.abs(checked.durationSeconds - duration) > 0.25) throw new Error("Encoded segment duration failed verification.");
+    const segmentOk = isFinal
+      ? Boolean(checked?.durationSeconds && checked.durationSeconds >= Math.max(0.04, duration - 1.0) && checked.durationSeconds <= duration + 1.0)
+      : Boolean(checked?.durationSeconds && Math.abs(checked.durationSeconds - duration) <= 0.25);
+    if (!segmentOk) throw new Error("Encoded segment duration failed verification.");
     const segment: Segment = { start, duration, profile, file: name, bytes: (await stat(file)).size, sha256: await digest(file) };
-    const checkpoint = await collection.updateOne(fenced(), { $set: { [`job.segments.${index}`]: segment } });
+    const segmentPercent = Math.min(88, Math.floor(88 * (start + duration) / videoTotal));
+    latestPercent = Math.max(latestPercent, segmentPercent);
+    const checkpoint = await collection.updateOne(fenced(), {
+      $set: { [`job.segments.${index}`]: segment },
+      $max: { "job.progress": segmentPercent },
+    });
     if (!checkpoint.matchedCount) throw new Error("Recording worker lease expired.");
     files.push(name);
     start += duration;
@@ -126,10 +215,20 @@ async function prepareRecording(upload: VideoUploadEntity, token: string, signal
   const list = path.join(directory, token + ".concat");
   await writeFile(list, files.map(file => `file '${file}'`).join("\n"), { flag: "wx", mode: 0o600 });
   const output = path.join(directory, token + ".final.mp4");
+  const expectedFinalDuration = Math.max(videoTotal, audioTotal ?? 0, containerTotal ?? 0);
   // Keep one continuous audio encode to avoid inserting AAC priming at segment boundaries.
-  await ffmpeg(["-protocol_whitelist", "file", "-f", "concat", "-safe", "1", "-i", list,
-    ...inputs, "-i", source, "-map", "0:v:0", "-map", "1:a?", "-map_metadata", "1", "-map_chapters", "1",
-    "-c:v", "copy", "-c:a", "aac", "-b:a", "96k", "-movflags", "+faststart", output], signal);
+  await ffmpeg([
+    "-protocol_whitelist", "file", "-f", "concat", "-safe", "1", "-i", list,
+    ...inputs, "-i", workingSource, "-map", "0:v:0", "-map", "1:a?", "-map_metadata", "1", "-map_chapters", "1",
+    "-c:v", "copy",
+    ...(media.hasAudio ? ["-af", "aresample=async=1:first_pts=0", "-c:a", "aac", "-b:a", "96k"] : ["-an"]),
+    "-movflags", "+faststart", output,
+  ], signal, info => {
+    const elapsed = info.seconds ?? (info.frame !== undefined ? info.frame / targetFps : undefined);
+    if (elapsed !== undefined) {
+      reportProgress(88 + 6 * Math.min(elapsed, expectedFinalDuration) / expectedFinalDuration);
+    }
+  });
   let candidate = output;
   if (sourceType === "video/mp4" && (await stat(output)).size >= upload.sizeBytes) {
     const sourceFormat = await inspectPlaybackFormat(source, "video/mp4", signal);
@@ -152,10 +251,11 @@ async function prepareRecording(upload: VideoUploadEntity, token: string, signal
     !result?.metadata.durationSeconds ||
     !result.isBrowserPlayable ||
     result.metadata.hasAudio !== media.hasAudio ||
-    Math.abs(result.metadata.durationSeconds - total) > 0.5
+    Math.abs(result.metadata.durationSeconds - expectedFinalDuration) > 0.75
   ) {
     throw new Error("Final recording duration, audio, or playback format failed verification.");
   }
+  reportProgress(95);
   await ffmpeg(["-protocol_whitelist", "file", "-f", "mov", "-threads", "2", "-i", candidate,
     "-map", "0:v:0", "-map", "0:a?", "-f", "null", "-"], signal);
   signal.throwIfAborted();

@@ -117,11 +117,12 @@ export function validateVideoUploadInput(input: {
     };
   }
 
-  const mime = (input.mimeType || "").toLowerCase().trim();
-  if (mime && !ALLOWED_VIDEO_MIME_TYPES.has(mime)) {
+  const rawMime = (input.mimeType || "").toLowerCase().trim();
+  const baseMime = rawMime.split(";")[0]?.trim() || "";
+  if (baseMime && !ALLOWED_VIDEO_MIME_TYPES.has(baseMime)) {
     return {
       ok: false,
-      error: `Invalid file MIME type (${mime}). Expected a video file.`,
+      error: `Invalid file MIME type (${rawMime}). Expected a video file.`,
     };
   }
 

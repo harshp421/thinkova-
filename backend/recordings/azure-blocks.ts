@@ -6,6 +6,7 @@ const blockBytes = 2 * 1024 * 1024;
 
 export async function transferRecordingBlocks(
   config: AzureBlobConfig, blobName: string, file: string, size: number, contentType: string, signal: AbortSignal,
+  onProgress?: (fraction: number) => void,
 ) {
   // The 2021-12-02 service version requires write for Put Block and read for Get Block List.
   const sas = generateBlobSas(config, blobName, "rw", new Date(Date.now() + 30 * 60_000));
@@ -50,12 +51,16 @@ export async function transferRecordingBlocks(
       const digest = createHash("sha256").update(block).digest();
       const id = Buffer.concat([position, digest]).toString("base64");
       ids.push(id);
-      if (confirmed.get(id) === length) continue;
+      if (confirmed.get(id) === length) {
+        onProgress?.((offset + length) / size);
+        continue;
+      }
       const response = await request({ comp: "block", blockid: id }, {
         method: "PUT", body: block, headers: { "Content-MD5": createHash("md5").update(block).digest("base64") },
       });
       await response.body?.cancel();
       if (!response.ok) throw new Error("Azure block transfer failed.");
+      onProgress?.((offset + length) / size);
     }
 
     const commit = await request({ comp: "blocklist" }, {

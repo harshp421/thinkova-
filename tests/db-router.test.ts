@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
-import { Collection, MongoClient } from "mongodb";
+import { Collection, MongoClient, ObjectId } from "mongodb";
 import { dbManager, DynamicDatabaseManager } from "../backend/database/client";
 import { DatabaseRouter } from "../backend/database/router/db-router";
 import { PreSchemaValidator, PreSchemaValidationError } from "../backend/database/schema/validator";
@@ -178,6 +178,96 @@ describe("Pre-High Stable DB Routing & Pre-Schema Integration", () => {
       expect(countDocuments).toHaveBeenLastCalledWith({ status: "PAID" }, { session: undefined });
     } finally {
       await Promise.all([schools.disconnect(), commerce.disconnect()]);
+      vi.restoreAllMocks();
+    }
+  });
+
+  it("writes _id only via $setOnInsert during MongoDatabaseDriver.upsert so existing ObjectId docs do not hit ImmutableField", async () => {
+    const schools = router.createDriverFromUri("schools_db", "mongodb://localhost/upsert_schools")!;
+    router.registerDriver("schools_db", schools);
+    router.setDomainRoute("schools", "schools_db");
+
+    const legacyObjectId = new ObjectId();
+    const docs = new Map<string, Record<string, unknown>>([
+      [
+        "vid_robotics-starter_batch_1_w1",
+        {
+          _id: legacyObjectId,
+          id: "vid_robotics-starter_batch_1_w1",
+          courseId: "robotics-starter",
+          weekNumber: 1,
+          title: "Uploaded Video",
+        },
+      ],
+    ]);
+
+    vi.spyOn(MongoClient.prototype, "connect").mockImplementation(async function (this: MongoClient) {
+      return this;
+    });
+    const updateOne = vi.spyOn(Collection.prototype, "updateOne").mockImplementation((async function (
+      this: Collection,
+      filter: Record<string, unknown>,
+      update: Record<string, unknown>
+    ) {
+      const id = String(filter.id);
+      const setPayload = (update.$set ?? {}) as Record<string, unknown>;
+      const setOnInsertPayload = (update.$setOnInsert ?? {}) as Record<string, unknown>;
+      const existing = docs.get(id);
+      if (existing) {
+        if ("_id" in setPayload && setPayload._id !== existing._id) {
+          throw new Error("Performing an update on the path '_id' would modify the immutable field '_id'");
+        }
+        docs.set(id, { ...existing, ...setPayload });
+      } else {
+        docs.set(id, { ...setOnInsertPayload, ...setPayload });
+      }
+      return {
+        acknowledged: true,
+        matchedCount: existing ? 1 : 0,
+        modifiedCount: existing ? 1 : 0,
+        upsertedCount: existing ? 0 : 1,
+        upsertedId: null,
+      };
+    }) as never);
+
+    try {
+      await router.upsert(
+        "course_videos",
+        {
+          id: "vid_robotics-starter_batch_1_w1",
+          courseId: "robotics-starter",
+          batchId: undefined,
+          weekNumber: 1,
+          title: "Updated via Tutor API",
+          videoUrl: "/api/learning/videos/blob/11111111-1111-4111-8111-111111111111",
+        },
+        "schools"
+      );
+
+      expect(updateOne).toHaveBeenCalledWith(
+        { id: "vid_robotics-starter_batch_1_w1" },
+        {
+          $set: expect.not.objectContaining({ _id: expect.anything() }),
+          $setOnInsert: { _id: "vid_robotics-starter_batch_1_w1" },
+        },
+        { upsert: true, session: undefined }
+      );
+      expect(docs.get("vid_robotics-starter_batch_1_w1")?._id).toBe(legacyObjectId);
+      expect(docs.get("vid_robotics-starter_batch_1_w1")?.title).toBe("Updated via Tutor API");
+
+      await router.upsert(
+        "course_videos",
+        {
+          id: "vid_robotics-starter_w2",
+          courseId: "robotics-starter",
+          weekNumber: 2,
+          title: "Fresh Insert",
+        },
+        "schools"
+      );
+      expect(docs.get("vid_robotics-starter_w2")?._id).toBe("vid_robotics-starter_w2");
+    } finally {
+      await schools.disconnect();
       vi.restoreAllMocks();
     }
   });

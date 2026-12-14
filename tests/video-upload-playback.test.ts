@@ -3,7 +3,10 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
+import { Collection, MongoClient } from "mongodb";
 import { dbManager, dbRouter } from "../backend/database/client";
+import { MongoDatabaseDriver } from "../backend/database/drivers/mongo-driver";
+import { publishRecording } from "../backend/recordings/review";
 import { createVideoUpload, videoUploadUrl } from "../backend/lib/video-uploads";
 import { createTestSession } from "./fixtures";
 import { SESSION_COOKIE_NAME } from "../backend/lib/auth-session";
@@ -168,6 +171,7 @@ describe("Tutor Video Upload, Catalog & Student Playback Pipeline", () => {
     vi.unstubAllGlobals();
     vi.unstubAllEnvs();
     delete process.env.VIDEO_UPLOAD_DIR;
+    delete process.env.VIDEO_REVIEW_DIR;
     if (tempUploadDir) {
       await fs.rm(tempUploadDir, { recursive: true, force: true });
     }
@@ -466,5 +470,110 @@ describe("Tutor Video Upload, Catalog & Student Playback Pipeline", () => {
     const syncedProgress = await dbManager.commerce.getCourseProgressByStudent("stu_vid_1", "robotics-starter");
     const week3Milestone = syncedProgress?.milestones.find((m) => m.weekNumber === 3);
     expect(week3Milestone?.videoUrl).toBe("/api/learning/videos/stream/robotics-starter-w3-test123.mp4");
+  });
+
+  it("sets _id on course_videos via $setOnInsert during publishRecording and omits undefined batchId", async () => {
+    configureAzure();
+    vi.stubEnv("VIDEO_REVIEW_DIR", tempUploadDir);
+    vi.stubGlobal("fetch", async () => new Response(null, {
+      headers: { "Content-Length": "1024", "Content-Type": "video/mp4", ETag: '"etag-1"' },
+    }));
+
+    const mongo = new MongoDatabaseDriver("mongodb://localhost/publish_test");
+    const fakeSession = {
+      withTransaction: async <T>(fn: () => Promise<T>) => fn(),
+      endSession: async () => {},
+    };
+    vi.spyOn(MongoClient.prototype, "connect").mockImplementation(async function (this: MongoClient) {
+      return this;
+    });
+    vi.spyOn(MongoClient.prototype, "startSession").mockReturnValue(fakeSession as never);
+
+    const courseVideoWrites: Array<{ filter: Record<string, unknown>; update: Record<string, unknown> }> = [];
+    vi.spyOn(Collection.prototype, "updateOne").mockImplementation((async function (
+      this: Collection,
+      filter: Record<string, unknown>,
+      update: Record<string, unknown>
+    ) {
+      if (this.collectionName === "course_videos") {
+        courseVideoWrites.push({ filter, update });
+      }
+      return { acknowledged: true, matchedCount: 1, modifiedCount: 1, upsertedCount: 0, upsertedId: null };
+    }) as never);
+
+    const originalGetDriver = dbRouter.getDriverForDomain.bind(dbRouter);
+    vi.spyOn(dbRouter, "getDriverForDomain").mockImplementation((domain = "default") =>
+      domain === "schools" ? mongo : originalGetDriver(domain)
+    );
+
+    try {
+      const batchUploadId = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+      await publishRecording({
+        id: batchUploadId,
+        reviewRequired: true,
+        ownerUserId: "tutor_rohan",
+        courseId: "robotics-starter",
+        batchId: "batch_rohan_01",
+        weekNumber: 1,
+        storage: "azure_blob",
+        blobName: `robotics-starter/week-1/${batchUploadId}.mp4`,
+        storageAccount: "thinkovavideos",
+        containerName: "thinkova-videos",
+        originalFileName: "batch-lesson.mp4",
+        contentType: "video/mp4",
+        sizeBytes: 1024,
+        storedSizeBytes: 1024,
+        status: "STAGED",
+        createdAt: new Date(),
+        expiresAt: new Date(Date.now() + 60_000),
+      }, AbortSignal.timeout(5000));
+
+      const courseWideUploadId = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+      await publishRecording({
+        id: courseWideUploadId,
+        reviewRequired: true,
+        ownerUserId: "tutor_rohan",
+        courseId: "robotics-starter",
+        weekNumber: 2,
+        storage: "azure_blob",
+        blobName: `robotics-starter/week-2/${courseWideUploadId}.mp4`,
+        storageAccount: "thinkovavideos",
+        containerName: "thinkova-videos",
+        originalFileName: "course-lesson.mp4",
+        contentType: "video/mp4",
+        sizeBytes: 1024,
+        storedSizeBytes: 1024,
+        status: "STAGED",
+        createdAt: new Date(),
+        expiresAt: new Date(Date.now() + 60_000),
+      }, AbortSignal.timeout(5000));
+
+      expect(courseVideoWrites).toHaveLength(2);
+      expect(courseVideoWrites[0]!.filter).toEqual({ id: "vid_robotics-starter_batch_rohan_01_w1" });
+      expect(courseVideoWrites[0]!.update).toMatchObject({
+        $set: {
+          id: "vid_robotics-starter_batch_rohan_01_w1",
+          courseId: "robotics-starter",
+          batchId: "batch_rohan_01",
+          weekNumber: 1,
+        },
+        $setOnInsert: {
+          _id: "vid_robotics-starter_batch_rohan_01_w1",
+          createdAt: expect.any(Date),
+        },
+      });
+      expect(courseVideoWrites[0]!.update.$set).not.toHaveProperty("_id");
+
+      expect(courseVideoWrites[1]!.filter).toEqual({ id: "vid_robotics-starter_w2" });
+      expect(courseVideoWrites[1]!.update.$setOnInsert).toEqual({
+        _id: "vid_robotics-starter_w2",
+        createdAt: expect.any(Date),
+      });
+      expect(courseVideoWrites[1]!.update.$set).not.toHaveProperty("_id");
+      expect(courseVideoWrites[1]!.update.$set).not.toHaveProperty("batchId");
+    } finally {
+      await mongo.disconnect();
+      vi.restoreAllMocks();
+    }
   });
 });

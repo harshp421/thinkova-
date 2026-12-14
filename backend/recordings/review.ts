@@ -7,7 +7,7 @@ import path from "node:path";
 import { pipeline } from "node:stream/promises";
 import { dbRouter } from "../database/client";
 import type { MongoDatabaseDriver } from "../database/drivers/mongo-driver";
-import type { VideoUploadEntity } from "../database/types";
+import type { CourseVideoEntity, VideoUploadEntity } from "../database/types";
 import { getAzureVideoProperties, getLocalVideoDir } from "../lib/video-storage";
 import { requireAzureVideoStorage, videoUploadUrl } from "../lib/video-uploads";
 import { limitedBody } from "./store-video";
@@ -79,7 +79,21 @@ export async function publishRecording(upload: VideoUploadEntity, signal: AbortS
   let properties = await getAzureVideoProperties(config, upload.blobName);
   if (!properties) {
     try {
-      await transferRecordingBlocks(config, upload.blobName, file, sizeBytes, upload.contentType, signal);
+      let lastAzureProgress = upload.job?.progress ?? 96;
+      const onTransferProgress = token
+        ? (fraction: number) => {
+            const next = Math.min(99, Math.max(96, 96 + Math.floor(fraction * 3)));
+            if (next <= lastAzureProgress) return;
+            lastAzureProgress = next;
+            void mongo.withDatabase(db =>
+              db.collection<VideoUploadEntity>("video_uploads").updateOne(
+                { id, "job.token": token, "job.state": "running", "job.leaseUntil": { $gt: new Date() } },
+                { $max: { "job.progress": next } }
+              )
+            ).catch(() => undefined);
+          }
+        : undefined;
+      await transferRecordingBlocks(config, upload.blobName, file, sizeBytes, upload.contentType, signal, onTransferProgress);
       properties = await getAzureVideoProperties(config, upload.blobName);
     } catch {
       // A retry may race a successful commit or lose the commit response.
@@ -113,8 +127,22 @@ export async function publishRecording(upload: VideoUploadEntity, signal: AbortS
     }
     const { courseId, batchId, weekNumber } = upload;
     const videoId = batchId ? `vid_${courseId}_${batchId}_w${weekNumber}` : `vid_${courseId}_w${weekNumber}`;
-    await db.collection("course_videos").updateOne({ id: videoId }, { $set: { id: videoId, courseId, batchId, weekNumber,
-      title: upload.originalFileName, videoUrl: videoUploadUrl(id), updatedAt: now }, $setOnInsert: { createdAt: now } }, { upsert: true, session });
+    await db.collection<CourseVideoEntity & { _id: string }>("course_videos").updateOne(
+      { id: videoId },
+      {
+        $set: {
+          id: videoId,
+          courseId,
+          ...(batchId ? { batchId } : {}),
+          weekNumber,
+          title: upload.originalFileName,
+          videoUrl: videoUploadUrl(id),
+          updatedAt: now,
+        },
+        $setOnInsert: { _id: videoId, createdAt: now },
+      },
+      { upsert: true, session },
+    );
     await publications(db).updateOne({ _id: id }, { $setOnInsert: {
       tutorId: upload.tutorId || upload.ownerUserId, tutorName: upload.tutorName || "ThinkOva tutor",
       courseId, courseTitle: upload.courseTitle || courseId, ...(batchId ? { batchId } : {}),
