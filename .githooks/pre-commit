@@ -1,0 +1,8 @@
+#!/bin/sh
+echo "[pre-commit] Running ThinkOva malicious-file checkpoint on staged changes..."
+node scripts/check-malicious-changes.mjs --staged
+status=$?
+if [ $status -ne 0 ]; then
+  echo "[pre-commit] Commit aborted by security checkpoint."
+  exit $status
+fi

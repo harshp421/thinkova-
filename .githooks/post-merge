@@ -1,0 +1,15 @@
+#!/bin/sh
+echo "[post-merge] Scanning newly merged changes for malicious scripts/files..."
+if git rev-parse --verify ORIG_HEAD >/dev/null 2>&1; then
+  node scripts/check-malicious-changes.mjs --range ORIG_HEAD..HEAD
+else
+  node scripts/check-malicious-changes.mjs --working
+fi
+status=$?
+if [ $status -ne 0 ]; then
+  echo ""
+  echo "!!! WARNING: MALICIOUS CODE ENTERED DURING MERGE/PULL !!!"
+  echo "!!! DO NOT RUN npm run dev / build / start !!!"
+  echo "!!! Roll back immediately with: git reset --hard ORIG_HEAD !!!"
+  exit $status
+fi

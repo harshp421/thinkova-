@@ -19,7 +19,11 @@
     "build:backend": "npm run build --workspace @thinkova/backend",
     "start:backend": "npm run start --workspace @thinkova/backend",
     "build:frontend": "npm run build --workspace @thinkova/frontend",
-    "start:frontend": "npm run start --workspace @thinkova/frontend"
+    "start:frontend": "npm run start --workspace @thinkova/frontend",
+    "security:check": "node scripts/check-malicious-changes.mjs --working",
+    "security:staged": "node scripts/check-malicious-changes.mjs --staged",
+    "security:incoming": "node scripts/check-malicious-changes.mjs --incoming",
+    "security:hooks": "git config core.hooksPath .githooks"
   },
   "devDependencies": {
     "@eslint/eslintrc": "^3.2.0",
