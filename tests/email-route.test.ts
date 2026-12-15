@@ -1,4 +1,4 @@
-import { describe, it, expect } from "vitest";
+import { vi, describe, it, expect } from "vitest";
 import { GET as getSmtpSend, POST as postSmtpSend } from "../backend/app/api/smtp/send/route";
 import { POST as postSchoolPack } from "../backend/app/api/school-pack/route";
 
@@ -80,7 +80,18 @@ describe("Email Routes & Template Generation Verification", () => {
       }),
     });
 
-    const res = await postSchoolPack(req);
+    const registry = await import("../backend/lib/school-registry");
+    const { defaultDispatcher } = await import("../backend/notifications/dispatcher");
+    const save = vi.spyOn(registry, "registerCallback").mockResolvedValue({ leadId: "fixture", created: true });
+    const deliver = vi.spyOn(registry, "deliverCallback").mockResolvedValue("SENT");
+    const send = vi.spyOn(defaultDispatcher, "sendEmail").mockResolvedValue({ status: "SENT" } as never);
+    vi.stubEnv("SCHOOL_PACK_WEBHOOK_URL", "");
+    const res = await postSchoolPack(req).finally(() => {
+      save.mockRestore();
+      deliver.mockRestore();
+      send.mockRestore();
+      vi.unstubAllEnvs();
+    });
     expect(res.status).toBe(200);
     const data = await res.json();
 

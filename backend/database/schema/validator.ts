@@ -164,7 +164,7 @@ export class PreSchemaValidator {
     if (!data.id) throw new PreSchemaValidationError("Student", "Missing required id", "id");
     const parentUserId = this.toNonEmptyString(data.parentUserId, "Student", "parentUserId");
     const fullName = this.toNonEmptyString(data.fullName, "Student", "fullName");
-    const schoolUid = this.toNonEmptyString(data.schoolUid, "Student", "schoolUid").toUpperCase();
+    const schoolUid = data.schoolUid?.trim().toUpperCase() ?? "";
     const currentGrade = this.toNonNegativeInt(data.currentGrade ?? 6, "Student", "currentGrade");
 
     return {
@@ -286,10 +286,10 @@ export class PreSchemaValidator {
       courseId: data.courseId,
       levelTitle: data.levelTitle || `Level ${data.levelNumber || 1}`,
       attendance: (data.attendance || "PRESENT") as AssessmentEntity["attendance"],
-      projectTitle: data.projectTitle || "Student AI Project",
+      projectTitle: data.projectTitle || "",
       projectArtifactUrl: data.projectArtifactUrl || "",
       tutorScore: Number(data.tutorScore || 5),
-      tutorFeedback: data.tutorFeedback || "Great progress in lab.",
+      tutorFeedback: data.tutorFeedback || "",
       safetyPledgeVerified: Boolean(data.safetyPledgeVerified),
       reportSentAt: data.reportSentAt ? this.toDate(data.reportSentAt, "Assessment", "reportSentAt") : undefined,
       createdAt: this.toDate(data.createdAt || new Date(), "Assessment", "createdAt"),
@@ -419,9 +419,9 @@ export class PreSchemaValidator {
       heroImage: data.heroImage,
       popularTag: data.popularTag,
       kitIncluded: Boolean(data.kitIncluded),
-      classSchedule: data.classSchedule || "90-min class, Saturdays",
-      location: data.location || "Partner School Lab",
-      seatsLeft: Number(data.seatsLeft ?? 10),
+      classSchedule: data.classSchedule,
+      location: data.location,
+      seatsLeft: data.seatsLeft,
       demoDayPromise: data.demoDayPromise,
       demoDayTests: Array.isArray(data.demoDayTests) ? data.demoDayTests : undefined,
       tutor: data.tutor,

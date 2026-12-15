@@ -86,7 +86,7 @@ it.skipIf(process.env.THINKOVA_TEST_AZURE_REVIEW !== "1")("publishes a tutor rec
   const teacherEvaluation = await writeAssessment(new NextRequest("http://localhost/api/tutor/assessments", {
     method: "POST", headers: { ...headers, "content-type": "application/json" },
     body: JSON.stringify({ studentId: eligible.studentId, cohortBatchId: "fixture-batch", courseId: "robotics-starter",
-      tutorScore: 4, tutorFeedback: "Individual feedback" }),
+      attendance: "PRESENT", tutorScore: 4, tutorFeedback: "Individual feedback" }),
   }));
   expect(teacherEvaluation.status).toBe(200);
   const evaluation = (await teacherEvaluation.json()).assessment;

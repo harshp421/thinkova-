@@ -25,7 +25,7 @@ interface TutorBatch {
   id: string;
   batchCode: string;
   schoolId: string;
-  schoolName: string;
+  schoolName: string | null;
   schoolCity: string;
   labRoom: string;
   dayOfWeek: string;
@@ -60,6 +60,7 @@ interface RosterStudent {
 }
 
 interface AssessmentRecord {
+  courseId?: string;
   id: string;
   studentId: string;
   cohortBatchId: string;
@@ -114,7 +115,7 @@ export default function TutorDashboardPage() {
     .join("") || "TM";
 
   // Curriculum & Video Management State
-  const [curriculumCourseId, setCurriculumCourseId] = useState<string>("robotics-starter");
+  const [curriculumCourseId, setCurriculumCourseId] = useState<string>("");
   const [availableCourses, setAvailableCourses] = useState<Array<{
     id: string;
     title: string;
@@ -139,7 +140,7 @@ export default function TutorDashboardPage() {
   const [selectedEditWeek, setSelectedEditWeek] = useState<number | null>(null);
   const [uploadVideoUrl, setUploadVideoUrl] = useState<string>("");
   const [uploadVideoTitle, setUploadVideoTitle] = useState<string>("");
-  const [uploadVideoDuration, setUploadVideoDuration] = useState<string>("18 min");
+  const [uploadVideoDuration, setUploadVideoDuration] = useState<string>("");
   const [uploadVideoNotes, setUploadVideoNotes] = useState<string>("");
   const [isUploadingFile, setIsUploadingFile] = useState<boolean>(false);
   const [uploadProgress, setUploadProgress] = useState<number>(0);
@@ -153,7 +154,8 @@ export default function TutorDashboardPage() {
       const qs = new URLSearchParams({ courseId: cId });
       if (scopeBatchId) qs.set("batchId", scopeBatchId);
       const res = await fetch(`/api/tutor/videos?${qs.toString()}`);
-      if (res.ok) {
+      if (!res.ok) throw new Error("Curriculum unavailable.");
+      {
         const data = await res.json();
         const courses = Array.isArray(data.courses) ? data.courses : [];
         setAvailableCourses(courses);
@@ -166,7 +168,7 @@ export default function TutorDashboardPage() {
         }
       }
     } catch {
-      // Non-fatal
+      setAvailableCourses([]); setSharedWeeklyPlan([]); setMyRecordings([]);
     } finally {
       setIsLoadingCurriculum(false);
     }
@@ -320,12 +322,12 @@ export default function TutorDashboardPage() {
   // Assessment Form State
   const [selectedStudentId, setSelectedStudentId] = useState<string>("");
   const [levelNumber, setLevelNumber] = useState<number>(1);
-  const [levelTitle, setLevelTitle] = useState<string>("Level 1: Explore AI and digital safety");
-  const [tutorScore, setTutorScore] = useState<number>(5);
+  const [levelTitle, setLevelTitle] = useState<string>("Level 1");
+  const [tutorScore, setTutorScore] = useState<number>(0);
   const [projectTitle, setProjectTitle] = useState<string>("");
   const [projectArtifactUrl, setProjectArtifactUrl] = useState<string>("");
   const [tutorFeedback, setTutorFeedback] = useState<string>("");
-  const [safetyPledgeVerified, setSafetyPledgeVerified] = useState<boolean>(true);
+  const [safetyPledgeVerified, setSafetyPledgeVerified] = useState<boolean>(false);
   const [isSubmittingAssessment, setIsSubmittingAssessment] = useState<boolean>(false);
   const [statusMessage, setStatusMessage] = useState<{ text: string; previewId?: string; type: "success" | "error" } | null>(null);
 
@@ -350,7 +352,9 @@ export default function TutorDashboardPage() {
         const learners: RosterStudent[] = data.roster ?? [];
         setRoster(learners);
         setAssessments(data.assessments ?? []);
-        setAttendanceMap(Object.fromEntries(learners.map(row => [row.student.id, "PRESENT" as const])));
+        setAttendanceMap({});
+        setCurriculumCourseId("");
+        setSharedWeeklyPlan([]);
         setSelectedStudentId("");
         setProjectTitle("");
         setStatusMessage(null);
@@ -394,24 +398,7 @@ export default function TutorDashboardPage() {
 
   const handleStudentSelect = (studentId: string) => {
     setSelectedStudentId(studentId);
-    const studentItem = roster.find((r) => r.student.id === studentId);
-    if (studentItem) {
-      setProjectTitle(`${studentItem.student.fullName.split(" ")[0]}'s Level ${levelNumber} Project`);
-      // Prefill with existing assessment if already evaluated
-      const existing = assessments.find(
-        (a) => a.studentId === studentId && a.levelNumber === levelNumber
-      );
-      if (existing) {
-        setTutorScore(existing.tutorScore);
-        setTutorFeedback(existing.tutorFeedback);
-        setProjectTitle(existing.projectTitle);
-        setProjectArtifactUrl(existing.projectArtifactUrl);
-        setSafetyPledgeVerified(existing.safetyPledgeVerified);
-      } else {
-        setTutorScore(5);
-        setTutorFeedback(`Strong initiative during lab. Successfully tested circuit components and demonstrated safety compliance.`);
-      }
-    }
+    setAssessmentCourseId("");
   };
 
   const [assessmentCourseId, setAssessmentCourseId] = useState("");
@@ -419,10 +406,24 @@ export default function TutorDashboardPage() {
     .flatMap(row => row.enrollment.courseId ? [row.enrollment.courseId] : []))];
   const selectedAssessmentCourse = assessmentCourses.includes(assessmentCourseId) ? assessmentCourseId :
     assessmentCourses.length === 1 ? assessmentCourses[0] : "";
+  useEffect(() => {
+    const existing = assessments.find(row => row.studentId === selectedStudentId &&
+      row.courseId === selectedAssessmentCourse && row.levelNumber === levelNumber);
+    setProjectTitle(existing?.projectTitle ?? "");
+    setProjectArtifactUrl(existing?.projectArtifactUrl ?? "");
+    setTutorScore(existing?.tutorScore ?? 0);
+    setTutorFeedback(existing?.tutorFeedback ?? "");
+    setSafetyPledgeVerified(existing?.safetyPledgeVerified ?? false);
+  }, [assessments, selectedStudentId, selectedAssessmentCourse, levelNumber]);
+
   const handleSaveAssessment = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedStudentId || !batch || isLoading) return;
 
+    if (!attendanceMap[selectedStudentId] || !tutorScore || !tutorFeedback.trim()) {
+      setStatusMessage({ type: "error", text: "Choose attendance, a score and feedback." });
+      return;
+    }
     setIsSubmittingAssessment(true);
     setStatusMessage(null);
 
@@ -432,11 +433,11 @@ export default function TutorDashboardPage() {
       courseId: selectedAssessmentCourse || undefined,
       levelNumber,
       levelTitle,
-      attendance: attendanceMap[selectedStudentId] || "PRESENT",
-      projectTitle: projectTitle || "Weekly Lab Project Milestone",
-      projectArtifactUrl: projectArtifactUrl || `/artifacts/${selectedStudentId}/level-${levelNumber}`,
+      attendance: attendanceMap[selectedStudentId],
+      projectTitle,
+      projectArtifactUrl,
       tutorScore,
-      tutorFeedback: tutorFeedback || "Student completed practical hands-on tasks and verified safety protocols.",
+      tutorFeedback,
       safetyPledgeVerified,
     };
 
@@ -485,8 +486,6 @@ export default function TutorDashboardPage() {
           action: "reply",
           questionId,
           message: text,
-          tutorName: displayTutorName,
-          tutorRole: "Lead STEM & AI Mentor",
         }),
       });
 
@@ -504,7 +503,7 @@ export default function TutorDashboardPage() {
     }
   };
 
-  const batchSection = ["roster", "assessments", "portfolios", "schedule"].includes(activeTab);
+  const batchSection = ["roster", "assessments", "portfolios", "schedule", "curriculum-videos"].includes(activeTab);
   return (
     <TutorWorkspace section={activeTab} select={setActiveTab} name={displayTutorName} initials={displayTutorInitials}
       signOut={() => void logout().catch(() => setDataError("Sign-out failed. Please try again."))}>
@@ -512,10 +511,11 @@ export default function TutorDashboardPage() {
         {dataError && <p role="alert" className="rounded-xl bg-amber-50 p-3 text-sm text-amber-900">{dataError}</p>}
         {batchSection && batches.length > 0 && <label className="block text-sm font-medium">Assigned batch
           <select value={batchId || batch?.id || ""} disabled={isLoading} onChange={e => setBatchId(e.target.value)} className="ml-2 rounded-lg border border-stone-300 bg-white px-3 py-2">
+            {!batch && <option value="">Select a batch</option>}
             {batches.map(row => <option key={row.id} value={row.id}>{row.batchCode}</option>)}
           </select></label>}
         {batchSection && isLoading && <p role="status">Loading assigned batch…</p>}
-        {batchSection && !isLoading && !batch && !dataError && <p>No batch is assigned to this tutor yet.</p>}
+        {batchSection && !isLoading && !batch && !batches.length && !dataError && <p>No batch is assigned to this tutor yet.</p>}
         {activeTab === "profile" && <section className="space-y-4 rounded-2xl border bg-white p-6">
           <div className="flex items-center gap-4"><span className="grid size-14 place-items-center rounded-full bg-[#e4f0df] font-bold">{displayTutorInitials}</span>
             <div><h2 className="text-xl font-semibold">{displayTutorName}</h2><p className="text-sm text-stone-600">{tutorProfile?.email ?? user?.email}</p></div></div>
@@ -577,14 +577,14 @@ export default function TutorDashboardPage() {
                         <div className="flex items-center gap-2">
                           <p className="font-bold text-sm text-[#0B0C0F]">{item.student.fullName}</p>
                           <span className="text-[11px] font-semibold bg-stone-100 text-stone-600 px-2 py-0.5 rounded">
-                            Grade {item.student.currentGrade} ({item.student.section || "Sec A"})
+                            Grade {item.student.currentGrade} {item.student.section}
                           </span>
                         </div>
                         <p className="text-xs text-stone-500 mt-0.5">
                           Track: <strong className="text-stone-700">{item.trackTitle}</strong> · Level {item.enrollment.currentLevel}
                         </p>
                         <p className="text-[11px] text-stone-400 mt-0.5">
-                          Parent: {item.parentName} ({item.parentPhone || "Verified"})
+                          {[item.parentName, item.parentPhone].filter(Boolean).join(" · ")}
                         </p>
                       </div>
                     </div>
@@ -598,7 +598,7 @@ export default function TutorDashboardPage() {
                             : "bg-rose-100 text-rose-700 border border-rose-200"
                         }`}
                       >
-                        {isPresent ? (
+                        {!attendanceMap[item.student.id] ? "Mark attendance" : isPresent ? (
                           <>
                             <Check className="w-3.5 h-3.5" />
                             Present in Lab
@@ -669,6 +669,14 @@ export default function TutorDashboardPage() {
                     </select>
                   </div>
 
+                  {selectedStudentId && <label className="block text-sm font-semibold">Attendance
+                    <select required value={attendanceMap[selectedStudentId] ?? ""}
+                      onChange={event => setAttendanceMap({ ...attendanceMap, [selectedStudentId]: event.target.value as "PRESENT" | "ABSENT" })}
+                      className="mt-2 block w-full rounded-xl border border-stone-200 px-3 py-2">
+                      <option value="" disabled>Choose attendance</option>
+                      <option value="PRESENT">Present</option><option value="ABSENT">Absent</option>
+                    </select>
+                  </label>}
                   {assessmentCourses.length > 1 && (
                     <label className="block text-sm font-semibold">Course
                       <select required value={selectedAssessmentCourse} onChange={event => setAssessmentCourseId(event.target.value)}
@@ -692,12 +700,7 @@ export default function TutorDashboardPage() {
                       }}
                       className="w-full bg-[#F8F7F4] border border-stone-200 rounded-xl px-3.5 py-2.5 text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-[#FF6026]"
                     >
-                      <option value={1}>Level 1 · Digital Safety & Problem Map</option>
-                      <option value={2}>Level 2 · Prompt Engineering & Circuits</option>
-                      <option value={3}>Level 3 · Ultrasonic Sensors & Build</option>
-                      <option value={4}>Level 4 · Logic Decision Trees</option>
-                      <option value={5}>Level 5 · Guided Agent Blueprint</option>
-                      <option value={6}>Level 6 · Complete Working Prototype</option>
+                      {Array.from({ length: 6 }, (_, i) => <option key={i} value={i + 1}>Level {i + 1}</option>)}
                     </select>
                   </div>
                 </div>
@@ -723,7 +726,7 @@ export default function TutorDashboardPage() {
                       </button>
                     ))}
                     <span className="text-xs font-bold text-stone-600 ml-2">
-                      {tutorScore === 5 ? "Exceptional Mastery" : tutorScore >= 4 ? "Proficient" : "Needs Review"}
+                      {!tutorScore ? "Choose a score" : tutorScore === 5 ? "Exceptional Mastery" : tutorScore >= 4 ? "Proficient" : "Needs Review"}
                     </span>
                   </div>
                 </div>
@@ -737,7 +740,7 @@ export default function TutorDashboardPage() {
                     type="text"
                     value={projectTitle}
                     onChange={(e) => setProjectTitle(e.target.value)}
-                    placeholder="e.g. Wall Evasion Rover with Distance Sensor"
+                    placeholder="Enter the submitted project title"
                     className="w-full bg-[#F8F7F4] border border-stone-200 rounded-xl px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-[#FF6026]"
                   />
                 </div>
@@ -751,7 +754,7 @@ export default function TutorDashboardPage() {
                     type="text"
                     value={projectArtifactUrl}
                     onChange={(e) => setProjectArtifactUrl(e.target.value)}
-                    placeholder="https://thinkova.ai/artifacts/aarav/rover-v1"
+                    placeholder="Paste the submitted project URL"
                     className="w-full bg-[#F8F7F4] border border-stone-200 rounded-xl px-4 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-[#FF6026]"
                   />
                 </div>
@@ -919,7 +922,7 @@ export default function TutorDashboardPage() {
         <TutorClassesPanel history={activeTab === "recordings"} active={activeTab === "live-classes" || activeTab === "recordings"} onDoubts={() => setActiveTab("doubts")} />
 
         {activeTab === "schedule" && !isLoading && batch && <section className="space-y-3 rounded-2xl border bg-white p-6">
-          <h2 className="text-lg font-semibold">{batch.schoolName} · {batch.batchCode}</h2>
+          <h2 className="text-lg font-semibold">{[batch.schoolName, batch.batchCode].filter(Boolean).join(" · ")}</h2>
           <p>{[batch.dayOfWeek, [batch.startTime, batch.endTime].filter(Boolean).join(" – "), batch.labRoom].filter(Boolean).join(" · ")}</p>
           <p className="text-sm text-stone-600">{batch.status} · {roster.length} enrolled</p>
           <button className="text-sm font-medium underline" onClick={() => setActiveTab("live-classes")}>Manage class sessions</button>
@@ -1091,7 +1094,7 @@ export default function TutorDashboardPage() {
                               setSelectedEditWeek(item.week);
                               setUploadVideoTitle(item.videoTitle || `Level ${item.week}: ${item.title}`);
                               setUploadVideoUrl(item.videoUrl || "");
-                              setUploadVideoDuration(item.recordingDuration || "18 min");
+                              setUploadVideoDuration(item.recordingDuration || "");
                               setUploadVideoNotes(item.notes || "");
                               setUploadedFileName("");
                               setUploadProgress(0);
@@ -1189,7 +1192,7 @@ export default function TutorDashboardPage() {
                               type="text"
                               value={uploadVideoDuration}
                               onChange={(e) => setUploadVideoDuration(e.target.value)}
-                              placeholder="e.g. 18 min"
+                              placeholder="Recording duration"
                               className="w-full rounded-xl border border-stone-300 p-2.5 text-xs outline-none focus:border-[#FF6026]"
                             />
                           </div>
@@ -1203,7 +1206,7 @@ export default function TutorDashboardPage() {
                             type="text"
                             value={uploadVideoUrl}
                             onChange={(e) => setUploadVideoUrl(e.target.value)}
-                            placeholder="https://www.youtube.com/watch?v=... or /api/learning/videos/stream/..."
+                            placeholder="Paste the recording URL"
                             className="w-full rounded-xl border border-stone-300 p-2.5 text-xs font-mono outline-none focus:border-[#FF6026] focus:ring-1 focus:ring-[#FF6026]"
                           />
                         </div>

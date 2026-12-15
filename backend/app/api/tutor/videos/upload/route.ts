@@ -1,6 +1,7 @@
+import { dbManager } from "@backend/database/client";
 import { NextRequest, NextResponse } from "next/server";
 import { getSessionFromRequest } from "@backend/lib/auth-session";
-import { getMergedCourseCatalog, verifyTutorVideoAccess } from "@backend/lib/tutor-access";
+import { verifyTutorVideoAccess } from "@backend/lib/tutor-access";
 import { createVideoUpload, videoUploadUrl } from "@backend/lib/video-uploads";
 import { publishRecording } from "@backend/recordings/review";
 import { assignedRecordingCourses } from "@backend/recordings/library";
@@ -86,9 +87,8 @@ export async function POST(req: NextRequest) {
     if (!authCheck.allowed) {
       return NextResponse.json({ error: authCheck.error }, { status: authCheck.status });
     }
-    const courses = await getMergedCourseCatalog();
-    const course = courses.find(course => course.id === courseId);
-    if (!course) {
+    const course = await dbManager.schools.getCourseById(courseId);
+    if (!course || course.status !== "ACTIVE") {
       return NextResponse.json({ error: "Course not found." }, { status: 404 });
     }
     const { tutor, courseIds } = await assignedRecordingCourses(session, batchId);

@@ -1,12 +1,7 @@
 import { createSessionToken } from "../backend/lib/auth-session";
 import { dbManager, dbRouter } from "../backend/database/client";
 
-export async function seedDynamicTestData(driver = "memory") {
-  dbRouter.setDomainRoute("schools", driver);
-  dbRouter.setDomainRoute("commerce", driver);
-  dbRouter.setDomainRoute("default", driver);
-  dbManager.memory.clearAll();
-
+export async function seedCheckoutDirectory() {
   // 1. Dynamic School
   await dbManager.schools.upsertSchool({
     id: "sch_dps_01",
@@ -52,6 +47,9 @@ export async function seedDynamicTestData(driver = "memory") {
     createdAt: new Date(),
   });
 
+  await dbRouter.upsert("courses", { id: "ai-study-helper", title: "AI Study Helper", price: 4499,
+    status: "ACTIVE", createdAt: new Date() }, "schools");
+
   // 3. Dynamic Cohort Batch
   await dbManager.schools.upsertBatch({
     id: "batch_dps_01",
@@ -70,6 +68,21 @@ export async function seedDynamicTestData(driver = "memory") {
     status: "RUNNING",
     createdAt: new Date(),
   });
+
+  for (const courseId of ["ai-study-helper", "robotics-starter"]) {
+    await dbRouter.upsert("batch_course_assignments", {
+      id: "batch_dps_01:" + courseId, batchId: "batch_dps_01", courseId, status: "ACTIVE",
+    }, "schools");
+  }
+}
+
+export async function seedDynamicTestData(driver = "memory") {
+  dbRouter.setDomainRoute("schools", driver);
+  dbRouter.setDomainRoute("commerce", driver);
+  dbRouter.setDomainRoute("default", driver);
+  dbManager.memory.clearAll();
+
+  await seedCheckoutDirectory();
 
   // 4. Dynamic Parent User
   await dbManager.commerce.upsertUser({

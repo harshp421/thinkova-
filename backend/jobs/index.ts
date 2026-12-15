@@ -23,7 +23,7 @@ export const allJobs: JobDefinition<any>[] = [
 
 export function registerAllJobs(engine: CronEngine): void {
   for (const job of allJobs) {
-    engine.registerJob(job);
+    if (!engine.getJob(job.id)) engine.registerJob(job);
   }
 }
 

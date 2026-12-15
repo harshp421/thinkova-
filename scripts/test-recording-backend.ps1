@@ -1,4 +1,5 @@
 # Run from a checkout with Node dependencies installed and Docker available.
+param([switch]$RegistryOnly)
 $ErrorActionPreference = 'Stop'
 $name = 'thinkova-recording-test-' + [guid]::NewGuid().ToString('N')
 $previousUri = $env:THINKOVA_CLASS_TEST_MONGO_URI
@@ -20,7 +21,14 @@ try {
     $port = (docker port $name 27017/tcp).Split(':')[-1]
     $env:THINKOVA_CLASS_TEST_MONGO_URI = "mongodb://127.0.0.1:${port}/thinkova_class_test?directConnection=true"
     # Serialize suites so the load test has the disposable Mongo instance to itself.
-    node node_modules/vitest/vitest.mjs run --hookTimeout=60000 --no-file-parallelism tests/admin-dashboard.test.ts tests/tutor-class-scheduling.test.ts tests/recording-backend-load.test.ts tests/recording-staging-cleanup.test.ts tests/recording-review-azure.test.ts
+    $suites = @('tests/admin-dashboard.test.ts')
+    if ($RegistryOnly) {
+        if ($env:THINKOVA_STRESS -ne '1') { throw 'Set THINKOVA_STRESS=1 for the UID benchmark.' }
+        $suites += 'tests/school-uid-load.test.ts'
+    } else {
+        $suites += @('tests/admin-load.test.ts','tests/tutor-class-scheduling.test.ts','tests/recording-backend-load.test.ts','tests/recording-staging-cleanup.test.ts','tests/recording-review-azure.test.ts')
+    }
+    node node_modules/vitest/vitest.mjs run --hookTimeout=60000 --no-file-parallelism @suites
     if ($LASTEXITCODE -ne 0) { throw 'Recording backend tests failed.' }
 } finally {
     if ($container -and $container -match '^[a-f0-9]{64}$') { docker stop $container | Out-Null }

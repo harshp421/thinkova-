@@ -205,7 +205,7 @@ export function MobileView() {
   const totalFee = pricing ? formatEnrollmentAmount(pricing.total) : "See checkout";
 
   // Field validation checks for mobile form
-  const isMobileSchoolCodeValid = enrolSchoolCode.trim().length === 5;
+  const isMobileSchoolCodeValid = /^[A-Z0-9_-]{1,64}$/.test(enrolSchoolCode.trim());
   const isMobilePhoneValid = /^\d{10}$/.test(enrolMobile.trim());
   const isMobileEmailValid = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(enrolEmail.trim());
   const isMobileFormValid =
@@ -312,6 +312,7 @@ export function MobileView() {
     city: "",
     phone: "",
   });
+  const [schoolError, setSchoolError] = useState("");
   const [schoolSubmitting, setSchoolSubmitting] = useState(false);
   const [schoolSubmitted, setSchoolSubmitted] = useState(false);
 
@@ -320,26 +321,27 @@ export function MobileView() {
     if (!schoolForm.schoolName.trim() || !schoolForm.name.trim() || !schoolForm.phone.trim()) {
       return;
     }
+    setSchoolError("");
     setSchoolSubmitting(true);
     try {
-      await fetch("/api/school-pack", {
+      const response = await fetch("/api/school-pack", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           name: schoolForm.name.trim(),
           schoolName: schoolForm.schoolName.trim(),
-          city: schoolForm.city.trim() || "India",
-          schoolCity: `${schoolForm.schoolName.trim()}, ${schoolForm.city.trim() || "India"}`,
+          city: schoolForm.city.trim(),
           role: schoolForm.role,
           phone: schoolForm.phone.trim(),
           email: schoolForm.email.trim() || undefined,
         }),
-      }).catch(() => null);
-    } catch {
-      // ignore
+      });
+      if (!response.ok) throw new Error((await response.json()).error || "Could not save your request.");
+      setSchoolSubmitted(true);
+    } catch (error) {
+      setSchoolError(error instanceof Error ? error.message : "Please retry your request.");
     } finally {
       setSchoolSubmitting(false);
-      setSchoolSubmitted(true);
     }
   }
 
@@ -1766,20 +1768,20 @@ className="underline underline-offset-2 hover:text-[#FF6B2C]">WhatsApp us</a>.
                   <div>
                     <div className="flex items-center justify-between">
                       <label className="block text-xs font-semibold text-[#0e0f12]">
-                        School code (5 digits) <span className="text-red-500">*</span>
+                        School code <span className="text-red-500">*</span>
                       </label>
-                      <span className={cn("text-[11px] font-mono", enrolSchoolCode.length === 5 ? "text-green-600 font-semibold" : "text-[#8e9099]")}>
-                        {enrolSchoolCode.length}/5
+                      <span className={cn("text-[11px] font-mono", enrolSchoolCode.length > 0 ? "text-green-600 font-semibold" : "text-[#8e9099]")}>
+                        {enrolSchoolCode.length}/64
                       </span>
                     </div>
                     <input
                       type="text"
-                      maxLength={5}
+                      maxLength={64}
                       required
-                      placeholder="5 digits, e.g. 10245"
+                      placeholder="e.g. TH-1234ABCD"
                       value={enrolSchoolCode}
                       onChange={(e) => {
-                        const val = e.target.value.replace(/[^a-zA-Z0-9]/g, "").toUpperCase().slice(0, 5);
+                        const val = e.target.value.toUpperCase();
                         setEnrolSchoolCode(val);
                       }}
                       className={cn(
@@ -1791,7 +1793,7 @@ className="underline underline-offset-2 hover:text-[#FF6B2C]">WhatsApp us</a>.
                     />
                     {enrolSchoolCode.length > 0 && !isMobileSchoolCodeValid && (
                       <p className="mt-1 text-[11px] font-medium text-red-600">
-                        School code must be exactly 5 digits.
+                        Enter the school code provided by your school.
                       </p>
                     )}
                   </div>
@@ -2153,6 +2155,7 @@ className="underline text-black font-normal hover:text-[#FF6B2C]">{siteConfig.wh
                 </p>
 
                 <form onSubmit={handleSchoolSubmit} className="mt-5 space-y-3.5">
+                  {schoolError && <p role="alert">{schoolError}</p>}
                   <div>
                     <label className="block text-xs font-semibold text-[#0e0f12]">
                       School name

@@ -42,7 +42,7 @@ export default function MyLearningPage() {
     }
   }, [authLoading, user, router]);
 
-  const studentId = String(params?.studentId || activeStudent?.id || "student");
+  const studentId = String(params?.studentId || activeStudent?.id || "");
   const studentName = activeStudent?.fullName || user?.fullName || "Learner";
   const studentFirstName = studentName.split(" ")[0] || "Learner";
   const studentGrade = activeStudent?.currentGrade || 6;
@@ -50,7 +50,7 @@ export default function MyLearningPage() {
   const [completedLevels, setCompletedLevels] = useState<number>(0);
   const [isEnrolled, setIsEnrolled] = useState<boolean>(Boolean(activeStudent?.isEnrolled));
   const [activeCourseId, setActiveCourseId] = useState<string>("");
-  const [activeCourseTitle, setActiveCourseTitle] = useState<string>("ThinkOva Studio Course");
+  const [activeCourseTitle, setActiveCourseTitle] = useState<string>("");
   const [dynamicLevels, setDynamicLevels] = useState<Array<{
     levelNumber: number;
     title: string;
@@ -168,19 +168,33 @@ export default function MyLearningPage() {
 
   // "Ask a Question" Modal & Real-time Tutor Sync
   const [isAskModalOpen, setIsAskModalOpen] = useState(false);
-  const [tutorQnAList, setTutorQnAList] = useState<TutorQnAItem[]>([
-    {
-      id: "q-seed-1",
-      question:
-        "How do I make sure the agent remembers what subject was mentioned in step 1 when it answers in step 2?",
-      askedAt: "2 hours ago",
-      tutorName: "Ms Ananya Rao",
-      tutorRole: "AI & Robotics Mentor",
-      reply:
-        "Hi Aarav! In Lesson 3 at 04:10, we pass the memory state object across sequential steps. Make sure your step 2 function takes `context.previousTurn` as an argument before crafting its reply!",
-      repliedAt: "1 hour ago",
-    },
-  ]);
+  const [tutorQnAList, setTutorQnAList] = useState<TutorQnAItem[]>([]);
+  useEffect(() => {
+    setTutorQnAList([]);
+    if (!studentId || !activeCourseId) return;
+    const controller = new AbortController();
+    async function refresh() {
+      const query = new URLSearchParams({ studentId, courseId: activeCourseId });
+      const response = await fetch("/api/learning/tutor-question?" + query, {
+        cache: "no-store", signal: controller.signal,
+      }).catch(() => null);
+      if (!response?.ok) return;
+      const data = await response.json().catch(() => null);
+      if (!data?.questions || controller.signal.aborted) return;
+      setTutorQnAList(data.questions.map((item: {
+        id: string; questionText: string; createdAt: string;
+        tutorReply?: { message: string; tutorName: string; tutorRole: string; repliedAt: string };
+      }) => ({
+        id: item.id, question: item.questionText, askedAt: new Date(item.createdAt).toLocaleString(),
+        tutorName: item.tutorReply?.tutorName ?? "", tutorRole: item.tutorReply?.tutorRole ?? "",
+        reply: item.tutorReply?.message,
+        repliedAt: item.tutorReply && new Date(item.tutorReply.repliedAt).toLocaleString(),
+      })));
+    }
+    void refresh();
+    window.addEventListener("focus", refresh);
+    return () => { controller.abort(); window.removeEventListener("focus", refresh); };
+  }, [studentId, activeCourseId]);
 
   // Dynamic navigation router with unique ID variations & browser history push
   const navigateView = (
@@ -487,7 +501,7 @@ export default function MyLearningPage() {
             isOpen={isAskModalOpen}
             onClose={() => setIsAskModalOpen(false)}
             studentId={studentId}
-            studentName={studentName}
+            courseId={activeCourseId || undefined}
             onQuestionSubmitted={(newItem) =>
               setTutorQnAList((prev) => [newItem, ...prev])
             }

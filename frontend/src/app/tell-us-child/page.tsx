@@ -87,7 +87,7 @@ export default function TellUsChildPage() {
     const result = await addStudent({
       fullName: fullName.trim(),
       currentGrade: selectedGrade,
-      schoolName: schoolName.trim() || "Partner School",
+      schoolName: schoolName.trim(),
       preferredTrack: primaryTrack,
       priorExperience: "beginner",
     });

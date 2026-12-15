@@ -21,7 +21,18 @@ export class MongoDatabaseDriver implements IDatabaseDriver {
   public readonly name: string = "mongodb";
   public readonly dialect: SupportedDialect = "mongodb";
 
+  private readonly versions = new Map<string, number>();
+  private readonly dirty = new AsyncLocalStorage<Set<string>>();
+  public version(collection: string) { return this.versions.get(collection) ?? 0; }
+
+  private changed(collection: string) {
+    const pending = this.dirty.getStore();
+    if (pending) pending.add(collection);
+    else this.versions.set(collection, this.version(collection) + 1);
+  }
+
   private transactionSession = new AsyncLocalStorage<ClientSession>();
+  public get inTransaction() { return Boolean(this.transactionSession.getStore()); }
 
   public async withDatabase<T>(operation: (db: Db, session?: ClientSession) => Promise<T>): Promise<T> {
     return operation(await this.getDb(), this.transactionSession.getStore());
@@ -31,7 +42,11 @@ export class MongoDatabaseDriver implements IDatabaseDriver {
     await this.getDb();
     const session = this.client!.startSession();
     try {
-      return await session.withTransaction(() => this.transactionSession.run(session, operation));
+      const pending = new Set<string>();
+      const result = await session.withTransaction(() =>
+        this.dirty.run(pending, () => this.transactionSession.run(session, operation)));
+      for (const name of pending) this.changed(name);
+      return result;
     } finally {
       await session.endSession();
     }
@@ -209,6 +224,7 @@ export class MongoDatabaseDriver implements IDatabaseDriver {
       updateDoc,
       { upsert: true, session: this.transactionSession.getStore() }
     );
+    this.changed(collection);
   }
 
   public async update<T>(collection: string, id: string, partial: Partial<T>): Promise<void> {
@@ -229,12 +245,14 @@ export class MongoDatabaseDriver implements IDatabaseDriver {
       { $set: setFields },
       { session: this.transactionSession.getStore() }
     );
+    this.changed(collection);
   }
 
   public async delete(collection: string, id: string): Promise<boolean> {
     const db = await this.getDb();
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const res = await db.collection(collection).deleteOne({ $or: [{ id }, { _id: id as any }] } as any);
+    this.changed(collection);
     return res.deletedCount > 0;
   }
 
@@ -242,10 +260,12 @@ export class MongoDatabaseDriver implements IDatabaseDriver {
     const db = await this.getDb();
     if (collection) {
       await db.collection(collection).deleteMany({});
+      this.changed(collection);
     } else {
       const collections = await db.listCollections().toArray();
       for (const col of collections) {
         await db.collection(col.name).deleteMany({});
+        this.changed(col.name);
       }
     }
   }

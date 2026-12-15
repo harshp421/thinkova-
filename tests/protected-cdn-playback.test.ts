@@ -652,6 +652,58 @@ describe("Protected CDN Playback, Auth, Format & Range Seeking", () => {
       };
     }
 
+    it.skipIf(process.env.THINKOVA_STRESS !== "1")("saturates the encoder and verifies concurrent simulated CDN seeks", async () => {
+      const { ffmpeg } = await ensureMediaBinaries();
+      tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "thinkova-encode-load-"));
+      const input = path.join(tempDir, "source.mp4");
+      await runExec(ffmpeg, ["-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=size=1920x1080:rate=24",
+        "-f", "lavfi", "-i", "sine=frequency=440", "-t", "12", "-c:v", "libx264", "-threads", "2",
+        "-preset", "ultrafast", "-crf", "15", "-c:a", "aac", input], { windowsHide: true });
+      const signal = new AbortController().signal;
+      const encode = (index: number) => smallerMp4(input, path.join(tempDir, index + ".mp4"), signal);
+      const start = performance.now();
+      const burst = await Promise.allSettled(Array.from({ length: 8 }, (_, index) => encode(index)));
+      const files: string[] = [];
+      const rejected: number[] = [];
+      for (const [index, result] of burst.entries()) {
+        if (result.status === "fulfilled") files.push(result.value);
+        else {
+          expect(result.reason.message).toContain("encoder queue is full");
+          rejected.push(index);
+        }
+      }
+      expect(rejected).toHaveLength(3);
+      const burstMs = Math.round(performance.now() - start);
+      files.push(...await Promise.all(rejected.map(encode)));
+      const totalMs = Math.round(performance.now() - start);
+      for (const file of files) {
+        const media = await inspectPlaybackFormat(file, "video/mp4", signal);
+        expect(media?.isBrowserPlayable).toBe(true);
+        expect(media?.metadata).toMatchObject({ width: 1920, height: 1080, hasAudio: true, fastStart: true });
+        expect(media?.metadata.durationSeconds).toBeCloseTo(12, 0);
+      }
+      const payload = await fs.readFile(files[0]!);
+      const origin = "https://media.example.test";
+      vi.stubEnv("AZURE_VIDEO_CDN_ENDPOINT", origin);
+      vi.stubEnv("AZURE_VIDEO_CDN_STRIP_CONTAINER", "false");
+      const blobName = "stress/week-1/" + crypto.randomUUID() + ".mp4";
+      const edge = createRealisticCdnEdgeFetch({ config: TEST_AZURE_CONFIG, blobName, payload,
+        expectedOrigin: origin, expectedPath: "/" + TEST_AZURE_CONFIG.containerName + "/" + blobName });
+      const seekStart = performance.now();
+      for (let round = 0; round < 25; round++) {
+        await Promise.all(Array.from({ length: 20 }, async (_, index) => {
+          const offset = ((round * 20 + index) * 65536) % (payload.length - 65536);
+          const signed = buildProtectedPlaybackUrl(TEST_AZURE_CONFIG, blobName, "video/mp4");
+          const reply = await edge(signed.url, { headers: { Range: "bytes=" + offset + "-" + (offset + 65535) } });
+          expect(reply.status).toBe(206);
+          expect(reply.headers.get("cache-control")).toBe("private, no-store");
+          expect(Buffer.from(await reply.arrayBuffer()).equals(payload.subarray(offset, offset + 65536))).toBe(true);
+        }));
+      }
+      console.log({ burstMs, totalMs, retried: rejected.length, inputBytes: (await fs.stat(input)).size,
+        storedBytes: payload.length, simulatedSeeks: 500, seekMs: Math.round(performance.now() - seekStart) });
+    }, 240000);
+
     it("detects non-faststart MP4s and produces faststart browser-playable H.264/yuv420p/AAC MP4s", async () => {
       const { ffmpeg } = await ensureMediaBinaries();
       tempDir = await fs.mkdtemp(path.join(os.tmpdir(), "thinkova-cdn-ffmpeg-"));

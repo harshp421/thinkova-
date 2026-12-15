@@ -1,5 +1,4 @@
 import { requireStudentAccess } from "@backend/lib/student-access";
-import { resolveCourseFallback } from "@backend/lib/tutor-access";
 import { NextRequest, NextResponse } from "next/server";
 import { dbManager } from "@backend/database/client";
 import { videoUploadId } from "@backend/lib/video-uploads";
@@ -21,7 +20,8 @@ export async function GET(req: NextRequest) {
     if (!enrolled) {
       return NextResponse.json({ error: "Enrollment required" }, { status: 403 });
     }
-    const courseId = enrolled.courseId || requestedCourse || "robotics-starter";
+    const courseId = enrolled.courseId;
+    if (!courseId) return NextResponse.json({ error: "Course assignment missing." }, { status: 409 });
     const studentProgress = await dbManager.commerce.getCourseProgressByStudent(studentId!, courseId);
 
     // Dynamic fetch from thinkova_schools.course_videos & shared curriculum (preferring student's batch, fallback to course-wide)
@@ -31,8 +31,7 @@ export async function GET(req: NextRequest) {
       listCourseRecordings(courseId, weekNumber, enrolled.cohortBatchId),
     ]);
 
-    const fallback = resolveCourseFallback(courseId, shared.course);
-    const weeklyPlan = shared.weeklyPlan.length > 0 ? shared.weeklyPlan : fallback.weeklyPlan;
+    const weeklyPlan = shared.weeklyPlan;
     const planItem = weeklyPlan.find((wp) => wp.week === weekNumber);
     const resolvedVideoUrl = video?.videoUrl || planItem?.videoUrl;
     const hasUploadedVideo = Boolean(resolvedVideoUrl);
@@ -44,7 +43,7 @@ export async function GET(req: NextRequest) {
           weekNumber,
           title: planItem?.title || `Week ${weekNumber} Lesson`,
           videoUrl: resolvedVideoUrl!,
-          duration: planItem?.recordingDuration || "18 min",
+          duration: planItem?.recordingDuration ?? null,
         }
       : null;
 
@@ -59,7 +58,7 @@ export async function GET(req: NextRequest) {
       batchId: enrolled.cohortBatchId || null,
       weekNumber,
       isEnrolled: true,
-      courseTitle: shared.course?.title || fallback.courseTitle,
+      courseTitle: shared.course?.title ?? null,
       hasUploadedVideo,
       video: resolvedVideo && metadata ? { ...resolvedVideo, metadata } : resolvedVideo,
       recordings: recordings.map(({ _id, title, videoUrl, metadata, tutorName }) =>

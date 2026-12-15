@@ -203,7 +203,7 @@ export function TabletView() {
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   // Field validation checks for tablet form
-  const isTabletSchoolCodeValid = schoolCode.trim().length === 5;
+  const isTabletSchoolCodeValid = /^[A-Z0-9_-]{1,64}$/.test(schoolCode.trim());
   const isTabletPhoneValid = /^\d{10}$/.test(mobileNum.trim());
   const isTabletEmailValid = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(parentEmail.trim());
   const isTabletFormValid =
@@ -318,31 +318,33 @@ export function TabletView() {
     }
   };
 
+  const [schoolError, setSchoolError] = useState("");
   const [schoolSubmitting, setSchoolSubmitting] = useState(false);
 
   const handleSchoolSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!schoolName.trim() || !contactPerson.trim() || !schoolPhone.trim()) return;
+    setSchoolError("");
     setSchoolSubmitting(true);
     try {
-      await fetch("/api/school-pack", {
+      const response = await fetch("/api/school-pack", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           name: contactPerson.trim(),
           schoolName: schoolName.trim(),
-          city: schoolCity.trim() || "India",
-          schoolCity: `${schoolName.trim()}, ${schoolCity.trim() || "India"}`,
+          city: schoolCity.trim(),
           role: schoolRole,
           phone: schoolPhone.trim(),
           email: schoolEmail.trim() || undefined,
         }),
-      }).catch(() => null);
-    } catch {
-      // ignore
+      });
+      if (!response.ok) throw new Error((await response.json()).error || "Could not save your request.");
+      setSchoolSubmitted(true);
+    } catch (error) {
+      setSchoolError(error instanceof Error ? error.message : "Please retry your request.");
     } finally {
       setSchoolSubmitting(false);
-      setSchoolSubmitted(true);
     }
   };
 
@@ -1884,20 +1886,20 @@ export function TabletView() {
                     <div>
                       <div className="flex items-center justify-between">
                         <label className="block text-xs font-semibold text-[#0B0C0F]">
-                          School code (5 digits) <span className="text-red-500">*</span>
+                          School code <span className="text-red-500">*</span>
                         </label>
-                        <span className={cn("text-[11px] font-mono", schoolCode.length === 5 ? "text-green-600 font-semibold" : "text-[#5A5F6B]")}>
-                          {schoolCode.length}/5
+                        <span className={cn("text-[11px] font-mono", schoolCode.length > 0 ? "text-green-600 font-semibold" : "text-[#5A5F6B]")}>
+                          {schoolCode.length}/64
                         </span>
                       </div>
                       <input
                         type="text"
-                        maxLength={5}
+                        maxLength={64}
                         required
-                        placeholder="5 digits, e.g. 10245"
+                        placeholder="e.g. TH-1234ABCD"
                         value={schoolCode}
                         onChange={(e) => {
-                          const val = e.target.value.replace(/[^a-zA-Z0-9]/g, "").toUpperCase().slice(0, 5);
+                          const val = e.target.value.toUpperCase();
                           setSchoolCode(val);
                         }}
                         className={cn(
@@ -1909,7 +1911,7 @@ export function TabletView() {
                       />
                       {schoolCode.length > 0 && !isTabletSchoolCodeValid && (
                         <p className="mt-1 text-[11px] font-medium text-red-600">
-                          School code must be exactly 5 digits.
+                          Enter the school code provided by your school.
                         </p>
                       )}
                     </div>
@@ -2210,6 +2212,7 @@ export function TabletView() {
                 </div>
               ) : (
                 <form onSubmit={handleSchoolSubmit} className="mt-7 space-y-5">
+                  {schoolError && <p role="alert">{schoolError}</p>}
                   {/* School name (Full width) */}
                   <div>
                     <label className="block text-[14px] font-medium text-[#0B0C0F] mb-2">
