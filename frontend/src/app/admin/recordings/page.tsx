@@ -31,9 +31,21 @@ export default function PublishedRecordings() {
     } catch (err) { setMessage(err instanceof Error ? err.message : "Could not load recordings."); }
   }
   useEffect(() => {
-    void refresh();
-    const timer = setInterval(() => void refresh(), 10_000);
-    return () => clearInterval(timer);
+    let pending = false;
+    async function poll() {
+      if (document.hidden || !navigator.onLine || pending) return;
+      pending = true;
+      try { await refresh(); } finally { pending = false; }
+    }
+    void poll();
+    const timer = setInterval(poll, 10_000);
+    document.addEventListener("visibilitychange", poll);
+    window.addEventListener("online", poll);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", poll);
+      window.removeEventListener("online", poll);
+    };
   }, []);
   return <main className="mx-auto max-w-3xl space-y-5 p-8">
     <h1 className="text-3xl font-bold">Published recordings</h1>

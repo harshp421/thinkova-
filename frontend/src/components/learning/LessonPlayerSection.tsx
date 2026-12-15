@@ -1014,22 +1014,7 @@ export function LessonPlayerSection({
 
           {/* Tutor Help & Real-time Q&A Card (Figma Node 731:2027) */}
           <div className="rounded-[24px] bg-white p-5 shadow-[0px_8px_24px_0px_rgba(26,20,13,0.07)] border border-[#E3E0D9] space-y-3.5">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2.5">
-                <div className="size-8 rounded-full bg-[#FFEDE4] text-[#FF6B2C] font-bold text-xs flex items-center justify-center">
-                  AR
-                </div>
-                <div>
-                  <h4 className="text-xs sm:text-sm font-bold text-[#0B0C0F]">
-                    Ms Ananya Rao
-                  </h4>
-                  <p className="text-[11px] text-[#5A5F6B]">Lead AI Tutor</p>
-                </div>
-              </div>
-              <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-[#E3F5E8] text-[#1F9D55]">
-                ● Online
-              </span>
-            </div>
+            <h4 className="text-sm font-bold">Questions for your tutor</h4>
 
             {/* Live Tutor Conversation Thread */}
             {tutorQnAList[0] && (
@@ -1041,11 +1026,12 @@ export function LessonPlayerSection({
                 <p className="text-[#15171C] italic">
                   &quot;{tutorQnAList[0].question}&quot;
                 </p>
+                {!tutorQnAList[0].reply && <span>Awaiting reply</span>}
                 {tutorQnAList[0].reply && (
                   <div className="mt-2 pt-2 border-t border-[#E3E0D9]/60">
                     <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[#1F9D55] mb-1">
                       <CheckCircle2 className="size-3.5" />
-                      <span>Ms Ananya replied ({tutorQnAList[0].repliedAt}):</span>
+                      <span>{tutorQnAList[0].tutorName} replied ({tutorQnAList[0].repliedAt}):</span>
                     </div>
                     <p className="text-[#0B0C0F] bg-white p-2.5 rounded-lg border border-[#E3E0D9] leading-relaxed">
                       {tutorQnAList[0].reply}

@@ -1,3 +1,4 @@
+import { generatedSchool } from "../lib/school-identity";
 import type { Db } from "mongodb";
 import { dbRouter } from "@backend/database/client";
 import type { CohortBatchEntity, CourseEntity, TutorEntity } from "@backend/database/types";
@@ -33,8 +34,12 @@ Promise<{ tutor: TutorEntity | null; courseIds: string[] | null }> {
   if (!tutor) return { tutor: null, courseIds: [] };
   const batches = await dbRouter.find<CohortBatchEntity>("batches",
     { tutorId: tutor.id, ...(batchId ? { id: batchId } : {}) }, undefined, "schools");
+  const ids = [...new Set(batches.map(row => row.schoolId).filter(Boolean))];
+  const schools = ids.length ? await dbRouter.find<{ id: string; schoolUid: string; officialName: string }>(
+    "schools", { id: { $in: ids } }, undefined, "schools") : [];
+  const excluded = new Set(schools.filter(generatedSchool).map(row => row.id));
   const assignments = await dbRouter.find<Assignment>("batch_course_assignments",
-    { batchId: { $in: batches.map(batch => batch.id) }, status: "ACTIVE" }, undefined, "schools");
+    { batchId: { $in: batches.filter(row => !excluded.has(row.schoolId)).map(batch => batch.id) }, status: "ACTIVE" }, undefined, "schools");
   const courses = await dbRouter.find<CourseEntity>("courses",
     { id: { $in: assignments.map(assignment => assignment.courseId) }, status: "ACTIVE" }, undefined, "schools");
   return { tutor, courseIds: courses.map(course => course.id) };

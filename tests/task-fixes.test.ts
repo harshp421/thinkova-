@@ -1,4 +1,4 @@
-import { createTestSession } from "./fixtures";
+import { createTestSession, seedCheckoutDirectory } from "./fixtures";
 import { describe, it, expect, beforeEach, vi } from "vitest";
 import { NextRequest } from "next/server";
 import { POST as postEvents } from "../backend/app/api/events/route";
@@ -19,6 +19,7 @@ describe("8 Core Tasks - Verification & Integration Tests", () => {
 
   beforeEach(async () => {
     dbManager.memory.clearAll();
+    await seedCheckoutDirectory();
 
     const user = {
       id: testUserId,
@@ -286,7 +287,7 @@ describe("8 Core Tasks - Verification & Integration Tests", () => {
           parentName: "Kavita Verma",
           parentEmail: "kavita.verma@example.com",
           parentPhone: "9876543210", // Matches existing user's phone
-          schoolUid: "DPS01",
+          schoolUid: "DPS-PUN-01", courseId: "robotics-starter",
         }),
       });
 

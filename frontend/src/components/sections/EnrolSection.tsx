@@ -153,7 +153,7 @@ export function EnrolSection() {
           parentName: parentName.trim(),
           parentEmail: email.trim() || undefined,
           parentPhone: cleanPhone,
-          schoolUid: schoolCode.trim().toUpperCase() || "PUNE-SAMPLE",
+          schoolUid: schoolCode.trim().toUpperCase(),
           grade: parseInt(grade.replace(/\D/g, "") || "6", 10),
           courseId: activeCourse.id,
           paymentPlan: payPlan === "full" ? "FULL" : "INSTALLMENTS",
@@ -378,11 +378,11 @@ export function EnrolSection() {
 
                       <div>
                         <label className="block text-xs font-semibold text-[#5A5F6B]">
-                          School code (5 letters)
+                          School code
                         </label>
                         <input
                           type="text"
-                          maxLength={5}
+                          required maxLength={64}
                           value={schoolCode}
                           onChange={(e) => setSchoolCode(e.target.value.toUpperCase())}
                           placeholder="e.g. BGS01"

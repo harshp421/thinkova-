@@ -1,10 +1,13 @@
+import { generatedSchoolIds, visibleSchool } from "@backend/lib/school-identity";
+import { tutorDashboardDb } from "@backend/database/tutor-dashboard";
+import { registerSchool } from "@backend/lib/school-registry";
 import { randomUUID } from "node:crypto";
 import type { ClientSession, Db } from "mongodb";
 import { z } from "zod";
 import { PreSchemaValidator } from "@backend/database/schema/validator";
 import { enrollmentPricing, formatEnrollmentAmount } from "@shared/lib/enrollment-pricing";
 import { database, DashboardError } from "./access";
-import { listResource } from "./queries";
+import { invalidateOverview, listResource } from "./queries";
 
 const id = z.string().trim().regex(/^[\w-]{1,100}$/);
 const label = z.string().trim().min(1).max(140);
@@ -37,6 +40,9 @@ async function createCourse(db: Db, session: ClientSession, input: z.infer<typeo
   }
   const courseRow = PreSchemaValidator.normalizeCourse({
     ...input, ...pricing(input.price), trackName: track.name, duration: input.weeks + " weeks",
+    weeklyPlan: Array.from({ length: input.weeks }, (_, i) => ({
+      week: i + 1, title: input.title + " · Week " + (i + 1), subtitle: "",
+    })),
   });
   await db.collection<{ _id: string }>("courses").insertOne({ ...courseRow, _id: input.id }, { session });
   await db.collection<{ courseIds: string[] }>("tracks").updateOne({ _id: track._id },
@@ -46,13 +52,15 @@ async function createCourse(db: Db, session: ClientSession, input: z.infer<typeo
 
 async function change(actorUserId: string, action: string, perform: (db: Db, session: ClientSession) => Promise<string>) {
   const driver = database("schools");
-  return driver.transaction(() => driver.withDatabase(async (db, session) => {
+  const changed = await driver.transaction(() => driver.withDatabase(async (db, session) => {
     if (!session) throw new DashboardError(503, "Transactions required.");
     const targetId = await perform(db, session);
     await db.collection("audit_events").insertOne({ id: randomUUID(), action, actorUserId, targetId,
       occurredAt: new Date() }, { session });
     return { success: true, id: targetId };
   }));
+  invalidateOverview();
+  return changed;
 }
 
 async function tutorId(db: Db, userId: string, session?: ClientSession) {
@@ -85,19 +93,13 @@ const batch = z.object({
   startDate: z.string().date(), level5Date: z.string().date(), demoDayDate: z.string().date(),
 }).strict().refine(b => b.startTime < b.endTime && b.startDate <= b.level5Date && b.level5Date <= b.demoDayDate);
 
-export async function createResource(name: string, actor: string, body: unknown) {
+export async function createResource(name: string, actor: string, body: unknown, key?: string | null) {
   if (name === "schools") {
-    const input = z.object({ officialName: label, city: label, state: label, board: z.enum(["CBSE","ICSE","STATE","IB"]),
+    const { registrationKey, leadId, ...input } = z.object({ leadId: id.optional(), registrationKey: id.optional(), officialName: label, city: label, state: label, board: z.enum(["CBSE","ICSE","STATE","IB"]),
       labCapacity: z.number().int().positive().max(10000), partnerCommissionPct: z.number().min(0).max(100).default(0),
       coordinatorName: label.optional(), coordinatorEmail: z.string().email().optional(), coordinatorPhone: label.optional(),
     }).strict().parse(body);
-    const schoolUid = "TH-" + randomUUID().slice(0, 8).toUpperCase();
-    const school = PreSchemaValidator.normalizeSchool({ ...input, id: randomUUID(), schoolUid, status: "PENDING" });
-    const result = await change(actor, "SCHOOL_CREATED", async (db, session) => {
-      await db.collection<{ _id: string }>("schools").insertOne({ ...school, _id: schoolUid }, { session });
-      return school.id;
-    });
-    return { ...result, schoolUid };
+    return registerSchool(input, actor, key, registrationKey, leadId);
   }
   if (name === "tutors") {
     const input = z.object({ userId: id, fullName: label, phone: label }).strict().parse(body);
@@ -124,7 +126,7 @@ export async function createResource(name: string, actor: string, body: unknown)
   if (name === "batches") {
     const input = batch.parse(body);
     return change(actor, "BATCH_CREATED", async (db, session) => {
-      const school = await db.collection("schools").findOne({ id: input.schoolId, status: "ACTIVE" }, { session });
+      const school = await db.collection("schools").findOne({ id: input.schoolId, status: "ACTIVE", ...visibleSchool }, { session });
       if (!school || school.labCapacity < input.maxCapacity) throw new DashboardError(409, "Check school and lab capacity.");
       await requireTutor(db, session, input.tutorId);
       const row = PreSchemaValidator.normalizeCohortBatch({ ...input, id: randomUUID(),
@@ -165,6 +167,9 @@ export async function updateResource(name: string, actor: string, body: unknown)
       const group = await db.collection("batches").findOne({ id: input.batchId }, { session });
       if (!group) throw new DashboardError(404, "Batch unavailable.");
       if (input.status === "ACTIVE") {
+        if ((await generatedSchoolIds(db, session)).includes(group.schoolId)) {
+          throw new DashboardError(409, "Select a verified school batch.");
+        }
         await requireTutor(db, session, group.tutorId);
         const offering = await db.collection("courses").findOne({ id: input.courseId, status: "ACTIVE" }, { session });
         if (!offering || group.status === "COMPLETED") throw new DashboardError(409, "Course or batch unavailable.");
@@ -190,8 +195,17 @@ export async function updateResource(name: string, actor: string, body: unknown)
     return change(actor, "BATCH_REASSIGNED", async (db, session) => {
       await requireTutor(db, session, input.tutorId);
       const result = await db.collection("batches").updateOne({ id: input.id, tutorId: input.expectedTutorId,
-        status: { $ne: "COMPLETED" } }, { $set: { tutorId: input.tutorId } }, { session });
+        schoolId: { $nin: await generatedSchoolIds(db, session) }, status: { $ne: "COMPLETED" } }, { $set: { tutorId: input.tutorId } }, { session });
       if (!result.matchedCount) throw new DashboardError(409, "Batch changed or unavailable.");
+      const classes = tutorDashboardDb(db).collection("class_sessions");
+      const scope = { batchId: input.id, tutorId: input.expectedTutorId };
+      const now = new Date();
+      if (await classes.findOne({ ...scope, $or: [{ status: "ONGOING" },
+        { status: "SCHEDULED", startsAt: { $lte: now }, endsAt: { $gt: now } }] }, { session })) {
+        throw new DashboardError(409, "Finish the current class before reassigning.");
+      }
+      await classes.updateMany({ ...scope, status: "SCHEDULED", startsAt: { $gt: now } },
+        { $set: { tutorId: input.tutorId, updatedAt: now }, $inc: { revision: 1 } }, { session });
       return input.id;
     });
   }
@@ -202,7 +216,7 @@ export async function updateResource(name: string, actor: string, body: unknown)
         .strict().refine(row => row.status !== "ACTIVE" || row.backgroundVerified).parse(body);
     const { id: target, ...fields } = input;
     return change(actor, name.toUpperCase() + "_" + input.status, async (db, session) => {
-      const result = await db.collection(name).updateOne({ id: target }, { $set: fields }, { session });
+      const result = await db.collection(name).updateOne({ id: target, ...(name === "schools" ? visibleSchool : {}) }, { $set: fields }, { session });
       if (!result.matchedCount) throw new DashboardError(404, "Record unavailable.");
       return target;
     });

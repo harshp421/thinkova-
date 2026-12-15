@@ -332,7 +332,7 @@ export const preAggregators: PreAggregatorCollection = {
         parentName: user.fullName || user.username || "Parent",
         parentEmail: user.email,
         studentName: student.fullName,
-        schoolName: student.schoolName || student.schoolUid || "ThinkOva Partner School",
+        schoolName: student.schoolName || student.schoolUid,
         className,
         levelNumber: currentLevel,
         classDate: targetDateStr && targetDateStr !== "today" && targetDateStr !== "current"

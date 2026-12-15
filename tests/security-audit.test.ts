@@ -1,5 +1,5 @@
 import { createTestSession } from "./fixtures";
-import { authenticateParent } from "./fixtures";
+import { authenticateParent, seedCheckoutDirectory } from "./fixtures";
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { NextRequest } from "next/server";
 import crypto from "crypto";
@@ -393,6 +393,7 @@ describe("[SEC-03] Passwordless Account Takeover Prevention", () => {
 describe("[SEC-04] Client-Controlled Pricing Tampering in Cashfree Order Creation", () => {
   beforeEach(async () => {
     dbManager.memory.clearAll();
+    await seedCheckoutDirectory();
     process.env.CASHFREE_APP_ID = "CF_APP_TEST_123456";
     process.env.CASHFREE_SECRET_KEY = "cf_sec_key_abcdef123456";
     process.env.CASHFREE_ENV = "SANDBOX";
@@ -432,7 +433,7 @@ describe("[SEC-04] Client-Controlled Pricing Tampering in Cashfree Order Creatio
         parentEmail: "sanjay@example.com",
         parentPhone: "9876543210",
         schoolUid: "DPS-PUN-01",
-        amountInRupees: 1, // Malicious tamper
+        courseId: "robotics-starter", amountInRupees: 1, // Malicious tamper
       }),
     });
 
@@ -456,7 +457,7 @@ describe("[SEC-04] Client-Controlled Pricing Tampering in Cashfree Order Creatio
         parentEmail: "sanjay@example.com",
         parentPhone: "9876543210",
         schoolUid: "DPS-PUN-01",
-        amountInRupees: 50, // Malicious tamper
+        courseId: "robotics-starter", amountInRupees: 50, // Malicious tamper
       }),
     });
 

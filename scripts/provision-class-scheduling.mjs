@@ -7,6 +7,7 @@ import { MongoClient } from "mongodb";
 const { values } = parseArgs({
   options: {
     apply: { type: "boolean" },
+    "admin-indexes-only": { type: "boolean" },
     "dashboard-only": { type: "boolean" },
     "migrate-dashboard-records": { type: "boolean" },
     "tutor-id": { type: "string" },
@@ -74,6 +75,26 @@ async function main() {
       throw new Error("Expected thinkova_schools and thinkova_commerce. Verify your target URI database names.");
     }
     await Promise.all([schools.command({ ping: 1 }), commerce.command({ ping: 1 })]);
+    if (values["admin-indexes-only"]) {
+      const targets = [
+        [commerce, "tutor_questions", { batchId: 1, courseId: 1, createdAt: -1 }],
+        [commerce, "tutor_questions", { id: 1 }, { unique: true }],
+        [commerce, "course_progress", { studentId: 1, _id: -1 }],
+        [dashboard, "class_sessions", { batchId: 1, tutorId: 1, status: 1, startsAt: 1 }],
+        [schools, "schools", { schoolUid: 1 }],
+        [schools, "schools", { id: 1 }],
+        [schools, "school_leads", { status: 1, _id: -1 }],
+        [schools, "school_code_reviews", { status: 1, _id: -1 }],
+        [schools, "batches", { schoolId: 1, gradeLevels: 1, status: 1 }],
+        [schools, "video_uploads", { status: 1, storage: 1, completedAt: -1 }],
+        [schools, "schools", { officialName: 1, city: 1, state: 1, board: 1 }, { collation: { locale: "en", strength: 2 } }],
+      ];
+      for (const [db, collection, key, options] of targets) {
+        console.log(values.apply ? "Ensuring" : "Planned", db.databaseName, collection, key);
+        if (values.apply) await db.collection(collection).createIndex(key, options);
+      }
+      return;
+    }
     if (values["dashboard-only"]) {
       const legacyRows = Object.fromEntries(await Promise.all([...dashboardClassCollections].map(async name =>
         [name, await schools.collection(name).countDocuments()],

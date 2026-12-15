@@ -12,7 +12,7 @@ export function GET(req: NextRequest, context: Context) {
 
 export function POST(req: NextRequest, context: Context) {
   return dashboardRequest(req, "SUPER_ADMIN", async actor =>
-    createResource((await context.params).module, actor, await readBody(req)));
+    createResource((await context.params).module, actor, await readBody(req), req.headers.get("idempotency-key")));
 }
 
 export function PATCH(req: NextRequest, context: Context) {

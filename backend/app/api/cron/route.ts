@@ -1,7 +1,10 @@
 import crypto from "crypto";
 import { NextResponse } from "next/server";
-import { getScheduler } from "@backend/cron/scheduler";
-import { defaultDispatcher } from "@backend/notifications/dispatcher";
+import { schedulerForJob } from "@backend/cron/catalog";
+
+async function allJobsScheduler() {
+  return (await import("@backend/cron/scheduler")).getScheduler();
+}
 
 export const runtime = "nodejs";
 
@@ -58,14 +61,14 @@ export async function GET(request: Request) {
   const { searchParams } = new URL(request.url);
   const shouldRun = searchParams.get("run") === "true" || searchParams.get("action") === "run";
 
-  const scheduler = getScheduler();
-
   if (shouldRun) {
     const authError = verifyCronAuthorization(request);
     if (authError) {
       return authError;
     }
 
+    if (searchParams.has("jobId")) return runSelected(searchParams.get("jobId"));
+    const scheduler = await allJobsScheduler();
     const results = await scheduler.runAllJobs();
     return NextResponse.json({
       status: "success",
@@ -75,6 +78,8 @@ export async function GET(request: Request) {
     });
   }
 
+  const scheduler = await allJobsScheduler();
+  const { defaultDispatcher } = await import("@backend/notifications/dispatcher");
   const health = scheduler.getHealth();
   const jobs = scheduler.getAllJobs().map((j) => ({
     id: j.id,
@@ -158,20 +163,26 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Invalid JSON body" }, { status: 400 });
   }
 
-  const scheduler = getScheduler();
-
-  if (body.runAll) {
+  if (!body || typeof body !== "object" || (body.runAll !== undefined && typeof body.runAll !== "boolean")
+    || (body.runAll && body.jobId !== undefined)) {
+    return NextResponse.json({ error: "Select either jobId or runAll." }, { status: 400 });
+  }
+  if (body.runAll === true) {
+    const scheduler = await allJobsScheduler();
     const results = await scheduler.runAllJobs();
     return NextResponse.json({ status: "success", executedJobsCount: results.length, results });
   }
 
-  const { jobId } = body;
-  if (!jobId) {
+  return runSelected(body.jobId);
+}
+
+async function runSelected(jobId: unknown) {
+  if (typeof jobId !== "string" || !jobId) {
     return NextResponse.json({ error: "Missing required 'jobId' or 'runAll' in request body" }, { status: 422 });
   }
 
-  const job = scheduler.getJob(jobId);
-  if (!job) {
+  const scheduler = await schedulerForJob(jobId);
+  if (!scheduler) {
     return NextResponse.json({ error: `Job with id '${jobId}' not found` }, { status: 404 });
   }
 

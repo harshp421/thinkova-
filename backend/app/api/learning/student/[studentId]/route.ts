@@ -1,3 +1,4 @@
+import { nextAssignedSession } from "@backend/lib/tutor-class-sessions";
 import { requireStudentAccess } from "@backend/lib/student-access";
 import { NextRequest, NextResponse } from "next/server";
 import { dbManager } from "@backend/database/client";
@@ -50,7 +51,8 @@ export async function GET(
       });
     }
 
-    const courseId = activeEnrollment.courseId || "robotics-starter";
+    const courseId = activeEnrollment.courseId;
+    if (!courseId) return NextResponse.json({ error: "Course assignment missing." }, { status: 409 });
     const [dbCourse, tutorVideos, courseProgress, assessments] = await Promise.all([
       dbManager.schools.getCourseById(courseId),
       dbManager.schools.getCourseVideos(courseId, activeEnrollment.cohortBatchId),
@@ -58,8 +60,9 @@ export async function GET(
       dbManager.commerce.getAssessmentsByStudentId(student.id),
     ]);
 
-    const fallbackCourse = getCourseById(courseId) || allCourses[0];
+    const fallbackCourse = getCourseById(courseId);
     const course = dbCourse || fallbackCourse;
+    if (!course) return NextResponse.json({ error: "Course unavailable." }, { status: 404 });
 
     const videoMap = new Map(tutorVideos.filter(v => !v.batchId).map(v => [v.weekNumber, v.videoUrl]));
     for (const video of tutorVideos) {
@@ -102,7 +105,7 @@ export async function GET(
           ? `Week ${planItem.week} · in progress`
           : `Week ${planItem.week} · opens after level ${planItem.week - 1}`,
         status: isCompleted ? "completed" : isActive ? "in_progress" : "locked",
-        score: isCompleted ? 95 : undefined,
+        score: courseProgress?.milestones?.find(item => item.weekNumber === planItem.week)?.score,
         actionLabel: isCompleted ? "Review" : isActive ? "In progress" : undefined,
         lessons: [
           {
@@ -110,52 +113,18 @@ export async function GET(
             lessonNumber: 1,
             title: planItem.title,
             type: "Video",
-            duration: planItem.recordingDuration || "18 min",
+            duration: planItem.recordingDuration || "",
             status: isCompleted ? "done" : isActive ? "resume" : "up_next",
             videoUrl: weekVideo,
-          },
-          {
-            id: `lesson-${planItem.week}-2`,
-            lessonNumber: 2,
-            title: `${planItem.title} · Build Quest`,
-            type: "Build task",
-            duration: "20 min",
-            status: isCompleted ? "done" : "up_next",
           },
         ],
       };
     });
 
-    // Derive active build task
-    const activeBuildTask = {
-      title: `Level ${currentActiveLevel} Build Quest`,
-      dueDate: "Due before Saturday's lab",
-      statusText: "Ready for workspace",
-      checks: [
-        { id: "c1", label: "Core logic implemented in project editor", passed: false },
-        { id: "c2", label: "Tested with sample input parameters", passed: false },
-      ],
-    };
-
-    // Materials
-    const materials = [
-      { id: "m1", title: `Level ${currentActiveLevel} Lab Guide`, type: "PDF · In-school lab", filename: `Level-${currentActiveLevel}-Guide.pdf` },
-      { id: "m2", title: "Safety and Ethics Checklist", type: "PDF · 1 page", filename: "Safety-Checklist.pdf" },
-    ];
-
-    // Live Class Schedule from Batch in Atlas
-    let nextLiveClass = null;
-    if (activeEnrollment.cohortBatchId) {
-      const batch = await dbManager.schools.getBatch(activeEnrollment.cohortBatchId);
-      if (batch) {
-        const tutor = batch.tutorId ? await dbManager.schools.getTutor(batch.tutorId) : null;
-        nextLiveClass = {
-          time: `${batch.dayOfWeek || "Saturday"}, ${batch.startTime || "10:00"}`,
-          tutor: tutor?.fullName || "Assigned Lab Mentor",
-          topic: `Level ${currentActiveLevel} · In-School Studio Lab`,
-        };
-      }
-    }
+    // The authorized class-sessions endpoint is the source of meeting availability.
+    const activeBuildTask = null;
+    const materials: never[] = [];
+    const nextLiveClass = await nextAssignedSession(activeEnrollment.cohortBatchId, courseId);
 
     const progressPercentage = levels.length > 0
       ? Math.round((completedSet.size / levels.length) * 100)
