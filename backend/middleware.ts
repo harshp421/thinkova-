@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { verifySessionToken, SESSION_COOKIE_NAME } from "@backend/lib/auth-session";
+import { signedSessionClaims, verifySessionToken, SESSION_COOKIE_NAME } from "@backend/lib/auth-session";
 import { applyVideoCors, checkVideoApiCors } from "@backend/lib/video-api-cors";
 import {
   checkRateLimit,
@@ -48,9 +48,12 @@ export async function proxy(req: NextRequest) {
     }
   }
 
-  const session = token ? await verifySessionToken(token) : null;
+  // Admin handlers always check current account and session in Mongo. Never forward
+  // identity headers or trust signed claims alone for a dashboard action.
+  const adminApi = pathname === "/api/admin" || pathname.startsWith("/api/admin/");
+  const session = token ? (adminApi ? signedSessionClaims(token) : await verifySessionToken(token)) : null;
   const isApi = pathname.startsWith("/api/");
-  if ((pathname === "/api/admin" || pathname.startsWith("/api/admin/")) && session?.role !== "SUPER_ADMIN") {
+  if (adminApi && session?.role !== "SUPER_ADMIN") {
     return NextResponse.json({ error: "Administrator login required." }, { status: session ? 403 : 401 });
   }
   const isTutorRoute =
@@ -124,7 +127,9 @@ export async function proxy(req: NextRequest) {
   // 5. AUTHORIZED PASS-THROUGH WITH INJECTED CONTEXT & RATE LIMIT HEADERS
   // =========================================================================
   const requestHeaders = new Headers(req.headers);
-  if (session) {
+  if (adminApi) {
+    for (const field of ["id", "role", "email", "name"]) requestHeaders.delete("x-user-" + field);
+  } else if (session) {
     requestHeaders.set("x-user-id", session.userId);
     requestHeaders.set("x-user-role", session.role);
     requestHeaders.set("x-user-email", session.email);
@@ -140,7 +145,7 @@ export async function proxy(req: NextRequest) {
     },
   });
 
-  if (session) {
+  if (session && !adminApi) {
     res.headers.set("x-user-id", session.userId);
     res.headers.set("x-user-role", session.role);
     res.headers.set("x-user-email", session.email);

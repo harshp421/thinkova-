@@ -1,3 +1,4 @@
+import { generatedSchool, generatedSchoolIds } from "./school-identity";
 import { enqueueRecording, type RecordingEvent, type StoredRecording } from "@backend/recordings/store";
 import { tutorDashboardDb as dashboard } from "@backend/database/tutor-dashboard";
 import { randomUUID } from "node:crypto";
@@ -104,7 +105,7 @@ async function tutorForAccount(db: Db, account: AuthSessionPayload, session?: Cl
 
 async function assignedBatch(db: Db, account: AuthSessionPayload, batchId: string, courseId: string, session?: ClientSession) {
   const tutor = await tutorForAccount(db, account, session);
-  const batch = await db.collection<CohortBatchEntity>("batches").findOne({ id: batchId }, { session });
+  const batch = await db.collection<CohortBatchEntity>("batches").findOne({ id: batchId, schoolId: { $nin: await generatedSchoolIds(db, session) } }, { session });
   if (!batch || (tutor && batch.tutorId !== tutor.id)) throw new ClassError(404, "Assigned class scope unavailable.");
   const assignment = await db.collection("batch_course_assignments").findOne({ batchId, courseId, status: "ACTIVE" }, { session });
   const course = await db.collection<CourseEntity>("courses").findOne({ id: courseId, status: "ACTIVE" }, { session });
@@ -158,7 +159,7 @@ export function listTutorClasses(req: NextRequest) {
       throw new ClassError(400, "Invalid class filters.");
     }
     const batches = await db.collection<CohortBatchEntity>("batches")
-      .find({ ...(tutor ? { tutorId: tutor.id } : {}), ...(batchId ? { id: batchId } : {}) })
+      .find({ schoolId: { $nin: await generatedSchoolIds(db) }, ...(tutor ? { tutorId: tutor.id } : {}), ...(batchId ? { id: batchId } : {}) })
       .project<Pick<CohortBatchEntity, "id" | "batchCode" | "tutorId">>({ id: 1, batchCode: 1, tutorId: 1 })
       .sort({ id: 1 }).limit(200).toArray();
     const byBatch = new Map(batches.map((batch) => [batch.id, batch]));
@@ -202,6 +203,10 @@ export function createTutorClass(req: NextRequest) {
     const row = await driver.transaction(() => driver.withDatabase(async (db, session) => {
       const batch = await assignedBatch(db, account, batchId, courseId, session);
       const now = new Date();
+      // Serialize schedule creation against a simultaneous batch transfer.
+      const locked = await db.collection("batches").updateOne({ id: batchId, tutorId: batch.tutorId },
+        { $inc: { scheduleRevision: 1 } }, { session });
+      if (!locked.matchedCount) throw new ClassError(409, "Batch assignment changed.");
       const row: StoredClass = {
         _id: id, id, batchId, courseId, tutorId: batch.tutorId, ...fields,
         status: "SCHEDULED", revision: 1, createdAt: now, updatedAt: now,
@@ -361,7 +366,23 @@ async function hasActiveClassAssignment(db: Db, row: StoredClass) {
     db.collection("courses").findOne({ id: row.courseId, status: "ACTIVE" }),
     db.collection("batch_course_assignments").findOne({ batchId: row.batchId, courseId: row.courseId, status: "ACTIVE" }),
   ]);
-  return Boolean(batch && tutor && course && assignment);
+  if (!batch || !tutor || !course || !assignment) return false;
+  if (!batch.schoolId) return true;
+  const school = await db.collection("schools").findOne({ id: batch.schoolId });
+  return !school || (school.status === "ACTIVE" && !generatedSchool(school));
+}
+
+export async function nextAssignedSession(batchId: string, courseId: string) {
+  const driver = dbRouter.getDriverForDomain("schools");
+  if (!supportsClassStorage(driver)) return null;
+  return driver.withDatabase(async db => {
+    const next = await dashboard(db).collection<StoredClass>("class_sessions").findOne({
+      batchId, courseId, status: { $in: ["SCHEDULED", "ONGOING"] }, endsAt: { $gte: new Date() },
+    }, { sort: { startsAt: 1 } });
+    if (!next || !await hasActiveClassAssignment(db, next)) return null;
+    const tutor = await db.collection("tutors").findOne({ id: next.tutorId }, { projection: { fullName: 1 } });
+    return { time: next.startsAt.toISOString(), tutor: tutor?.fullName ?? null, topic: next.title };
+  });
 }
 
 export function reportTutorCapture(req: NextRequest, id: string) {

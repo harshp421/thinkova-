@@ -1,5 +1,7 @@
+import { generatedSchool } from "@backend/lib/school-identity";
+import { flagUnknownSchool } from "@backend/lib/school-registry";
+import type { CohortBatchEntity } from "@backend/database/types";
 import { enrollmentPricing } from "@shared/lib/enrollment-pricing";
-import { allCourses } from "@shared/data/tracks";
 import { dbRouter } from "@backend/database/router/db-router";
 import { getSessionFromRequest } from "@backend/lib/auth-session";
 import { NextResponse } from "next/server";
@@ -48,13 +50,20 @@ export async function POST(request: Request) {
       parentName,
       parentEmail,
       parentPhone,
-      schoolUid,
+      schoolUid: suppliedCode,
       grade = 6,
       paymentPlan = "FULL",
 
-      courseId = "robotics-starter",
+      courseId,
     } = body;
 
+    const schoolUid = typeof suppliedCode === "string" ? suppliedCode.trim().toUpperCase() : "";
+    if (!/^[A-Z0-9_-]{1,64}$/.test(schoolUid)) {
+      return NextResponse.json({ error: "Enter the school code provided by your school." }, { status: 422 });
+    }
+    if (!Number.isInteger(grade) || grade < 1 || grade > 12) {
+      return NextResponse.json({ error: "Choose a valid grade and course." }, { status: 422 });
+    }
     if (!parentEmail || !parentPhone || !studentName || !schoolUid) {
       return NextResponse.json(
         { error: "Missing required fields: studentName, parentName, parentEmail, parentPhone, schoolUid" },
@@ -76,9 +85,11 @@ export async function POST(request: Request) {
 
     // [SEC-04] Authoritative Server-Side Pricing Validation:
     // Determine the authoritative fee from the course database & plan. Prevent client-controlled price tampering.
-    const course = await dbManager.schools.getCourseById(courseId);
-    const catalogCourse = course || allCourses.find(item => item.id === courseId);
-    if (!catalogCourse) return NextResponse.json({ error: "Course unavailable" }, { status: 404 });
+    if (typeof courseId !== "string" || !courseId.trim()) {
+      return NextResponse.json({ error: "Select a course." }, { status: 422 });
+    }
+    const catalogCourse = await dbManager.schools.getCourseById(courseId);
+    if (!catalogCourse || catalogCourse.status !== "ACTIVE") return NextResponse.json({ error: "Course unavailable" }, { status: 404 });
     if (!["FULL", "INSTALLMENTS"].includes(paymentPlan)) return NextResponse.json({ error: "Invalid payment plan" }, { status: 400 });
     const amount = paymentPlan === "INSTALLMENTS" ? enrollmentPricing(catalogCourse.price).first : catalogCourse.price;
     if (!amount || amount <= 0 || (body.amountInRupees !== undefined && body.amountInRupees !== amount)) {
@@ -91,6 +102,28 @@ export async function POST(request: Request) {
     const user = await dbManager.commerce.getUserById(userId);
     if (!user) return NextResponse.json({ error: "Account unavailable" }, { status: 401 });
     const cleanPhone = (user.phone || parentPhone).replace(/\D/g, "").slice(-10);
+
+    // Resolve the verified school and its real assigned batch before changing any student or payment data.
+    const school = await dbManager.schools.findByUid(schoolUid);
+    if (!school) {
+      try { await flagUnknownSchool(schoolUid); }
+      catch { return NextResponse.json({ error: "School verification unavailable. Please retry." }, { status: 503 }); }
+      return NextResponse.json({ error: "School code awaiting verification. Check the code with your school." }, { status: 422 });
+    }
+    if (school.status !== "ACTIVE" || generatedSchool(school)) {
+      return NextResponse.json({ error: "School verification required before checkout." }, { status: 409 });
+    }
+    const directory = dbRouter.getDriverForDomain("schools");
+    const batches = await directory.find<CohortBatchEntity>("batches", {
+      schoolId: school.id, gradeLevels: grade, status: { $in: ["UPCOMING", "RUNNING"] },
+    }, { sort: { startDate: "asc", id: "asc" } });
+    const assignments = batches.length ? await directory.find<{ batchId: string }>("batch_course_assignments", {
+      batchId: { $in: batches.map(row => row.id) }, courseId, status: "ACTIVE",
+    }) : [];
+    const eligible = new Set(assignments.map(row => row.batchId));
+    const existingBatch = batches.find(row => eligible.has(row.id));
+    if (!existingBatch) return NextResponse.json({ error: "No matching batch for this school, course and grade." }, { status: 409 });
+    const batchId = existingBatch.id;
 
     // 2. Ensure Student entity exists in thinkova_commerce.students (re-use if provided or found by name)
     let studentId = body.studentId;
@@ -111,7 +144,8 @@ export async function POST(request: Request) {
         id: studentId,
         parentUserId: userId,
         fullName: studentName.trim(),
-        schoolUid: schoolUid.toUpperCase().trim(),
+        schoolName: school.officialName,
+        schoolUid,
         currentGrade: grade,
         preferredTrack: body.trackId || "robotics",
         createdAt: new Date(),
@@ -119,52 +153,9 @@ export async function POST(request: Request) {
       await dbManager.commerce.upsertStudent(student);
     } else {
       student.schoolUid = schoolUid.toUpperCase().trim();
+      student.schoolName = school.officialName;
       student.currentGrade = grade;
       await dbManager.commerce.upsertStudent(student);
-    }
-
-    const schoolSlug =
-      schoolUid
-        .toLowerCase()
-        .replace(/[^a-z0-9]+/g, "_")
-        .replace(/^_|_$/g, "") || "general";
-    const school = await dbManager.schools.findByUid(schoolUid);
-    if (!school) {
-      await dbManager.schools.upsertSchool({
-        id: `sch_${schoolSlug}`,
-        schoolUid: schoolUid.toUpperCase().trim(),
-        officialName: `Partner School (${schoolUid.toUpperCase().trim()})`,
-        slug: `school-${schoolSlug.replace(/_/g, "-")}`,
-        city: process.env.NEXT_PUBLIC_CONTACT_CITY || "Pune",
-        state: "Maharashtra",
-        board: "CBSE",
-        labCapacity: 25,
-        partnerCommissionPct: 0,
-        status: "ACTIVE",
-        createdAt: new Date(),
-      });
-    }
-
-    const batchId = `batch_${schoolSlug}_01`;
-    const existingBatch = await dbManager.schools.getBatch(batchId);
-    if (!existingBatch) {
-      await dbManager.schools.upsertBatch({
-        id: batchId,
-        schoolId: `sch_${schoolSlug}`,
-        tutorId: "tutor_lead_01",
-        batchCode: `BATCH-${schoolUid.toUpperCase().trim()}-01`,
-        gradeLevels: [grade],
-        dayOfWeek: "Saturday",
-        startTime: "10:00",
-        endTime: "11:30",
-        maxCapacity: 25,
-        confirmedStudentsCount: 0,
-        startDate: new Date(Date.now() + 7 * 24 * 3600 * 1000),
-        level5Date: new Date(Date.now() + 35 * 24 * 3600 * 1000),
-        demoDayDate: new Date(Date.now() + 56 * 24 * 3600 * 1000),
-        status: "UPCOMING",
-        createdAt: new Date(),
-      });
     }
 
     // Reserve capacity before creating a payable order.
@@ -184,7 +175,7 @@ export async function POST(request: Request) {
       termsAcceptedAt: body.termsAccepted === true ? new Date() : undefined,
     };
     const existingReservations = await dbManager.commerce.getEnrollmentsByBatchId(batchId);
-    const available = existingBatch?.maxCapacity ?? 25;
+    const available = existingBatch.maxCapacity;
     if (existingReservations.filter(item => item.status === "ENROLLED" || item.status === "PENDING_PAYMENT").length >= available) {
       for (const pending of existingReservations.filter(item => item.status === "PENDING_PAYMENT")) {
         const orders = await dbRouter.find<{ id: string; expiresAt: Date }>("orders", {

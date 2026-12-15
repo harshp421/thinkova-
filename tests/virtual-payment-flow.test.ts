@@ -84,7 +84,7 @@ describe("Cashfree Live Payment & Automated Email Pipeline", () => {
         courseId, paymentPlan, amountInRupees: amount,
         termsAccepted: true,
         studentName: "Test Student", parentName: "Test Parent",
-        parentEmail: "quote-parent@example.test", parentPhone: "9876543210", schoolUid: "TEST",
+        parentEmail: "quote-parent@example.test", parentPhone: "9876543210", schoolUid: "DPS-PUN-01",
       }),
     });
     expect((await createOrderHandler(orderRequest())).status).toBe(401);
@@ -137,7 +137,7 @@ describe("Cashfree Live Payment & Automated Email Pipeline", () => {
       parentName: "Priya Sharma",
       parentEmail: "priya.sharma@example.com",
       parentPhone: "9820143210",
-      schoolUid: "10245",
+      schoolUid: "DPS-PUN-01",
       grade: 6,
       paymentPlan: "FULL",
       courseId: "ai-study-helper",
@@ -307,7 +307,7 @@ describe("Cashfree Live Payment & Automated Email Pipeline", () => {
         parentName: "Karthik Iyer",
         parentEmail: "karthik.iyer@example.com",
         parentPhone: "9820011223",
-        schoolUid: "10245",
+        schoolUid: "DPS-PUN-01",
         grade: 5,
         paymentPlan: "FULL",
         courseId: "ai-study-helper",
@@ -445,7 +445,7 @@ describe("Cashfree Live Payment & Automated Email Pipeline", () => {
         parentName: "Test Parent",
         parentEmail: "test@example.com",
         parentPhone: "9820143210",
-        schoolUid: "10245",
+        schoolUid: "DPS-PUN-01",
       }),
     });
 

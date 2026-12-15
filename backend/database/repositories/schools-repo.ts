@@ -1,3 +1,7 @@
+import { generatedSchool } from "../../lib/school-identity";
+import type { IDatabaseDriver } from "../drivers/interface";
+type Lookup = { code: string; resolve: (row: SchoolEntity | null) => void; reject: (error: unknown) => void };
+
 import type {
   SchoolEntity,
   CohortBatchEntity,
@@ -52,14 +56,48 @@ export class PreSchemaSchoolsRepository implements ISchoolsRepository {
     this.router = router;
   }
 
+  private readonly lookups = new WeakMap<IDatabaseDriver, Lookup[]>();
+
+  // Share one indexed read across a burst. Never share a transaction or cache an approval.
+  private async flush(driver: IDatabaseDriver, group: Lookup[]) {
+    if (this.lookups.get(driver) === group) this.lookups.delete(driver);
+    const codes = [...new Set(group.map(item => item.code))];
+    try {
+      const rows = await driver.find<SchoolEntity>("schools",
+        { schoolUid: codes.length === 1 ? codes[0] : { $in: codes } }, { limit: codes.length * 2 });
+      if (rows.length === codes.length * 2 && codes.length > 1) {
+        // Duplicate legacy codes could truncate other matches. Resolve separately in that case.
+        await Promise.all(group.map(async item => item.resolve(await this.singleLookup(driver, item.code))));
+        return;
+      }
+      const byCode = new Map<string, SchoolEntity | null>();
+      for (const row of rows) byCode.set(row.schoolUid, byCode.has(row.schoolUid) ? null : row);
+      for (const item of group) {
+        const match = byCode.get(item.code);
+        item.resolve(match && !generatedSchool(match) ? { ...match } : null);
+      }
+    } catch (error) { for (const item of group) item.reject(error); }
+  }
+
+  private async singleLookup(driver: IDatabaseDriver, code: string) {
+    const rows = await driver.find<SchoolEntity>("schools", { schoolUid: code }, { limit: 2 });
+    return rows.length === 1 && !generatedSchool(rows[0]!) ? rows[0]! : null;
+  }
+
   async findByUid(schoolUid: string): Promise<SchoolEntity | null> {
     const normalizedUid = schoolUid.trim().toUpperCase();
-    const schools = await this.router.find<SchoolEntity>("schools", { schoolUid: normalizedUid }, undefined, "schools");
-    if (schools.length > 0) return schools[0] || null;
-
-    // Case-insensitive fallback scan
-    const all = await this.router.find<SchoolEntity>("schools", undefined, undefined, "schools");
-    return all.find((s) => s.schoolUid.toUpperCase() === normalizedUid) || null;
+    const driver = this.router.getDriverForDomain("schools");
+    if (!("inTransaction" in driver) || driver.inTransaction) return this.singleLookup(driver, normalizedUid);
+    return new Promise((resolve, reject) => {
+      let group = this.lookups.get(driver);
+      if (!group || group.length >= 50) {
+        const pending: Lookup[] = [];
+        this.lookups.set(driver, pending);
+        setImmediate(() => void this.flush(driver, pending));
+        group = pending;
+      }
+      group.push({ code: normalizedUid, resolve, reject });
+    });
   }
 
   async searchByNameOrAlias(query: string): Promise<SchoolEntity[]> {

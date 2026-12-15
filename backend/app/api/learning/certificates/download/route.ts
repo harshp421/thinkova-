@@ -19,7 +19,7 @@ export async function GET(req: NextRequest) {
     const cert = data.certificate;
     const certCode = cert.certificateCode || `THINKOVA-CERT-2026-${studentId.toUpperCase()}`;
     const dateStr = cert.issuedAt || "21 Nov 2026";
-    const tutorStr = cert.tutorName || "Ms Ananya Rao";
+    const tutorStr = cert.tutorName || "";
 
     const svgContent = `<?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 850" width="1200" height="850">

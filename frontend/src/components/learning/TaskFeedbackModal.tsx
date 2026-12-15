@@ -12,13 +12,15 @@ export interface TaskFeedbackModalProps {
 export function TaskFeedbackModal({ task, onClose }: TaskFeedbackModalProps) {
   if (!task) return null;
 
-  const feedback = task.tutorFeedback || {
-    tutorName: "Ms Ananya Rao",
-    grade: "Great (94/100)",
-    date: "Reviewed on Tuesday",
-    quote: "Clear and clean submission. Good understanding of the core concept.",
-    skillsGained: ["Prompting +20%", "Safety +15%"],
-  };
+  const feedback = task.tutorFeedback;
+  if (!feedback) return (
+    <div role="dialog" aria-label="Tutor feedback" className="fixed inset-0 z-50 grid place-items-center bg-black/60">
+      <div className="rounded-xl bg-white p-6">
+        <p>No feedback has been posted for this task.</p>
+        <button onClick={onClose} className="mt-4 underline">Close</button>
+      </div>
+    </div>
+  );
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4 animate-fade-in">

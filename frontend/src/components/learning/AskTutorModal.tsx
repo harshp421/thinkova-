@@ -8,7 +8,7 @@ export interface AskTutorModalProps {
   isOpen: boolean;
   onClose: () => void;
   studentId: string;
-  studentName: string;
+  courseId?: string;
   onQuestionSubmitted: (item: TutorQnAItem) => void;
   lessonTitle?: string;
 }
@@ -17,18 +17,20 @@ export function AskTutorModal({
   isOpen,
   onClose,
   studentId,
-  studentName,
+  courseId,
   onQuestionSubmitted,
-  lessonTitle = "Level 6 · Connect the steps",
+  lessonTitle,
 }: AskTutorModalProps) {
   const [askQuestionText, setAskQuestionText] = useState("");
   const [askAttachmentName, setAskAttachmentName] = useState("");
   const [isSubmittingQuestion, setIsSubmittingQuestion] = useState(false);
 
+  const [error, setError] = useState("");
   if (!isOpen) return null;
 
   const handleSendQuestionToTutor = async () => {
     if (!askQuestionText.trim()) return;
+    setError("");
     setIsSubmittingQuestion(true);
     try {
       const res = await fetch("/api/learning/tutor-question", {
@@ -36,44 +38,23 @@ export function AskTutorModal({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           studentId,
-          studentName,
+          courseId,
           lessonTitle,
           questionText: askQuestionText,
           attachmentName: askAttachmentName || undefined,
         }),
       });
       const data = await res.json();
-      if (data.question) {
-        onQuestionSubmitted({
-          id: data.question.id,
-          question: data.question.questionText,
-          askedAt: "Just now",
-          tutorName: data.question.tutorReply?.tutorName || "Ms Ananya Rao",
-          tutorRole: data.question.tutorReply?.tutorRole || "AI & Robotics Mentor",
-          reply:
-            data.question.tutorReply?.message ||
-            "Hi Aarav! Thanks for your question. Make sure your step 2 parameters receive the output payload from step 1, as shown at 04:10.",
-          repliedAt: "Just now",
-        });
-      }
-      setAskQuestionText("");
-      setAskAttachmentName("");
-      onClose();
-    } catch {
-      // Local fallback
+      if (!res.ok || !data.question) throw new Error(data.error || "Could not save your question.");
       onQuestionSubmitted({
-        id: `q-${Date.now()}`,
-        question: askQuestionText,
-        askedAt: "Just now",
-        tutorName: "Ms Ananya Rao",
-        tutorRole: "AI & Robotics Mentor",
-        reply:
-          "Hi Aarav! Great question. At 04:10 in Lesson 3, we connect the read step with the reply step using a shared session state. Test it with your favorite planet example!",
-        repliedAt: "Just now",
+        id: data.question.id, question: data.question.questionText,
+        askedAt: new Date(data.question.createdAt).toLocaleString(), tutorName: "", tutorRole: "",
       });
       setAskQuestionText("");
       setAskAttachmentName("");
       onClose();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Please retry.");
     } finally {
       setIsSubmittingQuestion(false);
     }
@@ -86,14 +67,14 @@ export function AskTutorModal({
         <div className="flex items-start justify-between border-b border-[#E3E0D9] pb-4">
           <div className="flex items-center gap-3.5">
             <div className="size-12 rounded-full bg-[#FFEDE4] border border-[#FF6B2C]/30 text-[#FF6B2C] flex items-center justify-center font-bold text-base shadow-sm">
-              AR
+              ?
             </div>
             <div>
               <h3 className="text-base font-bold text-[#0B0C0F]">
-                Ask Tutor Ms Ananya Rao
+                Ask your tutor
               </h3>
               <p className="text-xs text-[#5A5F6B]">
-                AI & Robotics Tutor · Replies within a few hours
+                Replies appear with your question.
               </p>
             </div>
           </div>

@@ -1,6 +1,6 @@
 import { getSessionFromRequest } from "@backend/lib/auth-session";
 import { NextRequest, NextResponse } from "next/server";
-import { dbManager } from "@backend/database/client";
+import { dbManager, dbRouter } from "@backend/database/client";
 import { AssessmentEntity } from "@backend/database/types";
 import { assignedRecordingCourses } from "@backend/recordings/library";
 
@@ -29,7 +29,10 @@ export async function GET(req: NextRequest) {
     if (session.role === "TUTOR") {
       const { tutor } = await assignedRecordingCourses(session, batchId ?? undefined);
       const allowed = new Set(tutor ? (await dbManager.schools.listBatchesByTutorId(tutor.id)).map(b => b.id) : []);
-      assessments = assessments.filter(item => allowed.has(item.cohortBatchId));
+      const links = await dbRouter.find<{ batchId: string; courseId: string }>("batch_course_assignments",
+        { batchId: { $in: [...allowed] }, status: "ACTIVE" }, undefined, "schools");
+      assessments = assessments.filter(item => links.some(link =>
+        link.batchId === item.cohortBatchId && link.courseId === item.courseId));
     }
     return NextResponse.json({
       success: true,
@@ -54,12 +57,17 @@ export async function POST(req: NextRequest) {
     const requestedCourseId = String(body.courseId || "").trim();
     const levelNumber = Number(body.levelNumber || 1);
     const levelTitle = String(body.levelTitle || `Level ${levelNumber} Assessment`).trim();
-    const attendance = (body.attendance === "ABSENT" ? "ABSENT" : "PRESENT") as "PRESENT" | "ABSENT";
-    const projectTitle = String(body.projectTitle || "Lab Project Milestone").trim();
+    if (!["ABSENT", "PRESENT"].includes(body.attendance) || !Number.isInteger(body.tutorScore)
+      || body.tutorScore < 1 || body.tutorScore > 5 || !Number.isInteger(levelNumber) || levelNumber < 1
+      || typeof body.tutorFeedback !== "string" || !body.tutorFeedback.trim()) {
+      return NextResponse.json({ error: "Mark attendance and enter a valid level, score and feedback." }, { status: 422 });
+    }
+    const attendance = body.attendance as "PRESENT" | "ABSENT";
+    const projectTitle = String(body.projectTitle || "").trim();
     const projectArtifactUrl = String(body.projectArtifactUrl || "").trim();
-    const tutorScore = Math.min(5, Math.max(1, Number(body.tutorScore || 5)));
-    const tutorFeedback = String(body.tutorFeedback || "Great participation in lab session.").trim();
-    const safetyPledgeVerified = Boolean(body.safetyPledgeVerified ?? true);
+    const tutorScore = Number(body.tutorScore);
+    const tutorFeedback = body.tutorFeedback.trim();
+    const safetyPledgeVerified = body.safetyPledgeVerified === true;
 
     if (!studentId || !cohortBatchId) {
       return NextResponse.json({ error: "Choose a student and batch." }, { status: 400 });
@@ -86,7 +94,7 @@ export async function POST(req: NextRequest) {
       levelTitle,
       attendance,
       projectTitle,
-      projectArtifactUrl: projectArtifactUrl || `/artifacts/${studentId}/level-${levelNumber}`,
+      projectArtifactUrl,
       tutorScore,
       tutorFeedback,
       safetyPledgeVerified,

@@ -66,8 +66,8 @@ export default function CheckoutPage() {
   const [parentName, setParentName] = useState(user?.fullName || "");
   const [parentEmail, setParentEmail] = useState(user?.email || "");
   const [parentPhone, setParentPhone] = useState(user?.phone || "");
-  const [schoolName, setSchoolName] = useState(
-    targetStudent?.schoolName || "ThinkOva Partner School"
+  const [schoolCode, setSchoolCode] = useState(
+    targetStudent?.schoolUid || ""
   );
 
   useEffect(() => {
@@ -79,9 +79,7 @@ export default function CheckoutPage() {
   }, [user]);
 
   useEffect(() => {
-    if (targetStudent?.schoolName) {
-      setSchoolName(targetStudent.schoolName);
-    }
+    setSchoolCode(targetStudent?.schoolUid || "");
   }, [targetStudent]);
 
   // Payment method state (matching Image 4)
@@ -134,7 +132,7 @@ export default function CheckoutPage() {
           parentName: parentName || user.fullName,
           parentEmail: parentEmail || user.email,
           parentPhone: parentPhone || user.phone,
-          schoolUid: schoolName || "PUNE_CAMPUS",
+          schoolUid: schoolCode.trim().toUpperCase(),
           grade: studentGrade,
           paymentPlan: paymentPlan === "full" ? "FULL" : "INSTALLMENTS",
           termsAccepted,
@@ -422,12 +420,12 @@ export default function CheckoutPage() {
 
                   <div>
                     <label className="text-xs font-semibold text-[#0B0C0F]">
-                      School (for kit delivery)
+                      School code
                     </label>
                     <input
                       type="text"
-                      value={schoolName}
-                      onChange={(e) => setSchoolName(e.target.value)}
+                      required maxLength={64} placeholder="e.g. TH-1234ABCD" value={schoolCode}
+                      onChange={(e) => setSchoolCode(e.target.value)}
                       className="mt-1.5 w-full rounded-xl border border-[#E3E0D9] bg-[#FBFBFA] px-3.5 py-2.5 text-sm font-medium text-[#0B0C0F] outline-none focus:border-[#FF6026] focus:bg-white transition"
                     />
                   </div>

@@ -431,7 +431,7 @@ describe("Tutor Video Upload, Catalog & Student Playback Pipeline", () => {
     expect(catalogRes.status).toBe(200);
     const catalogData = await catalogRes.json();
     expect(catalogData.courses.map((course: { id: string }) => course.id)).toEqual(["robotics-starter"]);
-    expect(catalogData.weeklyPlan.length).toBeGreaterThanOrEqual(6);
+    expect(catalogData.weeklyPlan).toEqual([]); // No curriculum was seeded.
 
     // Publish video for Week 3
     const publishRes = await postTutorVideo(

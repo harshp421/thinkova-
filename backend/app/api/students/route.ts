@@ -47,8 +47,9 @@ export async function POST(req: NextRequest) {
 
     const fullName = String(body.fullName || "").trim();
     const currentGrade = Number(body.currentGrade || 6);
-    const schoolName = String(body.schoolName || "Partner School").trim();
-    const schoolUid = String(body.schoolUid || schoolName.toLowerCase().replace(/[^a-z0-9]/g, "_").slice(0, 16)).toUpperCase();
+    // A free-text school name is not a verified school code.
+    const schoolName = String(body.schoolName || "").trim();
+    const schoolUid = typeof body.schoolUid === "string" ? body.schoolUid.trim().toUpperCase() : "";
     const section = body.section ? String(body.section).trim() : undefined;
     const preferredTrack = body.preferredTrack ? String(body.preferredTrack).trim() : "robotics";
     const priorExperience = body.priorExperience ? String(body.priorExperience).trim() : "beginner";
@@ -66,7 +67,7 @@ export async function POST(req: NextRequest) {
       id: studentId,
       parentUserId,
       fullName,
-      schoolUid: schoolUid || "SCH_GENERAL",
+      schoolUid,
       schoolName,
       currentGrade,
       section,

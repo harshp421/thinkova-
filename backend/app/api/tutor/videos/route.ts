@@ -1,9 +1,8 @@
 import { getSessionFromRequest } from "@backend/lib/auth-session";
 import { NextRequest, NextResponse } from "next/server";
-import { dbManager } from "@backend/database/client";
+import { dbManager, dbRouter } from "@backend/database/client";
 import {
-  getMergedCourseCatalog,
-  resolveCourseFallback,
+  getAssignedCatalog,
   verifyTutorVideoAccess,
 } from "@backend/lib/tutor-access";
 import { getAzureBlobConfig, isValidVideoUrl } from "@backend/lib/video-storage";
@@ -20,21 +19,23 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     }
 
-    const courseId = req.nextUrl.searchParams.get("courseId")?.trim() || "robotics-starter";
+    const requested = req.nextUrl.searchParams.get("courseId")?.trim();
     const batchId = req.nextUrl.searchParams.get("batchId")?.trim() || undefined;
     const access = await verifyTutorVideoAccess(session, batchId);
     if (!access.allowed) return NextResponse.json({ error: access.error }, { status: access.status });
 
-    const [shared, courses, assignment] = await Promise.all([
-      dbManager.commerce.getSharedCurriculum(courseId, batchId),
-      getMergedCourseCatalog(),
-      assignedRecordingCourses(session, batchId),
-    ]);
-
-    const fallback = resolveCourseFallback(courseId, shared.course);
-    const basePlan = shared.weeklyPlan.length > 0 ? shared.weeklyPlan : fallback.weeklyPlan;
-
-    // Overlay course-wide and batch-specific videos onto the fallback weeklyPlan
+    const assignment = await assignedRecordingCourses(session, batchId);
+    const courses = await getAssignedCatalog(assignment.courseIds);
+    const courseId = requested || courses[0]?.id;
+    const storageMode = getAzureBlobConfig() ? "azure_blob" : "local_disk";
+    if (!courseId) return NextResponse.json({ success: true, courses, courseId: null, batchId: batchId ?? null,
+      weeklyPlan: [], recordings: [], videos: [], storageMode }, { headers: { "Cache-Control": "no-store" } });
+    if (!courses.some(row => row.id === courseId)) {
+      return NextResponse.json({ error: "Course unavailable for this assignment." }, { status: 403 });
+    }
+    const shared = await dbManager.commerce.getSharedCurriculum(courseId, batchId);
+    if (!shared.course) return NextResponse.json({ error: "Course unavailable." }, { status: 404 });
+    const basePlan = shared.weeklyPlan;
     const videoByWeek = new Map<number, (typeof shared.videos)[number]>();
     for (const v of shared.videos) {
       if (!v.batchId) videoByWeek.set(v.weekNumber, v);
@@ -61,9 +62,10 @@ export async function GET(req: NextRequest) {
       success: true,
       courseId,
       batchId: batchId || null,
-      courseTitle: shared.course?.title || fallback.courseTitle,
-      courses: courses.filter(course => !assignment.courseIds || assignment.courseIds.includes(course.id)),
-      recordings: assignment.tutor ? await latestPublications(assignment.tutor.id) : [],
+      courseTitle: shared.course.title,
+      courses,
+      recordings: assignment.tutor ? (await latestPublications(assignment.tutor.id)).filter(row =>
+        courses.some(course => course.id === row.courseId) && (!batchId || !row.batchId || row.batchId === batchId)) : [],
       weeklyPlan,
       videos: shared.videos,
       storageMode: getAzureBlobConfig() ? "azure_blob" : "local_disk",
@@ -87,9 +89,7 @@ export async function POST(req: NextRequest) {
     const weekNumber = Number(body.weekNumber || 1);
     const videoUrl = String(body.videoUrl || "").trim();
     const title = String(body.title || `Level ${weekNumber} Lab Recording`).trim();
-    const tutorName = String(body.tutorName || session.fullName || session.username || "ThinkOva Mentor").trim();
-    const tutorId = session.userId;
-    const duration = String(body.duration || "18 min").trim();
+    const duration = String(body.duration || "").trim();
     const notes = body.notes ? String(body.notes).trim() : undefined;
     const batchId = body.batchId ? String(body.batchId).trim() : undefined;
 
@@ -104,7 +104,11 @@ export async function POST(req: NextRequest) {
     if (!courseId) {
       return NextResponse.json({ error: "Missing required 'courseId' parameter" }, { status: 400 });
     }
-    const { courseIds } = await assignedRecordingCourses(session, batchId);
+    const { tutor, courseIds } = await assignedRecordingCourses(session, batchId);
+    const tutorName = tutor?.fullName ?? session.fullName;
+    const tutorId = tutor?.id ?? session.userId;
+    const course = await dbManager.schools.getCourseById(courseId);
+    if (course?.status !== "ACTIVE") return NextResponse.json({ error: "Course unavailable." }, { status: 404 });
     if (courseIds && !courseIds.includes(courseId)) {
       return NextResponse.json({ error: "An active tutor assignment for this course is required." }, { status: 403 });
     }
@@ -146,31 +150,16 @@ export async function POST(req: NextRequest) {
     await dbManager.schools.upsertCourseVideo(videoEntity);
 
     // 2. Real-time sync into active student course_progress in thinkova_commerce
-    let enrollments = batchId
-      ? await dbManager.commerce.getEnrollmentsByBatchId(batchId)
-      : [];
-
-    if (!batchId) {
-      const batches = await dbManager.schools.listAllBatches();
-      for (const b of batches) {
-        const batchEnrs = await dbManager.commerce.getEnrollmentsByBatchId(b.id);
-        enrollments = enrollments.concat(batchEnrs);
-      }
-      // Fallback to default Pune batch if no batches are stored yet
-      if (enrollments.length === 0) {
-        enrollments = await dbManager.commerce.getEnrollmentsByBatchId("batch_pune_campus_01");
-      }
-    }
+    const enrollments = await dbRouter.find<{ studentId: string; id: string }>("enrollments",
+      { status: "ENROLLED", courseId, ...(batchId ? { cohortBatchId: batchId } : {}) }, undefined, "commerce");
 
     const seenStudentIds = new Set<string>();
     for (const enr of enrollments) {
-      if (enr.status !== "ENROLLED") continue;
-      if (enr.courseId && enr.courseId !== courseId) continue;
       if (seenStudentIds.has(enr.studentId)) continue;
       seenStudentIds.add(enr.studentId);
 
       const progress = await dbManager.commerce.getCourseProgressByStudent(enr.studentId, courseId);
-      if (progress && progress.milestones) {
+      if (progress?.enrollmentId === enr.id && progress.milestones) {
         let changed = false;
         const updatedMilestones = progress.milestones.map((m) => {
           if (m.weekNumber === weekNumber) {

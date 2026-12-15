@@ -32,8 +32,7 @@ export function SchoolsSection() {
         body: JSON.stringify({
           name: contactPerson.trim(),
           schoolName: schoolName.trim(),
-          city: schoolCity.trim() || "Pune",
-          schoolCity: `${schoolName.trim()}, ${schoolCity.trim() || "Pune"}`,
+          city: schoolCity.trim(),
           role: schoolRole,
           phone: schoolPhone.trim(),
           email: schoolEmail.trim() || undefined,

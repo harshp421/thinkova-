@@ -88,7 +88,7 @@ export async function createSessionToken(
 /**
  * Verifies and decodes an HMAC-SHA256 session token
  */
-export async function verifySessionToken(token: string): Promise<AuthSessionPayload | null> {
+export function signedSessionClaims(token: string): AuthSessionPayload | null {
   if (!token || typeof token !== "string") return null;
 
   let secret: string;
@@ -122,6 +122,12 @@ export async function verifySessionToken(token: string): Promise<AuthSessionPayl
   } catch {
     return null;
   }
+  return payload;
+}
+
+export async function verifySessionToken(token: string): Promise<AuthSessionPayload | null> {
+  const payload = signedSessionClaims(token);
+  if (!payload) return null;
   const session = await dbRouter.get<{ userId: string }>("sessions", payload.sessionId, "commerce");
   if (session?.userId !== payload.userId) return null;
   const account = await dbRouter.get<{ role: string; email: string }>("users", payload.userId, "commerce");

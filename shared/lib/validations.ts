@@ -9,6 +9,7 @@ export function normalisePhone(value: string): string {
 }
 
 export const schoolPackSchema = z.object({
+  registrationKey: z.string().trim().regex(/^[\w-]{1,100}$/).optional(),
   name: z.string().trim().min(2, "Please enter your name").max(80, "That name is too long"),
   schoolCity: z
     .string()

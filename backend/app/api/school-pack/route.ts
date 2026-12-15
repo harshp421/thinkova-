@@ -1,6 +1,8 @@
 import { NextResponse } from "next/server";
 import { normalisePhone, schoolPackSchema } from "@shared/lib/validations";
-import { dbManager } from "@backend/database/client";
+import { registerCallback, resolveRegistrationKey, deliverCallback } from "@backend/lib/school-registry";
+import { DashboardError } from "@backend/admin/access";
+import { ZodError } from "zod";
 import { defaultDispatcher } from "@backend/notifications/dispatcher";
 import { emailTemplates, formatPrincipalSalutation } from "@backend/templates/email-templates";
 
@@ -9,7 +11,7 @@ export const runtime = "nodejs";
 /**
  * POST /api/school-pack
  * Handles school registry / partnership callback requests from principals and coordinators.
- * Dynamically registers the school and prepares the personalized Principal Capstone Invitation email.
+ * Stores a pending callback and prepares the personalized Principal Capstone Invitation email.
  */
 export async function POST(request: Request) {
   let json: unknown;
@@ -21,6 +23,9 @@ export async function POST(request: Request) {
 
   const parsed = schoolPackSchema.safeParse(json);
   if (!parsed.success) {
+    if (parsed.error.flatten().fieldErrors.registrationKey) {
+      return NextResponse.json({ error: "Invalid registration key." }, { status: 400 });
+    }
     return NextResponse.json(
       { error: "Please check the highlighted fields.", issues: parsed.error.flatten().fieldErrors },
       { status: 422 }
@@ -61,32 +66,20 @@ export async function POST(request: Request) {
     );
   }
 
-  const leadId = `sch_lead_${Date.now()}`;
   const salutation = formatPrincipalSalutation(name, role);
-
-  // 1. Persist the registered school into the dynamic database layer
+  let leadId: string;
+  let created: boolean;
   try {
-    const slug = `school-${schoolName.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "")}-${Date.now().toString().slice(-4)}`;
-    const schoolUid = `SCH-${city.slice(0, 3).toUpperCase()}-${Date.now().toString().slice(-3)}`;
-
-    await dbManager.schools.upsertSchool({
-      id: leadId,
-      schoolUid,
-      officialName: schoolName,
-      slug,
-      city,
-      state: "Maharashtra",
-      board: "CBSE",
-      labCapacity: 25,
-      coordinatorName: name,
-      coordinatorPhone: cleanPhone,
-      coordinatorEmail: email || undefined,
-      partnerCommissionPct: 0,
-      status: "PENDING",
-      createdAt: new Date(),
-    });
-  } catch (dbErr: unknown) {
-    console.warn("[SchoolRegistry] Warning saving school to DB:", dbErr);
+    const saved = await registerCallback({ name, role, phone: cleanPhone, email: email || "", schoolName, city },
+      resolveRegistrationKey(request.headers.get("idempotency-key"), parsed.data.registrationKey));
+    leadId = saved.leadId;
+    created = saved.created;
+  } catch (error) {
+    if (error instanceof ZodError) return NextResponse.json({ error: "Invalid registration key." }, { status: 400 });
+    if (error instanceof DashboardError && [400, 409].includes(error.status)) {
+      return NextResponse.json({ error: error.message }, { status: error.status });
+    }
+    return NextResponse.json({ error: "Could not save the callback request. Please retry." }, { status: 503 });
   }
 
   // 2. Generate the dynamic Principal Outreach Email template
@@ -98,78 +91,38 @@ export async function POST(request: Request) {
     replyUrl: `mailto:info@thinkova.ai?subject=${encodeURIComponent(`Pilot Cohort Partnership - ${schoolName}`)}`,
   });
 
-  // 3. Dispatch automated email notification
-  let emailDispatched = false;
-  let emailError: string | undefined;
-
-  try {
-    if (email) {
-      // Send the personalized dynamic Principal Outreach email to the registrant
-      const primaryRes = await defaultDispatcher.sendEmail({
-        to: email,
-        subject: principalEmail.subject,
-        html: principalEmail.html,
-        text: principalEmail.text,
-        metadata: { leadId, schoolName, role, phone: cleanPhone, recipientType: "school_lead" },
-      });
-
-      if (primaryRes.status === "FAILED") {
-        emailDispatched = false;
-        emailError = (primaryRes.metadata?.error as string) || "Email dispatch failed";
-      } else {
-        emailDispatched = true;
-      }
-
-      // Also notify ThinkOva partnerships team
-      const adminRecipient = process.env.MAIL_SENDER || process.env.NEXT_PUBLIC_CONTACT_EMAIL || "info@thinkova.ai";
-      if (adminRecipient.toLowerCase() !== email.toLowerCase()) {
-        await defaultDispatcher.sendEmail({
-          to: adminRecipient,
-          subject: `[New School Lead] ${salutation} at ${schoolName} requested details`,
-          html: `<h3>New School Partnership Callback Request</h3>
-<p><strong>Name:</strong> ${name}</p>
-<p><strong>Role:</strong> ${role}</p>
-<p><strong>School:</strong> ${schoolName}</p>
-<p><strong>City:</strong> ${city}</p>
-<p><strong>Phone:</strong> ${cleanPhone}</p>
-<p><strong>Email:</strong> ${email}</p>
-<p><strong>Lead ID:</strong> ${leadId}</p>`,
-          text: `New School Lead: ${name} (${role}), ${schoolName}, ${city}. Phone: ${cleanPhone}, Email: ${email}`,
-          metadata: { leadId, schoolName, role, phone: cleanPhone, recipientType: "admin_alert" },
-        }).catch((err) => console.warn("[SchoolRegistry] Admin alert send non-fatal:", err));
-      }
-      emailDispatched = true;
-    } else {
-      // Deliver lead alert to ThinkOva partnerships team
-      const adminRecipient = process.env.MAIL_SENDER || process.env.NEXT_PUBLIC_CONTACT_EMAIL || "info@thinkova.ai";
-      await defaultDispatcher.sendEmail({
-        to: adminRecipient,
-        subject: `[New School Registry] ${salutation} at ${schoolName} requested a callback`,
-        html: `<h3>New School Callback Request (No Email Provided)</h3>
-<p><strong>Name:</strong> ${name}</p>
-<p><strong>Role:</strong> ${role}</p>
-<p><strong>School:</strong> ${schoolName}</p>
-<p><strong>City:</strong> ${city}</p>
-<p><strong>Phone:</strong> ${cleanPhone}</p>
-<p><strong>Lead ID:</strong> ${leadId}</p>`,
-        text: `New School Callback: ${name} (${role}), ${schoolName}, ${city}. Phone: ${cleanPhone}`,
-        metadata: { leadId, schoolName, role, phone: cleanPhone, recipientType: "admin_alert" },
-      });
-      emailDispatched = true;
-    }
-  } catch (emailErr: unknown) {
-    emailError = emailErr instanceof Error ? emailErr.message : String(emailErr);
-    console.error("[SchoolRegistry] Error dispatching notification email:", emailError);
-  }
-
-  // 4. Forward to optional external webhook (CRM / Google Sheets / Slack) if configured
+  const team = process.env.MAIL_SENDER || process.env.NEXT_PUBLIC_CONTACT_EMAIL || "info@thinkova.ai";
   const webhook = process.env.SCHOOL_PACK_WEBHOOK_URL;
+  const metadata = { leadId, schoolName, role, phone: cleanPhone };
+  const tasks: Promise<string>[] = [];
+  if (email) {
+    tasks.push(deliverCallback(leadId, "principal", created, async () => {
+      const result = await defaultDispatcher.sendEmail({
+        to: email, subject: principalEmail.subject, html: principalEmail.html, text: principalEmail.text,
+        metadata: { ...metadata, recipientType: "school_lead" },
+      });
+      return result.status === "SENT";
+    }));
+  }
+  if (team.toLowerCase() !== email?.toLowerCase()) {
+    const details = [name, role, schoolName, city, cleanPhone, email, leadId].filter(Boolean).join(" · ");
+    const escaped = details.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+    tasks.push(deliverCallback(leadId, "team", created, async () => {
+      const result = await defaultDispatcher.sendEmail({
+        to: team, subject: "[New School Lead] " + schoolName + " requested a callback",
+        html: "<h3>School callback request</h3><p>" + escaped + "</p>",
+        text: "School callback request — " + details, metadata: { ...metadata, recipientType: "admin_alert" },
+      });
+      return result.status === "SENT";
+    }));
+  }
   if (webhook) {
-    try {
-      await fetch(webhook, {
+    tasks.push(deliverCallback(leadId, "webhook", created, async () => {
+      const response = await fetch(webhook, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
+          "Idempotency-Key": leadId,
           ...(process.env.SCHOOL_PACK_WEBHOOK_SECRET ? { Authorization: `Bearer ${process.env.SCHOOL_PACK_WEBHOOK_SECRET}` } : {}),
         },
         body: JSON.stringify({
@@ -186,18 +139,15 @@ export async function POST(request: Request) {
         }),
         signal: AbortSignal.timeout(8_000),
       });
-    } catch (webhookErr) {
-      console.warn("[SchoolRegistry] Webhook delivery failed (non-blocking):", webhookErr);
-    }
+      return response.ok;
+    }));
   }
-
+  const results = await Promise.allSettled(tasks);
+  const failed = results.some(item => item.status === "rejected" || ["FAILED", "UNKNOWN"].includes(item.value));
+  const primary = results[0];
   return NextResponse.json({
-    ok: true,
-    leadId,
-    salutation,
-    schoolName,
-    role,
-    emailDispatched,
-    ...(emailError ? { emailNotice: emailError } : {}),
+    ok: true, leadId, salutation, schoolName, role, duplicate: !created,
+    emailDispatched: primary?.status === "fulfilled" && primary.value === "SENT",
+    ...(failed ? { emailNotice: "Saved your request. A notification could not be confirmed." } : {}),
   });
 }
