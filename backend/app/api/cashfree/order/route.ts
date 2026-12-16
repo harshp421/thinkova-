@@ -1,3 +1,4 @@
+import { registrationResponse } from "@backend/lib/registration-response";
 import { generatedSchool } from "@backend/lib/school-identity";
 import { flagUnknownSchool } from "@backend/lib/school-registry";
 import type { CohortBatchEntity } from "@backend/database/types";
@@ -18,7 +19,7 @@ interface CreateCashfreeOrderBody {
   parentEmail: string;
   parentPhone: string;
   schoolUid: string;
-  grade?: number;
+  grade: number;
   paymentPlan?: "FULL" | "INSTALLMENTS";
   orderType?: "FULL_PAYMENT" | "INSTALLMENT_1" | "INSTALLMENT_2";
   amountInRupees?: number;
@@ -37,21 +38,23 @@ interface CreateCashfreeOrderBody {
 export async function POST(request: Request) {
   try {
     const session = await getSessionFromRequest(request);
-    if (!session) return NextResponse.json({ error: "Authentication required" }, { status: 401 });
+    if (!session) return registrationResponse({ error: "Authentication required" }, { status: 401 });
+    if (session.role !== "PARENT") return registrationResponse({ error: "Parent account required." }, { status: 403 });
     let body: CreateCashfreeOrderBody;
     try {
       body = await request.json();
     } catch {
-      return NextResponse.json({ error: "Invalid JSON body" }, { status: 400 });
+      return registrationResponse({ error: "Invalid JSON body" }, { status: 400 });
     }
 
+    if (!body || typeof body !== "object" || Array.isArray(body)) return registrationResponse({ error: "Invalid order payload." }, { status: 400 });
     const {
       studentName,
       parentName,
       parentEmail,
       parentPhone,
       schoolUid: suppliedCode,
-      grade = 6,
+      grade,
       paymentPlan = "FULL",
 
       courseId,
@@ -59,22 +62,22 @@ export async function POST(request: Request) {
 
     const schoolUid = typeof suppliedCode === "string" ? suppliedCode.trim().toUpperCase() : "";
     if (!/^[A-Z0-9_-]{1,64}$/.test(schoolUid)) {
-      return NextResponse.json({ error: "Enter the school code provided by your school." }, { status: 422 });
+      return registrationResponse({ error: "Enter the school code provided by your school." }, { status: 422 });
     }
     if (!Number.isInteger(grade) || grade < 1 || grade > 12) {
-      return NextResponse.json({ error: "Choose a valid grade and course." }, { status: 422 });
+      return registrationResponse({ error: "Select a grade from 1 to 12.", code: "INVALID_GRADE" }, { status: 422 });
     }
     if (!parentEmail || !parentPhone || !studentName || !schoolUid) {
-      return NextResponse.json(
+      return registrationResponse(
         { error: "Missing required fields: studentName, parentName, parentEmail, parentPhone, schoolUid" },
         { status: 422 }
       );
     }
 
-    if (body.termsAccepted !== true) return NextResponse.json({ error: "Accept the enrollment and safety terms before paying." }, { status: 422 });
+    if (body.termsAccepted !== true) return registrationResponse({ error: "Accept the enrollment and safety terms before paying." }, { status: 422 });
 
     if (!cashfreeClient.isConfigured()) {
-      return NextResponse.json(
+      return registrationResponse(
         {
           status: "error",
           message: "Cashfree payment gateway is not configured on the server. Please contact ThinkOva support.",
@@ -86,32 +89,36 @@ export async function POST(request: Request) {
     // [SEC-04] Authoritative Server-Side Pricing Validation:
     // Determine the authoritative fee from the course database & plan. Prevent client-controlled price tampering.
     if (typeof courseId !== "string" || !courseId.trim()) {
-      return NextResponse.json({ error: "Select a course." }, { status: 422 });
+      return registrationResponse({ error: "Select a course." }, { status: 422 });
     }
     const catalogCourse = await dbManager.schools.getCourseById(courseId);
-    if (!catalogCourse || catalogCourse.status !== "ACTIVE") return NextResponse.json({ error: "Course unavailable" }, { status: 404 });
-    if (!["FULL", "INSTALLMENTS"].includes(paymentPlan)) return NextResponse.json({ error: "Invalid payment plan" }, { status: 400 });
+    if (!catalogCourse || catalogCourse.status !== "ACTIVE") return registrationResponse({ error: "Course unavailable" }, { status: 404 });
+    if (grade < catalogCourse.minGrade || grade > catalogCourse.maxGrade ||
+        (catalogCourse.targetGrades?.length && !catalogCourse.targetGrades.includes(grade))) {
+      return registrationResponse({ error: "This course is unavailable for the selected grade.", code: "GRADE_INELIGIBLE" }, { status: 422 });
+    }
+    if (!["FULL", "INSTALLMENTS"].includes(paymentPlan)) return registrationResponse({ error: "Invalid payment plan" }, { status: 400 });
     const amount = paymentPlan === "INSTALLMENTS" ? enrollmentPricing(catalogCourse.price).first : catalogCourse.price;
     if (!amount || amount <= 0 || (body.amountInRupees !== undefined && body.amountInRupees !== amount)) {
-      return NextResponse.json({ error: "Price tampering detected: checkout amount differs from the course fee.", code: "PRICE_TAMPERING_DETECTED" }, { status: 400 });
+      return registrationResponse({ error: "Price tampering detected: checkout amount differs from the course fee.", code: "PRICE_TAMPERING_DETECTED" }, { status: 400 });
     }
     const amountInPaise = Math.round(amount * 100);
 
     const orderId = `ord_${crypto.randomUUID()}`;
     const userId = session.userId;
     const user = await dbManager.commerce.getUserById(userId);
-    if (!user) return NextResponse.json({ error: "Account unavailable" }, { status: 401 });
+    if (!user) return registrationResponse({ error: "Account unavailable" }, { status: 401 });
     const cleanPhone = (user.phone || parentPhone).replace(/\D/g, "").slice(-10);
 
     // Resolve the verified school and its real assigned batch before changing any student or payment data.
     const school = await dbManager.schools.findByUid(schoolUid);
     if (!school) {
       try { await flagUnknownSchool(schoolUid); }
-      catch { return NextResponse.json({ error: "School verification unavailable. Please retry." }, { status: 503 }); }
-      return NextResponse.json({ error: "School code awaiting verification. Check the code with your school." }, { status: 422 });
+      catch { return registrationResponse({ error: "School verification unavailable. Please retry." }, { status: 503 }); }
+      return registrationResponse({ error: "School code awaiting verification. Check the code with your school." }, { status: 422 });
     }
     if (school.status !== "ACTIVE" || generatedSchool(school)) {
-      return NextResponse.json({ error: "School verification required before checkout." }, { status: 409 });
+      return registrationResponse({ error: "School verification required before checkout." }, { status: 409 });
     }
     const directory = dbRouter.getDriverForDomain("schools");
     const batches = await directory.find<CohortBatchEntity>("batches", {
@@ -122,13 +129,13 @@ export async function POST(request: Request) {
     }) : [];
     const eligible = new Set(assignments.map(row => row.batchId));
     const existingBatch = batches.find(row => eligible.has(row.id));
-    if (!existingBatch) return NextResponse.json({ error: "No matching batch for this school, course and grade." }, { status: 409 });
+    if (!existingBatch) return registrationResponse({ error: "No matching batch for this school, course and grade." }, { status: 409 });
     const batchId = existingBatch.id;
 
     // 2. Ensure Student entity exists in thinkova_commerce.students (re-use if provided or found by name)
     let studentId = body.studentId;
     let student = studentId ? await dbManager.commerce.getStudentById(studentId) : null;
-    if (studentId && student?.parentUserId !== userId) return NextResponse.json({ error: "Student unavailable" }, { status: 404 });
+    if (studentId && student?.parentUserId !== userId) return registrationResponse({ error: "Student unavailable" }, { status: 404 });
     if (!student) {
       const parentStudents = await dbManager.commerce.getStudentsByParentId(userId);
       student =
@@ -213,7 +220,7 @@ export async function POST(request: Request) {
       });
       return true;
     });
-    if (!reserved) return NextResponse.json({ error: "This batch is full." }, { status: 409 });
+    if (!reserved) return registrationResponse({ error: "This batch is full." }, { status: 409 });
 
     const cfOrder = await cashfreeClient.createOrder({
       orderId,
@@ -242,7 +249,7 @@ export async function POST(request: Request) {
 
     await dbRouter.update("orders", orderId, { checkoutUrl }, "commerce");
 
-    return NextResponse.json({
+    return registrationResponse({
       status: "success",
       orderId,
       cfOrderId: cfOrder.cfOrderId,
@@ -257,9 +264,9 @@ export async function POST(request: Request) {
       courseId,
     });
   } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : String(err);
+    const message = "Unable to start checkout. Please retry.";
     console.error("[Cashfree Order Creation Error]:", err);
-    return NextResponse.json({ status: "error", message }, { status: 500 });
+    return registrationResponse({ status: "error", message }, { status: 500 });
   }
 }
 

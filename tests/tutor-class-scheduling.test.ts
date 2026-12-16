@@ -87,7 +87,7 @@ describe.skipIf(!disposableUri)("Tutor scheduling with a MongoDB replica set", (
     dbRouter.setDomainRoute("commerce", "class_commerce_test");
     await commerce.withDatabase(db => db.collection("users").insertOne(user));
     await driver.withDatabase(async (db) => {
-      await db.collection("tutors").insertOne({ id: tutorId, userId: user.id, status: "ACTIVE" });
+      await db.collection("tutors").insertOne({ id: tutorId, userId: user.id, status: "ACTIVE", backgroundVerified: true });
       await db.collection("batches").insertOne({ id: batchId, tutorId, batchCode: "CLASS-TEST" });
       await db.collection("courses").insertOne({ id: courseId, status: "ACTIVE", title: "Robotics" });
       await db.collection("batch_course_assignments").insertOne({ batchId, courseId, status: "ACTIVE" });
@@ -185,7 +185,8 @@ describe.skipIf(!disposableUri)("Tutor scheduling with a MongoDB replica set", (
       expect(await db.collection("audit_events").countDocuments({ targetId: id })).toBe(4);
       await db.collection("tutors").updateOne({ id: tutorId }, { $set: { status: "INACTIVE" } });
     });
-    expect((await list(req("GET", base))).status).toBe(403);
-    expect((await history(req("GET", historyPath), params)).status).toBe(403);
+    // Deactivation invalidates the signed-in tutor session before the class lookup.
+    expect((await list(req("GET", base))).status).toBe(401);
+    expect((await history(req("GET", historyPath), params)).status).toBe(401);
   });
 });

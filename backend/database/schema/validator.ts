@@ -165,7 +165,10 @@ export class PreSchemaValidator {
     const parentUserId = this.toNonEmptyString(data.parentUserId, "Student", "parentUserId");
     const fullName = this.toNonEmptyString(data.fullName, "Student", "fullName");
     const schoolUid = data.schoolUid?.trim().toUpperCase() ?? "";
-    const currentGrade = this.toNonNegativeInt(data.currentGrade ?? 6, "Student", "currentGrade");
+    const currentGrade = data.currentGrade;
+    if (typeof currentGrade !== "number" || !Number.isInteger(currentGrade) || currentGrade < 1 || currentGrade > 12) {
+      throw new PreSchemaValidationError("Student", "Select a grade from 1 to 12.", "currentGrade");
+    }
 
     return {
       id: String(data.id),

@@ -10,9 +10,10 @@ export function GET(req: NextRequest, context: Context) {
     dashboardData((await context.params).module, req.nextUrl.searchParams));
 }
 
-export function POST(req: NextRequest, context: Context) {
+export async function POST(req: NextRequest, context: Context) {
+  const { module } = await context.params;
   return dashboardRequest(req, "SUPER_ADMIN", async actor =>
-    createResource((await context.params).module, actor, await readBody(req), req.headers.get("idempotency-key")));
+    createResource(module, actor, await readBody(req), req.headers.get("idempotency-key")), module === "schools");
 }
 
 export function PATCH(req: NextRequest, context: Context) {

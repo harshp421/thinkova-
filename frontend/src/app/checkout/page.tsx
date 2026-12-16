@@ -1,4 +1,7 @@
 "use client";
+import { readEnrollmentPlan } from "@/lib/enrollment-plan";
+
+import { readCheckout } from "@/lib/registration-client";
 
 import { formatEnrollmentAmount } from "@shared/lib/enrollment-pricing";
 import { useEnrollmentPricing } from "@/lib/use-enrollment-pricing";
@@ -57,10 +60,10 @@ export default function CheckoutPage() {
 
   const studentName = targetStudent?.fullName || user?.fullName || "Learner";
   const studentFirstName = studentName.split(" ")[0] || "Learner";
-  const studentGrade = targetStudent?.currentGrade || 6;
+  const studentGrade = targetStudent?.currentGrade;
 
   // Plan state
-  const [paymentPlan, setPaymentPlan] = useState<"full" | "installments">(searchParams.get("plan") === "installments" ? "installments" : "full");
+  const [paymentPlan, setPaymentPlan] = useState<"full" | "installments">(readEnrollmentPlan(searchParams) ?? "full");
 
   // Parent form state (pre-filled with real authenticated parent details)
   const [parentName, setParentName] = useState(user?.fullName || "");
@@ -104,8 +107,12 @@ export default function CheckoutPage() {
     }
 
     if (!targetStudent) {
-      const selection = new URLSearchParams({ courseId: course.id, plan: paymentPlan });
+      const selection = new URLSearchParams({ courseId: course.id, enrolPlan: paymentPlan });
       router.push(`/tell-us-child?${selection}`);
+      return;
+    }
+    if (!studentGrade || !Number.isInteger(studentGrade) || studentGrade < 1 || studentGrade > 12) {
+      setErrorMessage("Please update the student's grade before checkout.");
       return;
     }
     if (!payTodayAmount || !termsAccepted) return;
@@ -142,16 +149,7 @@ export default function CheckoutPage() {
           returnUrl,
         }),
       });
-
-      const cfData = await cashfreeRes.json().catch(() => ({}));
-
-      if (!cashfreeRes.ok || cfData.status !== "success" || !cfData.paymentSessionId) {
-        if (cfData.code === "PRICE_TAMPERING_DETECTED") refresh();
-        throw new Error(
-          cfData.message || cfData.error || "Failed to initialize Cashfree payment order. Please try again."
-        );
-      }
-
+      const cfData = await readCheckout(cashfreeRes, refresh);
       // 2. Live Cashfree SDK Checkout v3
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const loadCashfreeSdk = (): Promise<any> => {
@@ -255,13 +253,9 @@ export default function CheckoutPage() {
                         <span className="text-[15px] font-semibold text-[#0B0C0F]">
                           {studentName}
                         </span>
-                        <span className="inline-flex items-center gap-1 rounded-full bg-[#E3F5E8] px-2.5 py-0.5 text-[11px] font-semibold text-[#1F9D55]">
-                          <Check className="size-3 stroke-[2.5]" />
-                          Right level
-                        </span>
                       </div>
                       <p className="mt-0.5 text-xs text-[#5A5F6B]">
-                        Grade {studentGrade} · fits Grades {course.grades.replace("Grades ", "")}
+                        {studentGrade ? "Grade " + studentGrade : "Grade required"} · Course grades {course.grades.replace("Grades ", "")}
                       </p>
                     </div>
                   </div>

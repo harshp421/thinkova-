@@ -1,3 +1,4 @@
+import { registrationResponse } from "./registration-response";
 import { NextResponse } from "next/server";
 
 export interface RateLimitRule {
@@ -185,8 +186,9 @@ export function checkRateLimit(
 /**
  * Creates standard HTTP 429 Too Many Requests response with standard rate limit headers
  */
-export function createRateLimitExceededResponse(result: RateLimitResult): NextResponse {
-  return NextResponse.json(
+export function createRateLimitExceededResponse(result: RateLimitResult, registration = false): NextResponse {
+  const respond = registration ? registrationResponse : NextResponse.json;
+  return respond(
     {
       error: "Too many requests. Please slow down and try again.",
       message: `Rate limit exceeded. Allowed ${result.limit} requests per window.`,

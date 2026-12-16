@@ -163,7 +163,7 @@ export class MicrosoftGraphMailer {
     const clientId = process.env.AZURE_CLIENT_ID;
     const clientSecret = process.env.AZURE_CLIENT_SECRET;
     const sender =
-      process.env.MAIL_SENDER ||
+      process.env.MAIL_SENDER?.trim() ||
       process.env.NEXT_PUBLIC_CONTACT_EMAIL ||
       "info@thinkova.ai";
 
@@ -181,7 +181,7 @@ export class MicrosoftGraphMailer {
   public getConfigSummary() {
     const cfg = this.getConfig();
     const defaultSender =
-      process.env.MAIL_SENDER ||
+      process.env.MAIL_SENDER?.trim() ||
       process.env.NEXT_PUBLIC_CONTACT_EMAIL ||
       "info@thinkova.ai";
 
@@ -275,33 +275,16 @@ export class MicrosoftGraphMailer {
     }
 
     try {
-      if (!this.credential) {
-        this.credential = new ClientSecretCredential(
-          cfg.tenantId,
-          cfg.clientId,
-          cfg.clientSecret
-        );
-      }
-
-      const token = await this.credential.getToken("https://graph.microsoft.com/.default");
-      if (!token || !token.token) {
-        throw new Error("Azure AD returned empty OAuth2 token response.");
-      }
-
-      return {
-        success: true,
-        message: `Azure AD authentication verified successfully for tenant ${cfg.tenantId.slice(0, 8)}... (Mailbox: ${cfg.sender})`,
-        details: {
-          sender: cfg.sender,
-          tokenExpiresOn: new Date(token.expiresOnTimestamp).toISOString(),
-        },
-      };
-    } catch (err: unknown) {
-      const errorMsg = err instanceof Error ? err.message : String(err);
-      return {
-        success: false,
-        message: `Azure AD authentication failed: ${errorMsg}`,
-      };
+      // A valid token alone cannot confirm Exchange provisioning.
+      await this.getClient().api(`/users/${encodeURIComponent(cfg.sender)}/mailboxSettings/timeZone`).get();
+      return { success: true, message: "Sender mailbox reachable. Delivery was not tested." };
+    } catch (err) {
+      const { code, statusCode } = (err ?? {}) as { code?: string; statusCode?: number };
+      const message = code === "MailboxNotEnabledForRESTAPI"
+        ? "Sender mailbox unavailable. Restore Exchange Online access or configure an active MAIL_SENDER."
+        : statusCode === 403 ? "Mailbox check inconclusive. The app cannot read mailbox settings."
+        : "Microsoft Graph sender verification failed.";
+      return { success: false, message };
     }
   }
 }

@@ -1,7 +1,8 @@
+import { authFailure } from "@backend/lib/auth-failure";
 import { NextRequest, NextResponse } from "next/server";
-import { dbManager } from "@backend/database/client";
+import { dbManager, dbRouter } from "@backend/database/client";
 import { createSessionToken, setSessionCookie } from "@backend/lib/auth-session";
-import { verifyPassword, hashPassword } from "@backend/auth/crypto";
+import { verifyPassword } from "@backend/auth/crypto";
 
 export async function POST(req: NextRequest) {
   try {
@@ -24,7 +25,8 @@ export async function POST(req: NextRequest) {
     if (!user) {
       return NextResponse.json(
         {
-          error: "No account found with this email. Please sign up to create your parent account.",
+          error: body.portal === "admin" ? "Administrator account not found. Contact ThinkOva operations."
+            : "No account found with this email or mobile number. Please sign up first.",
           code: "ACCOUNT_NOT_FOUND",
         },
         { status: 404 }
@@ -65,18 +67,30 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // Resolve appropriate redirect path based on user role and onboarding status
-    let redirectTo = "/who-is-learning";
-    if (user.role === "TUTOR" || user.role === "SUPER_ADMIN") {
-      redirectTo = "/tutor";
-    } else {
-      const students = await dbManager.commerce.getStudentsByParentId(user.id);
-      redirectTo = students.length > 0 ? "/who-is-learning" : "/tell-us-child";
+    const portal = body.portal;
+    if (portal !== undefined && !(
+      (portal === "student" && user.role === "PARENT") ||
+      (portal === "tutor" && ["TUTOR", "SUPER_ADMIN"].includes(user.role)) ||
+      (portal === "admin" && user.role === "SUPER_ADMIN")
+    )) {
+      return NextResponse.json({ error: "This account does not have access to the selected portal.", code: "PORTAL_MISMATCH" }, { status: 403 });
     }
-
-    const students = user.role === "PARENT"
-      ? await dbManager.commerce.getStudentsByParentId(user.id)
-      : [];
+    let tutorProfileId: string | undefined;
+    if (user.role === "TUTOR") {
+      const [active] = await dbRouter.find<{ id: string }>("tutors", {
+        userId: user.id, status: "ACTIVE", backgroundVerified: true,
+      }, { limit: 1 }, "schools");
+      tutorProfileId = active?.id;
+      if (!tutorProfileId) {
+        return NextResponse.json({ error: "Your tutor profile needs administrator approval before sign-in.", code: "TUTOR_INACTIVE" }, { status: 403 });
+      }
+    }
+    if (!["SUPER_ADMIN", "TUTOR", "PARENT"].includes(user.role)) {
+      return NextResponse.json({ error: "No dashboard is assigned to this account." }, { status: 403 });
+    }
+    const students = user.role === "PARENT" ? await dbManager.commerce.getStudentsByParentId(user.id) : [];
+    const redirectTo = user.role === "SUPER_ADMIN" && portal !== "tutor" ? "/admin/schools"
+      : user.role !== "PARENT" ? "/tutor" : students.length ? "/who-is-learning" : "/tell-us-child";
 
     const token = await createSessionToken({
       userId: user.id,
@@ -84,7 +98,7 @@ export async function POST(req: NextRequest) {
       username: user.username,
       fullName: (user as { fullName?: string }).fullName || user.username,
       phone: user.phone,
-      role: user.role,
+      role: user.role, tutorProfileId,
     });
 
     // Strip sensitive fields before returning
@@ -100,7 +114,6 @@ export async function POST(req: NextRequest) {
     setSessionCookie(response, token);
     return response;
   } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : "Internal server error";
-    return NextResponse.json({ error: message }, { status: 500 });
+    return authFailure(err);
   }
 }

@@ -1,3 +1,4 @@
+import { authFailure } from "@backend/lib/auth-failure";
 import { NextRequest, NextResponse } from "next/server";
 import { dbManager } from "@backend/database/client";
 import { notificationDispatcher } from "@backend/notifications/dispatcher";
@@ -29,7 +30,7 @@ export async function POST(req: NextRequest) {
         await notificationDispatcher.sendEmail({
           to: user.email,
           subject: "Reset your ThinkOva password",
-          text: `Hello ${user.fullName || "ThinkOva Parent"},\n\nWe received a request to reset your ThinkOva password. Click the link below to choose a new password:\n\n${resetUrl}\n\nThis link is valid for 1 hour. If you did not request this, you can safely ignore this email.\n\nWarm regards,\nThe ThinkOva Team`,
+          text: `Hello ${user.fullName || "ThinkOva user"},\n\nWe received a request to reset your ThinkOva password. Click the link below to choose a new password:\n\n${resetUrl}\n\nThis link is valid for 1 hour. If you did not request this, you can safely ignore this email.\n\nWarm regards,\nThe ThinkOva Team`,
           html: `
             <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 600px; margin: 0 auto; padding: 24px; color: #0B0C0F; background: #F8F7F4; border-radius: 16px;">
               <div style="background: #0B0C0F; padding: 20px 24px; border-radius: 12px; margin-bottom: 24px; text-align: left;">
@@ -38,7 +39,7 @@ export async function POST(req: NextRequest) {
               <h1 style="font-size: 22px; font-weight: bold; margin-bottom: 16px; color: #0B0C0F;">Reset your password</h1>
               <p style="font-size: 15px; line-height: 24px; color: #5A5F6B; margin-bottom: 24px;">
                 Hello ${user.fullName || "there"},<br/><br/>
-                We received a request to reset the password for your ThinkOva parent account (<strong>${user.email}</strong>). Click the button below to choose a new secure password:
+                We received a request to reset the password for your ThinkOva account (<strong>${user.email}</strong>). Click the button below to choose a new secure password:
               </p>
               <div style="margin: 28px 0;">
                 <a href="${resetUrl}" style="background: #FF6026; color: #ffffff; padding: 13px 32px; border-radius: 9999px; text-decoration: none; font-weight: 600; font-size: 14px; display: inline-block; box-shadow: 0 4px 14px rgba(255,96,38,0.28);">
@@ -75,7 +76,6 @@ export async function POST(req: NextRequest) {
       message: "If an account is associated with this email, we have dispatched a password reset link to your email and WhatsApp.",
     });
   } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : "Internal server error";
-    return NextResponse.json({ error: message }, { status: 500 });
+    return authFailure(err);
   }
 }

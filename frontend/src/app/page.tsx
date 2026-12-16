@@ -1,3 +1,4 @@
+import { EnrollmentSelection } from "@/lib/enrollment-selection";
 import { Header } from "@/components/layout/Header";
 import { Footer } from "@/components/layout/Footer";
 import { MobileView } from "@/components/mobile/MobileView";
@@ -22,7 +23,7 @@ import { FinalCTASection } from "@/components/sections/FinalCTASection";
 
 export default function HomePage() {
   return (
-    <>
+    <EnrollmentSelection>
       {/* MOBILE — shown below md (< 768px) (100% untouched) */}
       <div className="block md:hidden">
         <Header />
@@ -56,6 +57,6 @@ export default function HomePage() {
         </main>
         <Footer />
       </div>
-    </>
+    </EnrollmentSelection>
   );
 }

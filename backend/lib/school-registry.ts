@@ -1,3 +1,4 @@
+import { writeWorkflow } from "@backend/database/admin-dashboard";
 import { createHash, randomUUID } from "node:crypto";
 import { z } from "zod";
 import { database, DashboardError } from "@backend/admin/access";
@@ -10,7 +11,9 @@ const normalize = (value: string) => value.normalize("NFKC").trim().toLowerCase(
 const location = (name: string, city: string) => hash([normalize(name), normalize(city)]);
 
 export function resolveRegistrationKey(header?: string | null, body?: string) {
-  const value = header == null ? body : registrationCode.parse(header);
+  const parsed = registrationCode.optional().safeParse(header ?? body);
+  if (!parsed.success) throw new DashboardError(400, "Invalid registration key.");
+  const value = parsed.data;
   if (body !== undefined && value !== body) throw new DashboardError(400, "Conflicting registration keys.");
   return value ?? null;
 }
@@ -45,7 +48,7 @@ export async function registerSchool(input: Profile, actor: string, key?: string
         throw new DashboardError(409, "School already exists.");
       }
       await schools.insertOne({ ...school, _id: schoolUid }, { session });
-      await db.collection("audit_events").insertOne({ id: randomUUID(), action: "SCHOOL_CREATED",
+      await writeWorkflow(db, { id: randomUUID(), action: "SCHOOL_CREATED",
         actorUserId: actor, targetId: school.id, occurredAt: new Date() }, { session });
     }
     if (leadId) {

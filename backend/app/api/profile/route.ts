@@ -22,7 +22,7 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ error: "User not found" }, { status: 404 });
     }
 
-    const students = await dbManager.commerce.getStudentsByParentId(user.id);
+    const students = session.role === "PARENT" ? await dbManager.commerce.getStudentsByParentId(user.id) : [];
 
     return NextResponse.json({
       success: true,
@@ -54,6 +54,7 @@ export async function POST(req: NextRequest) {
       reminders,
     } = body;
 
+    if (studentId && session.role !== "PARENT") return NextResponse.json({ error: "Parent account required." }, { status: 403 });
     const existingUser = await dbManager.commerce.getUserById(session.userId);
     if (!existingUser) {
       return NextResponse.json({ error: "User profile not found." }, { status: 404 });
@@ -106,7 +107,7 @@ export async function POST(req: NextRequest) {
       username: updatedUser.username,
       fullName: updatedUser.fullName || updatedUser.username,
       phone: updatedUser.phone || "",
-      role: updatedUser.role,
+      role: updatedUser.role, tutorProfileId: session.tutorProfileId,
     });
 
     const response = NextResponse.json({

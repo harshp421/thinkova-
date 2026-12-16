@@ -5,6 +5,7 @@ import { dbManager } from "@backend/database/client";
 export async function GET(req: NextRequest) {
   try {
     const session = await getSessionFromRequest(req);
+    if (session && session.role !== "PARENT") return NextResponse.json({ error: "Parent account required." }, { status: 403 });
     const parentUserId = session?.userId;
 
     if (!parentUserId) {
@@ -40,13 +41,14 @@ export async function POST(req: NextRequest) {
     const session = await getSessionFromRequest(req);
     const body = await req.json();
 
+    if (session && session.role !== "PARENT") return NextResponse.json({ error: "Parent account required." }, { status: 403 });
     const parentUserId = session?.userId;
     if (!parentUserId) {
       return NextResponse.json({ error: "Unauthorized. Please log in first." }, { status: 401 });
     }
 
     const fullName = String(body.fullName || "").trim();
-    const currentGrade = Number(body.currentGrade || 6);
+    const currentGrade = Number(body.currentGrade);
     // A free-text school name is not a verified school code.
     const schoolName = String(body.schoolName || "").trim();
     const schoolUid = typeof body.schoolUid === "string" ? body.schoolUid.trim().toUpperCase() : "";
@@ -58,7 +60,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Please enter your child's full name." }, { status: 400 });
     }
 
-    if (!currentGrade || currentGrade < 5 || currentGrade > 11) {
+    if (!Number.isInteger(currentGrade) || currentGrade < 5 || currentGrade > 11) {
       return NextResponse.json({ error: "Please select a grade between 5 and 11." }, { status: 400 });
     }
 

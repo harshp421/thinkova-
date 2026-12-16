@@ -56,7 +56,8 @@ export class NotificationDispatcher {
     };
 
     // 1. Prioritize Microsoft Graph API automation if configured:
-    if (graphMailer.isConfigured()) {
+    const useGraph = graphMailer.isConfigured();
+    if (useGraph) {
       try {
         const info = await graphMailer.sendEmail({
           to: payload.to,
@@ -75,11 +76,21 @@ export class NotificationDispatcher {
         console.info(`[Dispatcher] Live email dispatched via Microsoft Graph to ${payload.to} (MessageID: ${info.messageId})`);
       } catch (err: unknown) {
         const errorMsg = err instanceof Error ? err.message : String(err);
-        console.error(`[Dispatcher] Microsoft Graph dispatch error to ${payload.to}:`, errorMsg);
+        const { code, statusCode } = (err ?? {}) as { code?: string; statusCode?: number };
+        // Only switch after a definitive rejection, never an ambiguous timeout.
+        const retryable = code === "MailboxNotEnabledForRESTAPI" || statusCode === 429;
+        console.error("[Dispatcher] Graph email failed", code || statusCode || "unknown");
         record.status = "FAILED";
-        record.metadata = { ...record.metadata, transport: "MICROSOFT_GRAPH", error: errorMsg };
+        record.metadata = { ...record.metadata, transport: "MICROSOFT_GRAPH", error: errorMsg, graphCode: code, retryable };
       }
-    } else if (smtpMailer.isConfigured()) {
+    }
+    const backup = record.metadata?.retryable === true && record.status === "FAILED"
+      && process.env.ENABLE_EMAIL_FAILOVER === "true" && (smtpMailer.isConfigured() || Boolean(process.env.RESEND_API_KEY));
+    if (backup) {
+      record.status = "SENT";
+      record.metadata = { ...payload.metadata, fallbackFrom: "MICROSOFT_GRAPH" };
+    }
+    if ((!useGraph || backup) && smtpMailer.isConfigured()) {
       // 2. SMTP Transport (Zoho / Custom SMTP client)
       try {
         const info = await smtpMailer.sendMail({
@@ -102,7 +113,7 @@ export class NotificationDispatcher {
         record.status = "FAILED";
         record.metadata = { ...record.metadata, transport: "SMTP", error: errorMsg };
       }
-    } else if (process.env.RESEND_API_KEY) {
+    } else if ((!useGraph || backup) && process.env.RESEND_API_KEY) {
       // 3. Fallback to Resend HTTP API if configured:
       try {
         const fromAddress = process.env.RESEND_FROM_EMAIL || "Thinkova <info@thinkova.ai>";
@@ -135,7 +146,7 @@ export class NotificationDispatcher {
         console.error(`[Dispatcher] Network error sending live email via Resend:`, err);
         record.status = "FAILED";
       }
-    } else {
+    } else if (!useGraph) {
       record.metadata = { ...record.metadata, deliveredLive: false, mode: "SIMULATED_OUTBOX" };
     }
 
@@ -144,11 +155,16 @@ export class NotificationDispatcher {
       this.emailOutbox.pop();
     }
 
-    // Persist to MongoDB Atlas asynchronously:
+    // Only definitive Graph rejections of signup emails qualify for redelivery.
+    const retry = record.status === "FAILED" && record.metadata?.transport === "MICROSOFT_GRAPH"
+      && record.metadata.retryable === true && ["TUTOR_APPLICATION", "PARENT_SIGNUP"].includes(String(record.metadata.event))
+      && record.metadata.userId
+      ? { retryAt: new Date(Date.now() + 300_000), retryAttempts: 0, retryHtml: payload.html } : {};
     try {
       await dbRouter.upsert("notifications", {
         id: record.id,
         channel: "EMAIL",
+        ...retry,
         recipient: record.to,
         subject: record.subject,
         content: record.text,

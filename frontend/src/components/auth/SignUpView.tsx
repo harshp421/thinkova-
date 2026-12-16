@@ -8,7 +8,7 @@ import { Loader2, Shield, ShieldCheck } from "lucide-react";
 import { Logo } from "@/components/ui/Logo";
 import { LoadingSessionOverlay } from "@/components/ui/LoadingSessionOverlay";
 import { AuthRoleSwitcher, type AuthRole } from "@/components/auth/AuthRoleSwitcher";
-import { safeAuthRedirect } from "@/lib/auth-redirect";
+import { safeAuthRedirect, portalDestination } from "@/lib/auth-redirect";
 import { useAuth } from "@/lib/auth-context";
 
 interface SignUpViewProps {
@@ -24,7 +24,8 @@ function SignUpForm({ initialRole }: SignUpViewProps) {
   );
   const { signup } = useAuth();
 
-  const resolvedRole: AuthRole = initialRole || "student";
+  const requested = searchParams.get("role");
+  const resolvedRole: AuthRole = initialRole || (requested === "tutor" || requested === "admin" ? requested : "student");
   const isTutor = resolvedRole === "tutor";
   const isAdmin = resolvedRole === "admin";
 
@@ -45,6 +46,7 @@ function SignUpForm({ initialRole }: SignUpViewProps) {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isAdmin) return;
     if (!fullName.trim()) {
       setErrorMessage(
         isAdmin
@@ -73,6 +75,7 @@ function SignUpForm({ initialRole }: SignUpViewProps) {
     setIsLoading(true);
 
     const result = await signup({
+      role: isTutor ? "tutor" : "student",
       fullName: fullName.trim(),
       email: email.trim().toLowerCase(),
       phone: cleanPhone,
@@ -83,7 +86,7 @@ function SignUpForm({ initialRole }: SignUpViewProps) {
     setIsLoading(false);
 
     if (result.success) {
-      router.push(redirect || result.redirectTo || "/tell-us-child");
+      router.push(portalDestination(result.redirectTo, redirect));
     } else {
       setErrorMessage(result.error || "Signup could not be completed. Please try again.");
     }
@@ -96,13 +99,13 @@ function SignUpForm({ initialRole }: SignUpViewProps) {
     : "Step 1 of 2";
 
   const heading = isAdmin
-    ? "Admin sign up"
+    ? "Administrator access"
     : isTutor
     ? "Create a tutor account"
     : "Create a student account";
 
   const subtitle = isAdmin
-    ? "Create your ThinkOva account and contact ThinkOva ops to activate admin privileges."
+    ? "Administrator accounts are issued internally. Contact ThinkOva operations for access."
     : isTutor
     ? "Register your tutor details. Your school cohorts will be linked once approved."
     : "Parents manage the account. You'll add your child on the next step.";
@@ -192,7 +195,7 @@ function SignUpForm({ initialRole }: SignUpViewProps) {
             <div className="mt-4 flex items-center gap-2.5 rounded-2xl border border-indigo-200/80 bg-indigo-50/80 p-3.5 text-xs text-indigo-900 shadow-sm">
               <ShieldCheck className="size-4 shrink-0 text-indigo-600" />
               <span>
-                <strong>Tutor verification:</strong> Tutor portal access is enabled once your school batch assignment is activated by ThinkOva.
+                <strong>Tutor verification:</strong> An administrator will review your application before you can sign in.
               </span>
             </div>
           )}
@@ -201,7 +204,7 @@ function SignUpForm({ initialRole }: SignUpViewProps) {
             <div className="mt-4 flex items-center gap-2.5 rounded-2xl border border-amber-200/80 bg-amber-50/80 p-3.5 text-xs text-amber-900 shadow-sm">
               <Shield className="size-4 shrink-0 text-amber-600" />
               <span>
-                <strong>Admin approval required:</strong> Super-admin permissions are granted internally after account creation. Already provisioned?{" "}
+                <strong>Admin approval required:</strong> Already have an administrator account?{" "}
                 <Link href="/login-admin" className="font-bold underline">
                   Admin sign-in
                 </Link>
@@ -215,6 +218,7 @@ function SignUpForm({ initialRole }: SignUpViewProps) {
             </div>
           )}
 
+          {!isAdmin && <>
           <form onSubmit={handleSubmit} className="mt-6 space-y-4">
             <div>
               <label htmlFor="fullName" className="block text-xs font-semibold text-[#0B0C0F] mb-1.5">
@@ -306,7 +310,7 @@ function SignUpForm({ initialRole }: SignUpViewProps) {
                 />
                 <label htmlFor="waUpdates" className="text-xs text-[#5A5F6B] cursor-pointer">
                   {isTutor
-                    ? "Send class schedule & cohort alerts on WhatsApp"
+                    ? "Send my tutor application confirmation on WhatsApp"
                     : "Send welcome guide & child reports on WhatsApp"}
                 </label>
               </div>
@@ -339,6 +343,7 @@ function SignUpForm({ initialRole }: SignUpViewProps) {
             </Link>
             .
           </p>
+          </>}
         </div>
       </div>
     </div>

@@ -309,12 +309,29 @@ export async function runNextRecording(stage: RecordingStage, shutdown?: AbortSi
     await runStage(upload, token, signal);
   } catch (error) {
     if (shutdown?.aborted) return;
+    // A database outage or a lost heartbeat is not an encoding failure.
+    // Only the owner of this lease may requeue the job.
+    if (controller.signal.aborted || isStorageInterruption(error)) {
+      await collection.updateOne(scope, {
+        $set: { "job.state": "queued", "job.retryAt": new Date(Date.now() + 30_000) },
+        $inc: { "job.attempts": -1 },
+        $unset: { "job.token": "", "job.leaseUntil": "" },
+      });
+      return;
+    }
     const attempts = upload.job?.attempts ?? 1;
     await collection.updateOne(scope,
       { $set: { "job.state": attempts >= 3 ? "failed" : "queued", "job.retryAt": new Date(Date.now() + 15_000),
         "job.error": error instanceof Error ? error.message : "Recording processing interrupted." },
         $unset: { "job.token": "", "job.leaseUntil": "" } });
   } finally { clearInterval(timer); }
+}
+
+export function isStorageInterruption(error: unknown) {
+  return error instanceof Error && (
+    /^Mongo(Network|ServerSelection|TopologyClosed|PoolCleared|NotConnected|OperationTimeout)/.test(error.name)
+    || error.message.startsWith("[MongoDatabaseDriver] Not connected")
+  );
 }
 
 export function startRecordingWorker() {
@@ -328,6 +345,7 @@ export function startRecordingWorker() {
   }
   const stages: RecordingStage[] = configured === "all" ? ["encode", "publish"] : [configured];
   const active = new Set<RecordingStage>();
+  const delays = new Map<RecordingStage, { until: number; delay: number }>();
   let nextCleanup = 0;
   let cleaning = false;
   timers[key] = setInterval(() => {
@@ -339,10 +357,17 @@ export function startRecordingWorker() {
         .finally(() => { cleaning = false; });
     }
     for (const stage of stages) {
-      if (active.has(stage)) continue;
+      if (active.has(stage) || (delays.get(stage)?.until ?? 0) > Date.now()) continue;
       active.add(stage);
       void runNextRecording(stage)
-        .catch(() => console.error("Recording worker could not poll MongoDB."))
+        .then(() => {
+          if (delays.delete(stage)) console.info("Recording polling recovered", stage);
+        })
+        .catch(() => {
+          const delay = Math.min(60_000, (delays.get(stage)?.delay ?? 5_000) * 2);
+          delays.set(stage, { delay, until: Date.now() + delay });
+          console.error("Recording poll failed", stage, "retry in ms", delay);
+        })
         .finally(() => active.delete(stage));
     }
   }, 5_000);

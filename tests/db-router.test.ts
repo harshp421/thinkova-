@@ -15,6 +15,23 @@ describe("Pre-High Stable DB Routing & Pre-Schema Integration", () => {
     router = new DatabaseRouter({ circuitBreakerThreshold: 2, fallbackToMemory: true });
   });
 
+  it.each(["commerce", "schools"] as const)("retries MongoDB after an outage without memory fallback for %s", async domain => {
+    const mongo = router.createDriverFromUri("test", "mongodb://127.0.0.1:27017/router_test")!;
+    const read = vi.spyOn(mongo, "get").mockRejectedValue(new Error("offline"));
+    const write = vi.spyOn(mongo, "upsert").mockRejectedValue(new Error("offline"));
+    router.registerDriver("durable", mongo);
+    router.setDomainRoute(domain, "durable");
+    for (let i = 0; i < 3; i++) await expect(router.get("users", "probe", domain)).rejects.toThrow("offline");
+    await expect(router.upsert("users", { id: "probe" }, domain)).rejects.toThrow("offline");
+    expect(await router.getMemoryDriver().get("users", "probe")).toBeNull();
+    expect(router.getDriverForDomain(domain)).toBe(mongo);
+    read.mockResolvedValue({ id: "probe" });
+    write.mockResolvedValue(undefined);
+    await router.upsert("users", { id: "probe" }, domain);
+    expect(await router.get("users", "probe", domain)).toMatchObject({ id: "probe" });
+    expect(await router.getMemoryDriver().get("users", "probe")).toBeNull();
+  });
+
   // 1. Pre-Schema Validation & Normalization
   describe("1. Pre-Schema Validator", () => {
     it("normalizes school entity and enforces uppercase UID and default values", () => {
@@ -100,37 +117,39 @@ describe("Pre-High Stable DB Routing & Pre-Schema Integration", () => {
     it("supports CRUD, complex operators ($gt, $in, $ne) and sorting", async () => {
       const driver = new MemoryDatabaseDriver();
 
-      await driver.upsert("orders", { id: "o1", amount: 1000, status: "PAID" });
-      await driver.upsert("orders", { id: "o2", amount: 2500, status: "AWAITING_PAYMENT" });
-      await driver.upsert("orders", { id: "o3", amount: 4500, status: "PAID" });
+      // Memory drivers share a process-wide store with checkout tests.
+      const collection = "router_test_" + crypto.randomUUID();
+      await driver.upsert(collection, { id: "o1", amount: 1000, status: "PAID" });
+      await driver.upsert(collection, { id: "o2", amount: 2500, status: "AWAITING_PAYMENT" });
+      await driver.upsert(collection, { id: "o3", amount: 4500, status: "PAID" });
 
       // $gt filter
-      const over2000 = await driver.find<{ id: string; amount: number }>("orders", {
+      const over2000 = await driver.find<{ id: string; amount: number }>(collection, {
         amount: { $gt: 2000 },
       });
       expect(over2000.length).toBe(2);
 
       // $in filter
-      const inQuery = await driver.find<{ id: string }>("orders", {
+      const inQuery = await driver.find<{ id: string }>(collection, {
         status: { $in: ["PAID"] },
       });
       expect(inQuery.length).toBe(2);
 
-      expect(await driver.count("orders", {
+      expect(await driver.count(collection, {
         amount: { $gt: 2000 },
         status: { $in: ["PAID"] },
       })).toBe(1);
 
       // Update
-      await driver.update("orders", "o2", { status: "PAID" });
-      const updated = await driver.get<{ id: string; status: string }>("orders", "o2");
+      await driver.update(collection, "o2", { status: "PAID" });
+      const updated = await driver.get<{ id: string; status: string }>(collection, "o2");
       expect(updated?.status).toBe("PAID");
 
       // Delete
-      await driver.delete("orders", "o1");
-      const deleted = await driver.get("orders", "o1");
+      await driver.delete(collection, "o1");
+      const deleted = await driver.get(collection, "o1");
       expect(deleted).toBeNull();
-      expect(await driver.count("orders")).toBe(2);
+      expect(await driver.count(collection)).toBe(2);
       expect(await driver.count("missing_collection")).toBe(0);
     });
   });
@@ -147,6 +166,8 @@ describe("Pre-High Stable DB Routing & Pre-Schema Integration", () => {
       health_schools: { schools: 11, batches: 12, tutors: 13, courses: 14, tracks: 15 },
       health_commerce: { users: 21, students: 22, orders: 23, payments: 24 },
     };
+    vi.spyOn(schools, "ping").mockResolvedValue({ ok: true, latencyMs: 1 });
+    const ping = vi.spyOn(commerce, "ping").mockResolvedValue({ ok: true, latencyMs: 2 });
     const manager = new DynamicDatabaseManager(router);
     vi.spyOn(dbManager, "getDatabaseStatus").mockImplementation(() => manager.getDatabaseStatus());
     vi.spyOn(MongoClient.prototype, "connect").mockImplementation(async function (this: MongoClient) {
@@ -168,6 +189,7 @@ describe("Pre-High Stable DB Routing & Pre-Schema Integration", () => {
         status: "ok",
         database: {
           status: "STABILIZED",
+          telemetry: { drivers: { commerce_db: { latencyMs: 2 }, schools_db: { latencyMs: 1 } } },
           activeEntities: { ...expected.health_schools, ...expected.health_commerce },
         },
       });
@@ -176,6 +198,13 @@ describe("Pre-High Stable DB Routing & Pre-Schema Integration", () => {
 
       await expect(router.count("orders", { status: "PAID", ignored: undefined }, "commerce")).resolves.toBe(23);
       expect(countDocuments).toHaveBeenLastCalledWith({ status: "PAID" }, { session: undefined });
+      ping.mockResolvedValueOnce({ ok: false, latencyMs: 50 });
+      const unavailable = await getDatabaseHealth();
+      expect(unavailable.status).toBe(503);
+      expect(await unavailable.json()).toMatchObject({ database: { activeEntities: { users: null, tutors: 13 } } });
+      countDocuments.mockRejectedValueOnce(new Error("offline"));
+      expect((await getDatabaseHealth()).status).toBe(503);
+      expect((await getDatabaseHealth()).status).toBe(200);
     } finally {
       await Promise.all([schools.disconnect(), commerce.disconnect()]);
       vi.restoreAllMocks();

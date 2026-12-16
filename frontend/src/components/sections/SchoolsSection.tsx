@@ -1,5 +1,7 @@
 "use client";
 
+import { submitSchoolRequest } from "@/lib/registration-client";
+
 import { useState } from "react";
 import { Check, Download, Loader2 } from "lucide-react";
 import { Container } from "@/components/ui/Container";
@@ -13,37 +15,17 @@ export function SchoolsSection() {
   const [schoolEmail, setSchoolEmail] = useState("");
   const [schoolSubmitting, setSchoolSubmitting] = useState(false);
   const [schoolSuccess, setSchoolSuccess] = useState(false);
+  const [schoolNotice, setSchoolNotice] = useState("");
   const [schoolError, setSchoolError] = useState("");
 
   const handleSchoolSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setSchoolError("");
-
-    if (!schoolName.trim() || !contactPerson.trim() || !schoolPhone.trim()) {
-      setSchoolError("Please provide your school name, contact name, and phone number.");
-      return;
-    }
-
     setSchoolSubmitting(true);
     try {
-      const res = await fetch("/api/school-pack", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          name: contactPerson.trim(),
-          schoolName: schoolName.trim(),
-          city: schoolCity.trim(),
-          role: schoolRole,
-          phone: schoolPhone.trim(),
-          email: schoolEmail.trim() || undefined,
-        }),
-      });
-
-      if (!res.ok) {
-        const data = await res.json().catch(() => ({}));
-        throw new Error(data.error || "Failed to submit callback request.");
-      }
-
+      setSchoolNotice(await submitSchoolRequest({
+        name: contactPerson, schoolName, city: schoolCity, role: schoolRole, phone: schoolPhone, email: schoolEmail,
+      }));
       setSchoolSuccess(true);
     } catch (err) {
       setSchoolError((err as Error).message || "Failed to submit. Please try again.");
@@ -131,6 +113,7 @@ export function SchoolsSection() {
                     Thank you, {contactPerson}. Our partnerships team will call you within one
                     working day to plan a visit or a free demo class.
                   </p>
+                  {schoolNotice && <p role="status">{schoolNotice}</p>}
                   <a
                     href="/downloads/ThinkOva-School-Partnership-Pack.pdf"
                     download

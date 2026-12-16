@@ -1,3 +1,5 @@
+import { authFailure } from "@backend/lib/auth-failure";
+import { registrationResponse } from "./lib/registration-response";
 import { NextRequest, NextResponse } from "next/server";
 import { signedSessionClaims, verifySessionToken, SESSION_COOKIE_NAME } from "@backend/lib/auth-session";
 import { applyVideoCors, checkVideoApiCors } from "@backend/lib/video-api-cors";
@@ -34,7 +36,8 @@ export async function proxy(req: NextRequest) {
   // =========================================================================
   const rateLimitResult = checkRateLimit(pathname, req.headers);
   if (rateLimitResult && !rateLimitResult.allowed) {
-    return applyVideoCors(createRateLimitExceededResponse(rateLimitResult), cors.origin);
+    const registration = req.method === "POST" && ["/api/school-pack", "/api/admin/schools", "/api/cashfree/order"].includes(pathname);
+    return applyVideoCors(createRateLimitExceededResponse(rateLimitResult, registration), cors.origin);
   }
 
   // =========================================================================
@@ -51,9 +54,17 @@ export async function proxy(req: NextRequest) {
   // Admin handlers always check current account and session in Mongo. Never forward
   // identity headers or trust signed claims alone for a dashboard action.
   const adminApi = pathname === "/api/admin" || pathname.startsWith("/api/admin/");
-  const session = token ? (adminApi ? signedSessionClaims(token) : await verifySessionToken(token)) : null;
+  let session;
+  try {
+    session = token ? (adminApi ? signedSessionClaims(token) : await verifySessionToken(token)) : null;
+  } catch (error) {
+    return applyVideoCors(authFailure(error), cors.origin);
+  }
   const isApi = pathname.startsWith("/api/");
   if (adminApi && session?.role !== "SUPER_ADMIN") {
+    if (pathname === "/api/admin/schools" && req.method === "POST") {
+      return registrationResponse({ error: "Administrator login required." }, { status: session ? 403 : 401 });
+    }
     return NextResponse.json({ error: "Administrator login required." }, { status: session ? 403 : 401 });
   }
   const isTutorRoute =

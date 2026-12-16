@@ -1,3 +1,4 @@
+import { registrationResponse } from "@backend/lib/registration-response";
 import { NextResponse, type NextRequest } from "next/server";
 import { z } from "zod";
 import { dbRouter } from "@backend/database/client";
@@ -41,7 +42,10 @@ export async function readBody(req: NextRequest) {
 }
 
 export async function dashboardRequest(req: NextRequest, role: "SUPER_ADMIN" | "TUTOR",
-  action: (userId: string) => Promise<unknown>) {
+  action: (userId: string) => Promise<unknown>, schoolRegistration = false) {
+  const respond = (body: unknown, init: ResponseInit) => schoolRegistration
+    ? registrationResponse(body as Record<string, unknown>, init)
+    : NextResponse.json(body, init);
   const headers = { "Cache-Control": "private, no-store" };
   try {
     const session = await getSessionFromRequest(req);
@@ -55,15 +59,21 @@ export async function dashboardRequest(req: NextRequest, role: "SUPER_ADMIN" | "
         throw new DashboardError(403, "Origin required.");
       }
     }
-    return NextResponse.json(await action(session.userId), { headers });
+    return respond(await action(session.userId), { headers });
   } catch (error) {
     if (error instanceof z.ZodError) {
-      return NextResponse.json({ error: "Invalid input.", fields: error.issues.map(i => i.path.join(".")) }, { status: 400, headers });
+      if (schoolRegistration) {
+        const invalidKey = error.issues.some(issue => issue.path[0] === "registrationKey");
+        return respond({ error: invalidKey ? "Invalid registration key." : "Please check the highlighted fields.",
+          fields: error.issues.map(i => i.path.join(".")), issues: error.flatten().fieldErrors },
+          { status: invalidKey ? 400 : 422, headers });
+      }
+      return respond({ error: "Invalid input.", fields: error.issues.map(i => i.path.join(".")) }, { status: 400, headers });
     }
-    if (error instanceof DashboardError) return NextResponse.json({ error: error.message }, { status: error.status, headers });
+    if (error instanceof DashboardError) return respond({ error: error.message }, { status: error.status, headers });
     if (error instanceof Error && "code" in error && error.code === 11000) {
-      return NextResponse.json({ error: "Record already exists." }, { status: 409, headers });
+      return respond({ error: "Record already exists." }, { status: 409, headers });
     }
-    return NextResponse.json({ error: "Dashboard storage unavailable." }, { status: 503, headers });
+    return respond({ error: "Dashboard storage unavailable." }, { status: 503, headers });
   }
 }

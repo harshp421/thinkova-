@@ -1,7 +1,10 @@
 "use client";
 
+import { submitSchoolRequest, readCheckout } from "@/lib/registration-client";
+
 import { formatEnrollmentAmount } from "@shared/lib/enrollment-pricing";
-import { useEnrollmentPricing } from "@/lib/use-enrollment-pricing";
+import { useEnrollmentSelection } from "@/lib/enrollment-selection";
+import { enrollmentLink, readEnrollmentPlan } from "@/lib/enrollment-plan";
 import { useAuth } from "@/lib/auth-context";
 import { useState, useEffect, useRef } from "react";
 import Image from "next/image";
@@ -175,12 +178,11 @@ export function MobileView() {
     return () => window.removeEventListener("scroll", handleScroll);
   }, []);
   const [coloredSolutions, setColoredSolutions] = useState<Record<number, boolean>>({});
-  const [selectedPricingPlan, setSelectedPricingPlan] = useState<"full" | "parts">("full");
 
   // Mobile Enrolment Form State
   const [isEnrolFormOpen, setIsEnrolFormOpen] = useState(false);
   const [enrolChildName, setEnrolChildName] = useState("");
-  const [enrolGrade, setEnrolGrade] = useState("Grade 6");
+  const [enrolGrade, setEnrolGrade] = useState("");
   const [enrolSection, setEnrolSection] = useState("B");
   const [enrolSchoolCode, setEnrolSchoolCode] = useState("");
   const [enrolParentName, setEnrolParentName] = useState("");
@@ -190,12 +192,10 @@ export function MobileView() {
   const [enrolConsent, setEnrolConsent] = useState(false);
   const [enrolSubmitting, setEnrolSubmitting] = useState(false);
   const { user, isLoading: authLoading } = useAuth();
-  const { pricing, unavailable, refresh } = useEnrollmentPricing("robotics-starter");
+  const { pricing, unavailable, refresh, course, courseId, plan: selectedPricingPlan, setPlan: setSelectedPricingPlan } = useEnrollmentSelection();
   const [enrolError, setEnrolError] = useState("");
   useEffect(() => {
-    const plan = new URLSearchParams(window.location.search).get("enrolPlan");
-    if (plan === "full" || plan === "parts") {
-      setSelectedPricingPlan(plan);
+    if (readEnrollmentPlan(new URLSearchParams(window.location.search))) {
       setIsEnrolFormOpen(true);
     }
   }, []);
@@ -222,8 +222,12 @@ export function MobileView() {
 
     if (authLoading || !pricing) return;
     if (!user) {
-      const destination = window.location.pathname + "?enrolPlan=" + selectedPricingPlan + "#mobile-enrol-title";
+      const destination = enrollmentLink(courseId, selectedPricingPlan, "mobile-enrol-title");
       window.location.assign(`/signup?redirectTo=${encodeURIComponent(destination)}`);
+      return;
+    }
+    if (!enrolGrade) {
+      setEnrolError("Please select your child's grade.");
       return;
     }
     setEnrolError("");
@@ -240,22 +244,14 @@ export function MobileView() {
           parentEmail: enrolEmail.trim(),
           parentPhone: enrolMobile.trim(),
           schoolUid: enrolSchoolCode.trim().toUpperCase(),
-          grade: parseInt(enrolGrade.replace(/\D/g, "") || "6", 10),
+          grade: Number(enrolGrade.replace("Grade ", "")),
           paymentPlan: selectedPricingPlan === "full" ? "FULL" : "INSTALLMENTS",
-          courseId: "robotics-starter",
+          courseId,
           termsAccepted: enrolConsent,
           amountInRupees,
         }),
       });
-
-      const result = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        if (result.code === "PRICE_TAMPERING_DETECTED") refresh();
-        throw new Error(result.message || result.error || "Unable to start checkout. Please try again.");
-      }
-      if (!result.paymentSessionId) {
-        throw new Error("Cashfree did not return a payment session. Please try again.");
-      }
+      const result = await readCheckout(res, refresh);
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const loadSdk = (): Promise<any> => {
         return new Promise((resolve, reject) => {
@@ -312,31 +308,17 @@ export function MobileView() {
     city: "",
     phone: "",
   });
+  const [schoolNotice, setSchoolNotice] = useState("");
   const [schoolError, setSchoolError] = useState("");
   const [schoolSubmitting, setSchoolSubmitting] = useState(false);
   const [schoolSubmitted, setSchoolSubmitted] = useState(false);
 
   async function handleSchoolSubmit(e: React.FormEvent) {
     e.preventDefault();
-    if (!schoolForm.schoolName.trim() || !schoolForm.name.trim() || !schoolForm.phone.trim()) {
-      return;
-    }
     setSchoolError("");
     setSchoolSubmitting(true);
     try {
-      const response = await fetch("/api/school-pack", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          name: schoolForm.name.trim(),
-          schoolName: schoolForm.schoolName.trim(),
-          city: schoolForm.city.trim(),
-          role: schoolForm.role,
-          phone: schoolForm.phone.trim(),
-          email: schoolForm.email.trim() || undefined,
-        }),
-      });
-      if (!response.ok) throw new Error((await response.json()).error || "Could not save your request.");
+      setSchoolNotice(await submitSchoolRequest(schoolForm));
       setSchoolSubmitted(true);
     } catch (error) {
       setSchoolError(error instanceof Error ? error.message : "Please retry your request.");
@@ -1518,10 +1500,10 @@ className="font-medium underline underline-offset-2 hover:text-[#FF6B2C]"
 
             {/* Option 2: Pay in two parts */}
             <div
-              onClick={() => setSelectedPricingPlan("parts")}
+              onClick={() => setSelectedPricingPlan("installments")}
               className={cn(
                 "mt-3 rounded-[20px] p-4 flex items-center justify-between cursor-pointer transition-all",
-                selectedPricingPlan === "parts"
+                selectedPricingPlan === "installments"
                   ? "border-2 border-[#ff5520] bg-[#1a1b22]"
                   : "border border-white/10 bg-[#16171f]"
               )}
@@ -1530,10 +1512,10 @@ className="font-medium underline underline-offset-2 hover:text-[#FF6B2C]"
                 <span
                   className={cn(
                     "flex size-5 shrink-0 items-center justify-center rounded-full border-2 transition-colors",
-                    selectedPricingPlan === "parts" ? "border-[#ff5520]" : "border-white/30"
+                    selectedPricingPlan === "installments" ? "border-[#ff5520]" : "border-white/30"
                   )}
                 >
-                  {selectedPricingPlan === "parts" && (
+                  {selectedPricingPlan === "installments" && (
                     <span className="size-2.5 rounded-full bg-[#ff5520]" />
                   )}
                 </span>
@@ -1703,6 +1685,7 @@ className="underline underline-offset-2 hover:text-[#FF6B2C]">WhatsApp us</a>.
         {isEnrolFormOpen && (
           <div className="mt-7 rounded-[26px] border border-black/[0.08] bg-white p-5 sm:p-6 shadow-xl animate-in fade-in slide-in-from-top-4 duration-300">
               <form onSubmit={handleMobileEnrolSubmit} className="space-y-6">
+                  <p className="font-semibold text-stone-800">{course?.title ?? courseId}</p>
                 <div className="flex items-center justify-between border-b border-black/5 pb-3">
                   <h3 className="font-display text-[18px] font-normal text-[#0e0f12]">
                     1. Student Details
@@ -1742,6 +1725,7 @@ className="underline underline-offset-2 hover:text-[#FF6B2C]">WhatsApp us</a>.
                           onChange={(e) => setEnrolGrade(e.target.value)}
                           className="w-full appearance-none rounded-xl border border-black/10 bg-[#f4f5f7] px-4 py-3 text-sm text-[#0e0f12] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#ff5520] pr-8"
                         >
+                          <option value="" disabled>Select grade</option>
                           <option value="Grade 5">Grade 5</option>
                           <option value="Grade 6">Grade 6</option>
                           <option value="Grade 7">Grade 7</option>
@@ -1923,10 +1907,10 @@ className="underline underline-offset-2 hover:text-[#FF6B2C]">WhatsApp us</a>.
 
                     <button
                       type="button"
-                      onClick={() => setSelectedPricingPlan("parts")}
+                      onClick={() => setSelectedPricingPlan("installments")}
                       className={cn(
                         "rounded-xl p-3 text-left border transition",
-                        selectedPricingPlan === "parts"
+                        selectedPricingPlan === "installments"
                           ? "border-[#ff5520] bg-[#ffece2]/30 ring-1 ring-[#ff5520]"
                           : "border-black/10 bg-[#f4f5f7]"
                       )}
@@ -2129,11 +2113,7 @@ className="underline text-black font-normal hover:text-[#FF6B2C]">{siteConfig.wh
                 <p className="mt-2 text-[13px] leading-relaxed text-[#5f6068]">
                   Thank you, {schoolForm.name.trim().split(" ")[0] || "Principal"}. Our school partnerships team will call you within one working day.
                 </p>
-                {schoolForm.email.trim() && (
-                  <p className="mt-2 text-xs font-medium text-[#109e58]">
-                    ✓ Partnership pack sent to {schoolForm.email.trim()}.
-                  </p>
-                )}
+                {schoolNotice && <p role="status">{schoolNotice}</p>}
                 <button
                   type="button"
                   onClick={() => {

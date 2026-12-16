@@ -8,7 +8,7 @@ import { Loader2, Shield, ShieldCheck } from "lucide-react";
 import { Logo } from "@/components/ui/Logo";
 import { LoadingSessionOverlay } from "@/components/ui/LoadingSessionOverlay";
 import { AuthRoleSwitcher, type AuthRole } from "@/components/auth/AuthRoleSwitcher";
-import { safeAuthRedirect } from "@/lib/auth-redirect";
+import { safeAuthRedirect, portalDestination } from "@/lib/auth-redirect";
 import { useAuth } from "@/lib/auth-context";
 
 interface LoginViewProps {
@@ -52,11 +52,7 @@ function LoginForm({ initialRole }: LoginViewProps) {
   const [showSignupPrompt, setShowSignupPrompt] = useState(false);
 
   const handleSuccessfulAuth = (defaultRedirect: string) => {
-    if (redirectParam) {
-      router.push(redirectParam);
-    } else {
-      router.push(defaultRedirect || "/who-is-learning");
-    }
+    router.push(portalDestination(defaultRedirect, redirectParam));
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -71,7 +67,7 @@ function LoginForm({ initialRole }: LoginViewProps) {
     setShowSignupPrompt(false);
     setIsLoading(true);
 
-    const result = await login(email.trim(), password);
+    const result = await login(email.trim(), password, resolvedRole);
     setIsLoading(false);
 
     if (result.success) {
@@ -95,8 +91,8 @@ function LoginForm({ initialRole }: LoginViewProps) {
 
   const subtitle = isAdminRequested
     ? errorParam === "admin_required"
-      ? "Sign in with your ThinkOva super-admin account to access the recordings library."
-      : "Sign in with your ThinkOva administrator account to manage recordings and cohorts."
+      ? "Sign in with your ThinkOva super-admin account to access the admin dashboard."
+      : "Sign in with your ThinkOva administrator account to approve schools and manage recordings."
     : isTutorRequested
     ? "Tutors access cohort rosters, live classes, recordings, and lab schedules."
     : "Parents manage the account. Students pick their profile next.";
@@ -262,16 +258,14 @@ function LoginForm({ initialRole }: LoginViewProps) {
             </button>
           </form>
 
-          <p className="mt-8 text-center text-xs text-[#5A5F6B]">
-            New to Thinkova?{" "}
-            <Link href={signupHref} className="font-semibold text-[#FF6026] hover:underline">
-              {isAdminRequested
-                ? "Go to Admin sign up"
-                : isTutorRequested
-                ? "Register as a tutor"
-                : "Create a student account"}
-            </Link>
-          </p>
+          {!isAdminRequested && (
+            <p className="mt-8 text-center text-xs text-[#5A5F6B]">
+              New to ThinkOva?{" "}
+              <Link href={signupHref} className="font-semibold text-[#FF6026] hover:underline">
+                {isTutorRequested ? "Register as a tutor" : "Create a student account"}
+              </Link>
+            </p>
+          )}
         </div>
       </div>
     </div>

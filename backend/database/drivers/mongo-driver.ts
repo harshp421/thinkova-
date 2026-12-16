@@ -115,27 +115,29 @@ export class MongoDatabaseDriver implements IDatabaseDriver {
     this.isConnected = false;
   }
 
+  private lastProbe?: { ok: boolean; latencyMs: number; checkedAt: string };
+
   public async ping(): Promise<{ ok: boolean; latencyMs: number }> {
-    const start = Date.now();
+    const start = performance.now();
+    let ok = false;
     try {
-      await this.connect();
-      if (!this.db) return { ok: false, latencyMs: 0 };
-      await this.db.command({ ping: 1 });
-      return { ok: true, latencyMs: Date.now() - start };
-    } catch {
-      return { ok: false, latencyMs: Date.now() - start };
-    }
+      const db = await this.getDb();
+      ok = (await db.command({ ping: 1 }, { timeoutMS: 5000 })).ok === 1;
+    } catch { /* Report a failed probe without exposing connection details. */ }
+    const latencyMs = Math.round((performance.now() - start) * 10) / 10;
+    this.lastProbe = { ok, latencyMs, checkedAt: new Date().toISOString() };
+    return { ok, latencyMs };
   }
 
   public getStatus(): DatabaseDriverStatus {
     return {
       name: this.name,
       dialect: this.dialect,
-      connected: this.isConnected,
-      latencyMs: this.isConnected ? 2.5 : undefined,
+      connected: this.isConnected && this.lastProbe?.ok !== false,
+      latencyMs: this.lastProbe?.latencyMs,
       uriProtocol: this.connectionUri.startsWith("mongodb+srv://") ? "mongodb+srv://" : "mongodb://",
       isFallback: false,
-      lastChecked: new Date().toISOString(),
+      lastChecked: this.lastProbe?.checkedAt,
     };
   }
 

@@ -1,3 +1,5 @@
+import { adminDashboardDb } from "@backend/database/admin-dashboard";
+import { enrollmentOverview } from "./enrollment-overview";
 import { generatedSchoolIds, visibleSchool } from "@backend/lib/school-identity";
 import { globalCronEngine as scheduler } from "@backend/cron/engine";
 import { jobCatalog } from "@backend/cron/catalog";
@@ -11,13 +13,14 @@ import { database, DashboardError } from "./access";
 const resources = {
   "school-leads": ["schools", "school_leads", "id schoolName city name role phone email status schoolId delivery attempts createdAt"],
   "school-code-reviews": ["schools", "school_code_reviews", "id schoolUid status createdAt"],
-  schools: ["schools", "schools", "id schoolUid officialName city state board labCapacity partnerCommissionPct status createdAt"],
+  schools: ["schools", "schools", "id schoolUid officialName city state board labCapacity partnerCommissionPct coordinatorName coordinatorPhone coordinatorEmail status createdAt"],
   tutors: ["schools", "tutors", "id userId fullName email phone backgroundVerified status createdAt"],
   batches: ["schools", "batches", "id schoolId tutorId batchCode gradeLevels dayOfWeek startTime endTime startDate maxCapacity confirmedStudentsCount status"],
   assignments: ["schools", "batch_course_assignments", "id batchId courseId status"],
   courses: ["schools", "courses", "id title summary trackId minGrade maxGrade price priceFormatted twoPartsPriceFormatted firstPartFormatted secondPartFormatted status"],
   tracks: ["schools", "tracks", "id name status"],
-  requests: ["schools", "admin_requests", "id tutorId kind status startDate endDate reason course createdAt reviewedAt reviewedBy decisionNote"],
+  requests: ["admin", "admin_requests", "id tutorId kind status startDate endDate reason course createdAt reviewedAt reviewedBy decisionNote"],
+  workflows: ["admin", "workflow_events", "id actorUserId action targetId occurredAt revision"],
   audit: ["schools", "audit_events", "id actorUserId action targetId occurredAt revision"],
   students: ["commerce", "students", "id fullName currentGrade schoolUid section"],
   enrollments: ["commerce", "enrollments", "id cohortBatchId courseId studentId status enrolledAt paymentPlan installmentBalanceInPaise installment2Paid"],
@@ -46,15 +49,15 @@ export async function listResource(name: string, params: URLSearchParams, owner?
   const fields = columns.split(" ");
   const { limit, offset, cursor, ...filter } = paging.parse(Object.fromEntries(params));
   for (const key of Object.keys(filter)) {
-    if (!fields.includes(key) || !/^(id|schoolUid|status|kind|channel|paymentPlan|[a-zA-Z]+Id)$/.test(key)) {
+    if (!fields.includes(key) || !/^(id|schoolUid|status|action|kind|channel|paymentPlan|[a-zA-Z]+Id)$/.test(key)) {
       throw new DashboardError(400, "Unsupported filter.");
     }
   }
   if (filter.schoolUid) filter.schoolUid = filter.schoolUid.toUpperCase();
   if (owner) filter.tutorId = owner;
   const projection = Object.fromEntries(fields.map(field => [field, 1]));
-  return database(domain === "dashboard" ? "schools" : domain).withDatabase(async db => {
-    const source = domain === "dashboard" ? tutorDashboardDb(db) : db;
+  return database(domain === "commerce" ? "commerce" : "schools").withDatabase(async db => {
+    const source = domain === "dashboard" ? tutorDashboardDb(db) : domain === "admin" ? adminDashboardDb(db) : db;
     const query = name === "installments" ? { ...filter, ...pending } : name === "schools"
       ? { ...filter, ...visibleSchool } : name === "batches"
         ? { $and: [filter, { schoolId: { $nin: await generatedSchoolIds(db) } }] } : filter;
@@ -144,7 +147,7 @@ async function readOverview() {
         db.collection("schools").countDocuments({ status: "ACTIVE", ...visibleSchool }),
         db.collection("tutors").countDocuments({ status: "ACTIVE" }),
         db.collection("courses").countDocuments({ status: "ACTIVE" }),
-        db.collection("admin_requests").countDocuments({ status: "PENDING" }),
+        adminDashboardDb(db).collection("admin_requests").countDocuments({ status: "PENDING" }),
         tutorDashboardDb(db).collection("class_sessions").countDocuments({ status: "SCHEDULED", endsAt: { $gt: new Date() } }),
       ]);
       return { activeSchools, activeTutors, activeCourses, pendingRequests, scheduledClasses };
@@ -164,6 +167,7 @@ async function readOverview() {
 
 export async function dashboardData(name: string, params: URLSearchParams) {
   if (name === "dashboard" || name === "overview") return overview();
+  if (name === "enrollment-overview") return enrollmentOverview(params);
   if (name === "finance") return finance();
   if (name === "cron-logs") {
     const jobs = jobCatalog.map(({ id, name }) => ({

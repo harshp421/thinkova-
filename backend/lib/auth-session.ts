@@ -48,6 +48,7 @@ export interface AuthSessionPayload {
   fullName: string;
   phone?: string;
   role: "PARENT" | "TUTOR" | "SCHOOL_ADMIN" | "SUPER_ADMIN";
+  tutorProfileId?: string;
   sessionId: string;
   createdAt: number;
   expiresAt: number;
@@ -125,13 +126,35 @@ export function signedSessionClaims(token: string): AuthSessionPayload | null {
   return payload;
 }
 
-export async function verifySessionToken(token: string): Promise<AuthSessionPayload | null> {
+// Concurrent dashboard GETs may share the same outstanding database check.
+// Mutations always read independently. Never retain a completed authorization.
+const adminReads = new Map<string, Promise<AuthSessionPayload | null>>();
+
+export async function verifySessionToken(token: string, adminRead = false): Promise<AuthSessionPayload | null> {
   const payload = signedSessionClaims(token);
   if (!payload) return null;
+  if (!adminRead || payload.role !== "SUPER_ADMIN") return verifyAccount(payload);
+  const key = token.split(".")[2]!;
+  const active = adminReads.get(key);
+  if (active) return active;
+  const pending = verifyAccount(payload);
+  adminReads.set(key, pending);
+  try { return await pending; }
+  finally { adminReads.delete(key); }
+}
+
+async function verifyAccount(payload: AuthSessionPayload): Promise<AuthSessionPayload | null> {
   const session = await dbRouter.get<{ userId: string }>("sessions", payload.sessionId, "commerce");
   if (session?.userId !== payload.userId) return null;
   const account = await dbRouter.get<{ role: string; email: string }>("users", payload.userId, "commerce");
-  return account?.role === payload.role && account.email === payload.email ? payload : null;
+  if (!account || account.role !== payload.role || account.email !== payload.email) return null;
+  if (payload.role === "TUTOR" && payload.tutorProfileId) {
+    const [profile] = await dbRouter.find("tutors", {
+      id: payload.tutorProfileId, userId: payload.userId, status: "ACTIVE", backgroundVerified: true,
+    }, { limit: 1 }, "schools");
+    if (!profile) return null;
+  }
+  return Date.now() < payload.expiresAt ? payload : null;
 }
 
 /**
@@ -160,7 +183,7 @@ export async function getSessionFromRequest(
   }
 
   if (!token) return null;
-  return await verifySessionToken(token);
+  return await verifySessionToken(token, request?.method === "GET" && new URL(request.url).pathname.startsWith("/api/admin/"));
 }
 
 /**
