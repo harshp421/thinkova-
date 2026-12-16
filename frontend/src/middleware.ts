@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 
 export async function middleware(req: NextRequest) {
-  const admin = req.nextUrl.pathname.startsWith("/admin/");
+  const admin = req.nextUrl.pathname.split("/")[1] === "admin";
   const tutor = req.nextUrl.pathname.split("/")[1] === "tutor";
   const login = new URL("/login", req.url);
   login.searchParams.set("redirect", req.nextUrl.pathname + req.nextUrl.search);
@@ -26,7 +26,12 @@ export async function middleware(req: NextRequest) {
       return NextResponse.redirect(login);
     }
     if (tutor && role !== "TUTOR" && role !== "SUPER_ADMIN") {
-      return NextResponse.redirect(new URL("/who-is-learning?error=tutor_access_required", req.url));
+      login.searchParams.set("error", "tutor_only");
+      return NextResponse.redirect(login);
+    }
+    if (/^\/(tell-us-child|who-is-learning)(\/|$)/.test(req.nextUrl.pathname)) {
+      if (role === "SUPER_ADMIN") return NextResponse.redirect(new URL("/admin/schools", req.url));
+      if (role === "TUTOR") return NextResponse.redirect(new URL("/tutor", req.url));
     }
     return NextResponse.next();
   } catch {

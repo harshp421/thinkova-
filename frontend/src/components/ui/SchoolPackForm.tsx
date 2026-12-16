@@ -1,5 +1,7 @@
 "use client";
 
+import { submitSchoolRequest } from "@/lib/registration-client";
+
 import { useState } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -10,7 +12,7 @@ import { cn } from "@/lib/utils";
 
 type Status =
   | { state: "idle" }
-  | { state: "success" }
+  | { state: "success"; notice: string }
   | { state: "error"; message: string };
 
 const fields = [
@@ -33,26 +35,11 @@ export function SchoolPackForm() {
   async function onSubmit(values: SchoolPackInput) {
     setStatus({ state: "idle" });
     try {
-      const res = await fetch("/api/school-pack", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(values),
-      });
-      if (res.ok) {
-        setStatus({ state: "success" });
-        reset();
-        return;
-      }
-      const body = (await res.json().catch(() => ({}))) as { error?: string };
-      setStatus({
-        state: "error",
-        message:
-          res.status === 503
-            ? "Sending isn’t connected yet, so your request was not delivered. Please WhatsApp us instead."
-            : body.error ?? "Something went wrong. Please try again, or WhatsApp us.",
-      });
-    } catch {
-      setStatus({ state: "error", message: "We couldn’t reach the server. Check your connection and try again." });
+      const notice = await submitSchoolRequest(values);
+      setStatus({ state: "success", notice });
+      reset();
+    } catch (error) {
+      setStatus({ state: "error", message: error instanceof Error ? error.message : "Please retry your request." });
     }
   }
 
@@ -62,7 +49,7 @@ export function SchoolPackForm() {
         <CheckCircle2 aria-hidden className="size-8 text-brand-dark" />
         <h3 className="font-display text-2xl tracking-[-0.02em]">Thank you. We have your request.</h3>
         <p className="text-sm leading-relaxed text-muted">
-          We’ll send the school pack on WhatsApp within one working day.
+          {status.notice || "Our partnerships team will contact you."}
         </p>
         <button type="button" onClick={() => setStatus({ state: "idle" })} className="mt-2 text-sm font-semibold underline underline-offset-2">
           Send another request

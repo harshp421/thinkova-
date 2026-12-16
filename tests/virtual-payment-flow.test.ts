@@ -66,6 +66,19 @@ describe("Cashfree Live Payment & Automated Email Pipeline", () => {
     vi.restoreAllMocks();
   });
 
+  it.each([undefined, null, "", "6", 0, 6.5, 13, 9])("rejects missing or ineligible grade %s before payment", async grade => {
+    const request = new Request("https://example.test/api/cashfree/order", {
+      method: "POST", body: JSON.stringify({
+        grade, courseId: "robotics-starter", termsAccepted: true, schoolUid: "DPS-PUN-01",
+        studentName: "Test Student", parentName: "Parent", parentEmail: "parent@example.test", parentPhone: "9876543210",
+      }),
+    });
+    await authenticateParent(request);
+    const response = await createOrderHandler(request);
+    expect(response.status).toBe(422);
+    expect((await response.json()).code).toBe(grade === 9 ? "GRADE_INELIGIBLE" : "INVALID_GRADE");
+  });
+
   it.each([
     ["FULL", 5199],
     ["INSTALLMENTS", 3000],
@@ -82,7 +95,7 @@ describe("Cashfree Live Payment & Automated Email Pipeline", () => {
       method: "POST",
       body: JSON.stringify({
         courseId, paymentPlan, amountInRupees: amount,
-        termsAccepted: true,
+        termsAccepted: true, grade: 6,
         studentName: "Test Student", parentName: "Test Parent",
         parentEmail: "quote-parent@example.test", parentPhone: "9876543210", schoolUid: "DPS-PUN-01",
       }),
@@ -440,7 +453,7 @@ describe("Cashfree Live Payment & Automated Email Pipeline", () => {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        termsAccepted: true,
+        termsAccepted: true, grade: 6,
         studentName: "Unconfigured Test",
         parentName: "Test Parent",
         parentEmail: "test@example.com",

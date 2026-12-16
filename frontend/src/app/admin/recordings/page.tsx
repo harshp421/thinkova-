@@ -48,6 +48,7 @@ export default function PublishedRecordings() {
     };
   }, []);
   return <main className="mx-auto max-w-3xl space-y-5 p-8">
+    <a className="text-sm font-semibold underline" href="/admin/schools">School approvals</a>
     <h1 className="text-3xl font-bold">Published recordings</h1>
     <button onClick={refresh}>Refresh recordings</button>
     <p role="status">{message}</p>

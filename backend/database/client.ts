@@ -137,8 +137,17 @@ export class DynamicDatabaseManager {
     const isSchoolsConfigured = Boolean(process.env.SCHOOLS_DATABASE_URL);
     const isCommerceConfigured = Boolean(process.env.STUDENTS_COMMERCE_DATABASE_URL);
 
+    const probe = async (domain: DomainPartition, configured: boolean) => {
+      const driver = this.router.getDriverForDomain(domain);
+      if ((configured || process.env.NODE_ENV === "production") && driver.dialect !== "mongodb") return { ok: false, latencyMs: undefined };
+      return driver.ping().catch(() => ({ ok: false, latencyMs: undefined }));
+    };
+    const [schoolProbe, commerceProbe] = await Promise.all([
+      probe("schools", isSchoolsConfigured), probe("commerce", isCommerceConfigured),
+    ]);
     const count = (collection: string, domain: DomainPartition) =>
-      this.router.count(collection, undefined, domain).catch(() => 0);
+      (domain === "schools" ? schoolProbe.ok : commerceProbe.ok)
+        ? this.router.count(collection, undefined, domain).catch(() => null) : null;
     const [schools, batches, tutors, courses, tracks, users, students, orders, payments] =
       await Promise.all([
         count("schools", "schools"),
@@ -153,6 +162,15 @@ export class DynamicDatabaseManager {
       ]);
 
     const telemetry = this.router.getRouterTelemetry();
+    // Use the probes from this request, even when the pool survived a dev reload.
+    for (const [domain, result] of [["schools", schoolProbe], ["commerce", commerceProbe]] as const) {
+      const driver = telemetry.drivers[telemetry.activeDomainRoutes[domain]];
+      if (driver?.dialect === "mongodb") {
+        driver.latencyMs = result.latencyMs;
+        driver.connected = result.ok;
+        driver.lastChecked = telemetry.timestamp;
+      }
+    }
     const isSchoolsConnected = telemetry.drivers.schools_db?.connected;
     const isCommerceConnected = telemetry.drivers.commerce_db?.connected;
 
@@ -163,14 +181,16 @@ export class DynamicDatabaseManager {
       driverLabel = "MONGODB ATLAS (Partial Managed Connection)";
     }
 
+    if (!schoolProbe.ok || !commerceProbe.ok) driverLabel = "Database connection degraded";
+    const activeEntities = { schools, batches, tutors, courses, tracks, users, students, orders, payments };
     return {
-      status: "STABILIZED",
+      status: Object.values(activeEntities).includes(null) ? "DEGRADED" : "STABILIZED",
       architecture: "Pre-High Stable Database Router with Pre-Schema Normalization",
       schoolsDbConfigured: isSchoolsConfigured,
       commerceDbConfigured: isCommerceConfigured,
       activeDriver: driverLabel,
       telemetry,
-      activeEntities: { schools, batches, tutors, courses, tracks, users, students, orders, payments },
+      activeEntities,
     };
   }
 }

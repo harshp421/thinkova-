@@ -1,3 +1,12 @@
+import { adminDashboardDb } from "../backend/database/admin-dashboard";
+import { retrySignupEmail } from "../backend/notifications/signup-retry";
+import { graphMailer } from "../backend/notifications/graph-mailer";
+import { POST as signup } from "../backend/app/api/auth/signup/route";
+import { POST as signIn } from "../backend/app/api/auth/login/route";
+import { GET as account } from "../backend/app/api/auth/me/route";
+import { POST as addStudent } from "../backend/app/api/students/route";
+import { hashPassword } from "../backend/auth/crypto";
+import { portalDestination } from "../frontend/src/lib/auth-redirect";
 import { POST as triggerJob, GET as cronStatus } from "../backend/app/api/cron/route";
 import { globalCronEngine } from "../backend/cron/engine";
 import { proxy } from "../backend/middleware";
@@ -60,6 +69,7 @@ it.skipIf(!uri)("onboards a tutor, reviews requests once and reconciles payments
     expect((await read("finance")).netCollectedPaise).toBe(40000);
     expect((await read("payments")).items[0]).not.toHaveProperty("secret");
     const school = await (await write("schools", { officialName: "Pilot", city: "Pune", state: "MH", board: "CBSE", labCapacity: 20 })).json();
+    expect(school).toMatchObject({ ok: true, success: true, status: "success", code: "OK" });
     expect(school.schoolUid).toMatch(/^TH-/);
     const registration = { officialName: "Pilot", city: "Pune", state: "MH", board: "CBSE", labCapacity: 20, registrationKey: "pilot-1" };
     expect(await (await write("schools", registration)).json()).toEqual(school);
@@ -87,6 +97,15 @@ it.skipIf(!uri)("onboards a tutor, reviews requests once and reconciles payments
     expect(await (await videos(request(tutor))).json()).toMatchObject({ courseId: null, courses: [], weeklyPlan: [] });
     const proposal = await (await submit(request(tutor, "POST", { kind: "COURSE", course }))).json();
     const decide = () => write("requests", { id: proposal.id, status: "APPROVED", decisionNote: "Reviewed" }, "PATCH");
+    await driver.withDatabase(async db => {
+      const adminDb = adminDashboardDb(db);
+      expect(adminDb.databaseName).not.toBe(db.databaseName);
+      expect(await adminDb.collection("admin_requests").countDocuments({ id: proposal.id })).toBe(1);
+      await db.collection("tutors").updateOne({ id: linked.id }, { $set: { status: "INACTIVE" } });
+      expect((await decide()).status).toBe(409);
+      expect(await adminDb.collection("admin_requests").countDocuments({ id: proposal.id, status: "PENDING" })).toBe(1);
+      await db.collection("tutors").updateOne({ id: linked.id }, { $set: { status: "ACTIVE" } });
+    });
     const responses = await Promise.all([decide(), decide()]);
     expect(responses.map(r => r.status).sort()).toEqual([200, 409]);
     expect((await read("courses")).items[0].secondPartFormatted).toBe("₹2,999");
@@ -102,6 +121,13 @@ it.skipIf(!uri)("onboards a tutor, reviews requests once and reconciles payments
       await db.collection("students").insertOne({ id: "child", parentUserId: "family", fullName: "Learner" });
       await db.collection("enrollments").insertOne({ id: "e1", cohortBatchId: batch.id, courseId: "rover", status: "ENROLLED", studentId: "child" });
     });
+    const summary = (token: string) => GET(request(token, "GET", undefined, "?enrollmentId=e1"), context("enrollment-overview"));
+    expect((await summary(tutor)).status).toBe(403);
+    expect(await (await summary(admin)).json()).toMatchObject({ student: { id: "child" }, school: { id: school.id },
+      tutor: { id: linked.id }, course: { id: "rover" }, batch: { id: batch.id }, events: expect.any(Array) });
+    expect((await read("workflows")).items).toEqual(expect.arrayContaining([expect.objectContaining({
+      action: "REQUEST_APPROVED", targetId: proposal.id,
+    })]));
     expect((await read("schools")).items.map((row: { id: string }) => row.id)).toEqual([school.id]);
     expect((await read("batches")).items.map((row: { id: string }) => row.id)).toEqual([batch.id]);
     expect((await batches(request(tutor, "GET", undefined, "?batchId=old"))).status).toBe(404);
@@ -178,10 +204,16 @@ it.skipIf(!uri)("deduplicates concurrent callbacks, fails closed and prevents ch
     const admin = await login("registrar", "SUPER_ADMIN");
     const parent = await login("parent", "PARENT");
     expect((await GET(request(parent), context("school-leads"))).status).toBe(403);
+    const invalid = await POST(request(admin, "POST", {}), context("schools"));
+    expect(invalid.status).toBe(422);
+    expect(await invalid.json()).toMatchObject({ ok: false, success: false, status: "error", code: "VALIDATION_ERROR", issues: { city: expect.any(Array) } });
     const register = (city: string) => POST(request(admin, "POST", {
       officialName: "Pilot", city, state: "MH", board: "CBSE", labCapacity: 25, leadId,
     }), context("schools"));
     expect((await register("Delhi")).status).toBe(409);
+    expect(await driver.count("schools")).toBe(0);
+    expect(await driver.count("audit_events", { action: "SCHOOL_CREATED" })).toBe(0);
+    expect(await driver.count("school_registrations", { schoolUid: { $exists: true } })).toBe(0);
     const school = await (await register("Pune")).json();
     expect(school.schoolUid).toMatch(/^TH-/);
     expect(await driver.count("school_leads", { schoolId: school.id, status: "LINKED" })).toBe(1);
@@ -192,13 +224,19 @@ it.skipIf(!uri)("deduplicates concurrent callbacks, fails closed and prevents ch
     await driver.upsert("courses", { id: "ai-study-helper", price: 4499, status: "ACTIVE" });
     vi.spyOn(cashfreeClient, "isConfigured").mockReturnValue(true);
     const order = (schoolUid: string) => checkout(request(parent, "POST", {
-      schoolUid, parentEmail: "p@example.test", parentPhone: "9876543210", studentName: "Child",
+      schoolUid, grade: 6, parentEmail: "p@example.test", parentPhone: "9876543210", studentName: "Child",
       termsAccepted: true, courseId: "ai-study-helper",
     }));
     expect((await order("UNKNOWN")).status).toBe(422);
     expect((await order("unknown")).status).toBe(422);
     expect((await order(school.schoolUid)).status).toBe(409);
-    expect((await PATCH(request(admin, "PATCH", { id: school.id, status: "ACTIVE" }), context("schools"))).status).toBe(200);
+    const approve = (token: string) => PATCH(request(token, "PATCH", {
+      id: school.id, status: "ACTIVE", expectedStatus: "PENDING",
+    }), context("schools"));
+    expect((await approve(parent)).status).toBe(403);
+    const decisions = await Promise.all([approve(admin), approve(admin)]);
+    expect(decisions.map(result => result.status).sort()).toEqual([200, 409]);
+    expect(await driver.count("audit_events", { targetId: school.id, action: "SCHOOLS_ACTIVE" })).toBe(1);
     expect((await order(school.schoolUid)).status).toBe(409);
     expect(await driver.count("school_code_reviews")).toBe(1);
     expect(await driver.count("schools")).toBe(1);
@@ -276,3 +314,177 @@ it("checks the live session in the admin handler even after a valid middleware s
     expect(lookup).toHaveBeenCalledTimes(1);
   } finally { lookup.mockRestore(); }
 });
+
+it.skipIf(!uri)("returns 503 during Mongo disconnect and retries the same lead once after recovery", async () => {
+  const port = uri?.match(/^mongodb:\/\/127\.0\.0\.1:(\d+)\/thinkova_class_test\?directConnection=true$/)?.[1];
+  if (!port) throw Error("Disposable Mongo required.");
+  const { createServer, createConnection } = await import("node:net");
+  const connections = new Set<import("node:net").Socket>();
+  let offline = false;
+  const proxy = createServer(client => {
+    if (offline) return client.destroy();
+    const upstream = createConnection(Number(port), "127.0.0.1");
+    connections.add(client);
+    client.on("error", () => client.destroy()).on("close", () => {
+      connections.delete(client);
+      upstream.destroy();
+    });
+    upstream.on("error", () => upstream.destroy()).on("close", () => client.destroy());
+    client.pipe(upstream).pipe(client);
+  });
+  await new Promise<void>((resolve, reject) => {
+    proxy.once("error", reject);
+    proxy.listen(0, "127.0.0.1", resolve);
+  });
+  const address = proxy.address();
+  if (!address || typeof address === "string") throw Error("Missing test port");
+  const driver = new MongoDatabaseDriver('mongodb://127.0.0.1:' + address.port + '/registry_recovery?directConnection=true');
+  dbRouter.registerDriver("registry-recovery", driver);
+  dbRouter.setDomainRoute("schools", "registry-recovery");
+  vi.stubEnv("SCHOOL_PACK_WEBHOOK_URL", "");
+  const send = vi.spyOn(defaultDispatcher, "sendEmail").mockResolvedValue({ status: "SENT" } as never);
+  const submit = () => callback(new Request("https://example.test/api/school-pack", {
+    method: "POST", headers: { "Idempotency-Key": "recovery" },
+    body: JSON.stringify({ schoolName: "Recovery School", city: "Pune", name: "Test Teacher", phone: "9876543210" }),
+  }));
+  try {
+    expect((await driver.ping()).ok).toBe(true);
+    offline = true;
+    for (const client of connections) client.destroy();
+    const unavailable = await submit();
+    expect(unavailable.status).toBe(503);
+    expect(await unavailable.json()).toMatchObject({ ok: false, status: "error", code: "SERVICE_UNAVAILABLE" });
+    expect(send).not.toHaveBeenCalled();
+    offline = false;
+    expect((await driver.ping()).ok).toBe(true);
+    expect(await driver.count("school_registrations")).toBe(0);
+    const saved = await submit();
+    expect(saved.status).toBe(200);
+    expect(await (await submit()).json()).toMatchObject({ duplicate: true, leadId: (await saved.json()).leadId });
+    expect(await driver.count("school_leads")).toBe(1);
+    expect(send).toHaveBeenCalledTimes(1);
+  } finally {
+    offline = false;
+    vi.restoreAllMocks();
+    vi.unstubAllEnvs();
+    dbRouter.setDomainRoute("schools", "memory");
+    await driver.disconnect();
+    for (const client of connections) client.destroy();
+    proxy.close();
+  }
+}, 45000);
+
+it("rejects self-assigned admin roles and separates dashboard redirects", async () => {
+  for (const role of ["admin", "SUPER_ADMIN", "SCHOOL_ADMIN"]) {
+    expect((await signup(request("", "POST", { role }))).status).toBe(403);
+  }
+  expect(portalDestination("/tutor", "/tell-us-child")).toBe("/tutor");
+  expect(portalDestination("/tutor-pending", "/tutor")).toBe("/tutor-pending");
+  expect(portalDestination("/admin/schools", "/tell-us-child")).toBe("/admin/schools");
+  expect(portalDestination("/admin/schools", "/admin/recordings")).toBe("/admin/recordings");
+  expect(portalDestination("/who-is-learning", "/tutor")).toBe("/who-is-learning");
+});
+
+it.skipIf(!uri)("keeps tutor applications inactive across databases until admin verification", async () => {
+  if (!uri?.match(/^mongodb:\/\/127\.0\.0\.1:\d+\/thinkova_class_test\?directConnection=true$/)) throw Error("Local Mongo required.");
+  const schools = new MongoDatabaseDriver(uri.replace("thinkova_class_test", "signup_schools"));
+  const commerce = new MongoDatabaseDriver(uri.replace("thinkova_class_test", "signup_commerce"));
+  dbRouter.registerDriver("signup-schools", schools);
+  dbRouter.registerDriver("signup-commerce", commerce);
+  dbRouter.setDomainRoute("schools", "signup-schools");
+  dbRouter.setDomainRoute("commerce", "signup-commerce");
+  const mail = vi.spyOn(defaultDispatcher, "sendEmail").mockResolvedValue({ status: "SENT" } as never);
+  const wa = vi.spyOn(defaultDispatcher, "sendWhatsApp").mockResolvedValue({ status: "SENT" } as never);
+  const payload = { fullName: "Tutor Example", phone: "9876543210", email: "teach@example.test",
+    password: "fixture-only-password", role: "tutor", whatsappUpdates: true };
+  const enter = (portal: string) => signIn(request("", "POST", { identifier: payload.email, password: payload.password, portal }));
+  try {
+    const result = await signup(request("", "POST", payload));
+    expect(result.status).toBe(201);
+    expect(result.headers.get("set-cookie")).toBeNull();
+    expect(await result.json()).toMatchObject({ redirectTo: "/tutor-pending", pendingApproval: true });
+    const user = await commerce.withDatabase(db => db.collection("users").findOne({ email: payload.email }));
+    expect(user?.role).toBe("TUTOR");
+    const profile = await schools.withDatabase(db => db.collection("tutors").findOne({ userId: user?.id }));
+    expect(profile).toMatchObject({ status: "INACTIVE", backgroundVerified: false, email: payload.email });
+    expect(profile).not.toHaveProperty("passwordHash");
+    expect(await commerce.count("students")).toBe(0);
+    expect((await signup(request("", "POST", payload))).status).toBe(409);
+    expect(mail).toHaveBeenCalledTimes(1);
+    expect(wa).toHaveBeenCalledTimes(1);
+    expect(wa.mock.calls[0]?.[0].templateName).toBe("tutor_application_received");
+    expect(JSON.stringify([mail.mock.calls, wa.mock.calls])).not.toMatch(/child|parent/i);
+    expect((await enter("tutor")).status).toBe(403);
+    const admin = await login("registrar", "SUPER_ADMIN");
+    await commerce.update("users", "registrar", { passwordHash: hashPassword(payload.password) });
+    const adminLogin = await signIn(request("", "POST", { identifier: "registrar@example.test", password: payload.password }));
+    expect((await adminLogin.json()).redirectTo).toBe("/admin/schools");
+    const approve = (token: string) => PATCH(request(token, "PATCH", { id: profile?.id, expectedStatus: "INACTIVE",
+      status: "ACTIVE", backgroundVerified: true }), context("tutors"));
+    expect((await approve(await login("family", "PARENT"))).status).toBe(403);
+    expect((await approve(admin)).status).toBe(200);
+    expect((await approve(admin)).status).toBe(409);
+    expect((await enter("admin")).status).toBe(403);
+    expect((await enter("student")).status).toBe(403);
+    const approved = await enter("tutor");
+    expect((await approved.json()).redirectTo).toBe("/tutor");
+    const token = approved.headers.get("set-cookie")!.split(";")[0]!.split("=")[1]!;
+    expect((await account(request(token))).status).toBe(200);
+    expect((await batches(request(token))).status).toBe(200);
+    expect((await addStudent(request(token, "POST", { fullName: "Child", currentGrade: 6 }))).status).toBe(403);
+    expect((await checkout(request(token, "POST", {}))).status).toBe(403);
+    expect((await dashboard(request(token))).status).toBe(403);
+    expect(await commerce.count("students")).toBe(0);
+    const another = { ...payload, email: "another@example.test", phone: "9876543211", whatsappUpdates: false };
+    expect((await signup(request("", "POST", another))).status).toBe(201);
+    expect(wa).toHaveBeenCalledTimes(1);
+    expect(await schools.count("tutors")).toBe(2);
+    expect((await PATCH(request(admin, "PATCH", { id: profile?.id, status: "INACTIVE", backgroundVerified: false }),
+      context("tutors"))).status).toBe(200);
+    expect((await account(request(token))).status).toBe(401);
+    expect((await enter("tutor")).status).toBe(403);
+  } finally {
+    vi.restoreAllMocks();
+    dbRouter.setDomainRoute("schools", "memory");
+    dbRouter.setDomainRoute("commerce", "memory");
+    await Promise.all([schools.disconnect(), commerce.disconnect()]);
+  }
+}, 60000);
+
+it.skipIf(!uri)("claims a rejected signup email once and holds uncertain sends for review", async () => {
+  if (!uri?.startsWith("mongodb://127.0.0.1:")) throw Error("Local Mongo required.");
+  const driver = new MongoDatabaseDriver(uri.replace("thinkova_class_test", "retry_commerce"));
+  dbRouter.registerDriver("retry-commerce", driver);
+  dbRouter.setDomainRoute("commerce", "retry-commerce");
+  vi.stubEnv("ENABLE_EMAIL_FAILOVER", "false");
+  vi.spyOn(graphMailer, "isConfigured").mockReturnValue(true);
+  const reject = { code: "MailboxNotEnabledForRESTAPI" };
+  const send = vi.spyOn(graphMailer, "sendEmail").mockRejectedValueOnce(reject)
+    .mockResolvedValueOnce({ sentAt: new Date(), messageId: "test" } as never)
+    .mockRejectedValueOnce(reject).mockRejectedValue(new Error("lost ack"));
+  try {
+    await driver.withDatabase(async db => {
+      const email = "signup@example.test";
+      await db.collection("users").insertOne({ id: "u1", role: "TUTOR", email });
+      const dispatch = () => defaultDispatcher.sendEmail({ to: email, subject: "Test", text: "Hello", html: "<p>Hello</p>",
+        metadata: { event: "TUTOR_APPLICATION", userId: "u1" } });
+      const first = await dispatch();
+      const later = new Date(Date.now() + 600_000);
+      await retrySignupEmail(db);
+      expect(send).toHaveBeenCalledTimes(1);
+      await Promise.all(Array.from({ length: 12 }, () => retrySignupEmail(db, later)));
+      expect(send).toHaveBeenCalledTimes(2);
+      expect(await db.collection("notifications").findOne({ id: first.id })).toMatchObject({ status: "SENT", retryAttempts: 1 });
+      const second = await dispatch();
+      await retrySignupEmail(db, later);
+      await retrySignupEmail(db, later);
+      expect(send).toHaveBeenCalledTimes(4);
+      expect(await db.collection("notifications").findOne({ id: second.id })).toMatchObject({ status: "FAILED", retryOutcome: "REVIEW" });
+    });
+  } finally {
+    vi.restoreAllMocks();
+    vi.unstubAllEnvs();
+    dbRouter.setDomainRoute("commerce", "memory");
+    await driver.disconnect();
+  }
+}, 30000);

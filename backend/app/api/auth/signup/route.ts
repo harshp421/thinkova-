@@ -1,12 +1,27 @@
+import { authFailure } from "@backend/lib/auth-failure";
 import { NextRequest, NextResponse } from "next/server";
 import { dbManager } from "@backend/database/client";
 import { notificationDispatcher } from "@backend/notifications/dispatcher";
 import { createSessionToken, setSessionCookie } from "@backend/lib/auth-session";
+import { registerTutor } from "@backend/lib/tutor-registration";
+import { DashboardError } from "@backend/admin/access";
 import { hashPassword } from "@backend/auth/crypto";
 
 export async function POST(req: NextRequest) {
   try {
-    const body = await req.json();
+    const body = await req.json().catch(() => null);
+    if (!body || typeof body !== "object" || Array.isArray(body)) {
+      return NextResponse.json({ error: "Invalid signup request." }, { status: 400 });
+    }
+    // Older parent clients omitted role. Never infer staff privileges from a redirect.
+    const requested = body.role === undefined ? "student" : String(body.role).trim().toLowerCase();
+    if (["admin", "super_admin", "school_admin"].includes(requested)) {
+      return NextResponse.json({ error: "Administrator accounts are provisioned internally." }, { status: 403 });
+    }
+    if (!["student", "parent", "tutor"].includes(requested)) {
+      return NextResponse.json({ error: "Invalid account type." }, { status: 400 });
+    }
+    const isTutor = requested === "tutor";
     const fullName = String(body.fullName || "").trim();
     const email = String(body.email || "").toLowerCase().trim();
     const phone = String(body.phone || "").trim();
@@ -25,35 +40,31 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Please enter a valid 10-digit mobile number." }, { status: 400 });
     }
 
-    if (password && password.length < 6) {
+    if ((isTutor || password) && password.length < 6) {
       return NextResponse.json({ error: "Password must be at least 6 characters." }, { status: 400 });
     }
 
-    // 1. Check if user with this email already exists
-    const existingEmail = await dbManager.commerce.getUserByEmail(email);
-    if (existingEmail) {
-      return NextResponse.json(
-        { error: "An account with this email already exists. Please log in instead." },
-        { status: 409 }
-      );
-    }
-
-    // 2. Check if user with this mobile number already exists (prevent MongoDB E11000 duplicate key)
     const cleanPhone = phone.replace(/\D/g, "");
     const phone10 = cleanPhone.length === 12 && cleanPhone.startsWith("91") ? cleanPhone.slice(2) : cleanPhone;
-    const phone12 = cleanPhone.length === 10 ? `91${cleanPhone}` : cleanPhone;
-    const existingPhone =
-      (await dbManager.commerce.getUserByPhone(cleanPhone)) ||
-      (await dbManager.commerce.getUserByPhone(phone10)) ||
-      (await dbManager.commerce.getUserByPhone(phone12));
-
-    if (existingPhone) {
-      return NextResponse.json(
-        { error: "An account with this mobile number already exists. Please log in instead or use another number." },
-        { status: 409 }
-      );
+    // A failed lookup must never be treated as an available email or phone.
+    try {
+      if (await dbManager.commerce.getUserByEmail(email)) {
+        return NextResponse.json(
+          { error: "An account with this email already exists. Please log in instead." }, { status: 409 }
+        );
+      }
+      const phone12 = cleanPhone.length === 10 ? `91${cleanPhone}` : cleanPhone;
+      for (const candidate of new Set([cleanPhone, phone10, phone12])) {
+        if (await dbManager.commerce.getUserByPhone(candidate)) {
+          return NextResponse.json(
+            { error: "An account with this mobile number already exists. Please log in instead or use another number." },
+            { status: 409 }
+          );
+        }
+      }
+    } catch {
+      return NextResponse.json({ error: "Account lookup unavailable. Please retry." }, { status: 503 });
     }
-
     const userId = `usr_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
     const username = (fullName.split(" ")[0] || "parent").toLowerCase() + Math.floor(Math.random() * 899 + 100);
     const passwordHash = password ? hashPassword(password) : undefined;
@@ -63,13 +74,38 @@ export async function POST(req: NextRequest) {
       username,
       email,
       phone,
-      role: "PARENT" as const,
-      isPhoneVerified: true,
-      isEmailVerified: true,
+      role: isTutor ? "TUTOR" as const : "PARENT" as const,
+      isPhoneVerified: !isTutor,
+      isEmailVerified: !isTutor,
       consentTimestamp: new Date(),
       createdAt: new Date(),
       passwordHash,
     };
+
+    if (isTutor) {
+      try {
+        await registerTutor({ ...user, phone: phone10 });
+      } catch (error) {
+        if (error instanceof DashboardError && error.status === 409) {
+          return NextResponse.json({ error: error.message }, { status: 409 });
+        }
+        if (error instanceof Error && "code" in error && error.code === 11000) {
+          return NextResponse.json({ error: "This tutor account already exists." }, { status: 409 });
+        }
+        return NextResponse.json({ error: "Tutor registration is unavailable. Please retry." }, { status: 503 });
+      }
+      const message = "We received your ThinkOva tutor application. An administrator will verify your profile before you can sign in to the tutor dashboard.";
+      const metadata = { userId, event: "TUTOR_APPLICATION" };
+      const notices: Promise<unknown>[] = [notificationDispatcher.sendEmail({
+        to: email, subject: "ThinkOva tutor application received", text: message, html: `<p>${message}</p>`, metadata,
+      })];
+      if (body.whatsappUpdates === true) notices.push(notificationDispatcher.sendWhatsApp({
+        to: phone, templateName: "tutor_application_received", fallbackText: message, metadata,
+      }));
+      await Promise.allSettled(notices);
+      // Pending applicants get neither a staff session nor access to parent onboarding.
+      return NextResponse.json({ success: true, pendingApproval: true, redirectTo: "/tutor-pending" }, { status: 201 });
+    }
 
     // Save to dynamic database layer
     await dbManager.commerce.upsertUser(user);
@@ -146,6 +182,6 @@ export async function POST(req: NextRequest) {
         { status: 409 }
       );
     }
-    return NextResponse.json({ error: message }, { status: 500 });
+    return authFailure(err);
   }
 }

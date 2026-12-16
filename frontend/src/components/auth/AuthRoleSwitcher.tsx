@@ -47,7 +47,7 @@ export function AuthRoleSwitcher({
 
   const buildHref = (mode: AuthMode, role: AuthRole) => {
     const base = `/${mode}-${role}`;
-    if (!redirectParam) return base;
+    if (!redirectParam || (activeRole && activeRole !== role)) return base;
     const key = mode === "signup" ? "redirectTo" : "redirect";
     return `${base}?${key}=${encodeURIComponent(redirectParam)}`;
   };
@@ -104,7 +104,7 @@ export function AuthRoleSwitcher({
           }`}
         >
           <div className="flex flex-col gap-0.5">
-            {ROLES.map((role) => {
+            {ROLES.filter(role => openMenu !== "signup" || role.id !== "admin").map((role) => {
               const isSelected = activeMode === openMenu && activeRole === role.id;
               return (
                 <Link

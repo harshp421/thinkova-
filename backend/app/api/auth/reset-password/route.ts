@@ -1,3 +1,4 @@
+import { authFailure } from "@backend/lib/auth-failure";
 import { dbRouter } from "@backend/database/router/db-router";
 import { NextRequest, NextResponse } from "next/server";
 import { dbManager } from "@backend/database/client";
@@ -55,7 +56,7 @@ export async function POST(req: NextRequest) {
       await notificationDispatcher.sendEmail({
         to: user.email,
         subject: "Your ThinkOva password was updated",
-        text: `Hello ${user.fullName || "ThinkOva Parent"},\n\nYour ThinkOva password was successfully updated. You can now log into your parent portal.\n\nWarm regards,\nThe ThinkOva Team`,
+        text: `Hello ${user.fullName || "ThinkOva user"},\n\nYour ThinkOva password was successfully updated. You can now sign in to your ThinkOva account.\n\nWarm regards,\nThe ThinkOva Team`,
         html: `
           <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 600px; margin: 0 auto; padding: 24px; color: #0B0C0F; background: #F8F7F4; border-radius: 16px;">
             <div style="background: #0B0C0F; padding: 20px 24px; border-radius: 12px; margin-bottom: 24px; text-align: left;">
@@ -96,7 +97,6 @@ export async function POST(req: NextRequest) {
       message: "Your password has been reset successfully. You can now log in.",
     });
   } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : "Internal server error";
-    return NextResponse.json({ error: message }, { status: 500 });
+    return authFailure(err);
   }
 }

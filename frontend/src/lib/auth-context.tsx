@@ -37,8 +37,8 @@ interface AuthContextType {
   students: StudentProfile[];
   activeStudent: StudentProfile | null;
   isLoading: boolean;
-  login: (identifier: string, password?: string) => Promise<{ success: boolean; redirectTo: string; error?: string }>;
-  signup: (payload: { fullName: string; email: string; phone: string; password?: string; whatsappUpdates?: boolean }) => Promise<{ success: boolean; redirectTo: string; error?: string }>;
+  login: (identifier: string, password?: string, portal?: "student" | "tutor" | "admin") => Promise<{ success: boolean; redirectTo: string; error?: string }>;
+  signup: (payload: { fullName: string; email: string; phone: string; role: "student" | "tutor"; password?: string; whatsappUpdates?: boolean }) => Promise<{ success: boolean; redirectTo: string; error?: string }>;
   logout: () => Promise<void>;
   addStudent: (studentData: { fullName: string; currentGrade: number; schoolName: string; preferredTrack?: string; priorExperience?: string }) => Promise<{ success: boolean; student?: StudentProfile; recommendedEnrollUrl?: string; error?: string }>;
   setActiveStudent: (student: StudentProfile | null) => void;
@@ -129,14 +129,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   };
 
-  const login = async (identifier: string, password?: string) => {
+  const login = async (identifier: string, password?: string, portal?: "student" | "tutor" | "admin") => {
     initialRequest.current?.abort();
     setIsLoading(true);
     try {
       const res = await fetch("/api/auth/login", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ identifier, password }),
+        body: JSON.stringify({ identifier, password, portal }),
       });
       const data = await res.json();
       if (!res.ok) {
@@ -146,7 +146,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setUser(data.user);
       setStudents(data.students || []);
       setActiveStudentState(data.students?.[0] || null);
-      return { success: true, redirectTo: data.redirectTo || "/who-is-learning" };
+      const home = data.user.role === "TUTOR" ? "/tutor" : data.user.role === "SUPER_ADMIN" ? "/admin/schools" : "/who-is-learning";
+      return { success: true, redirectTo: data.redirectTo || home };
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : "Network error";
       return { success: false, redirectTo: "", error: msg };
@@ -155,7 +156,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   };
 
-  const signup = async (payload: { fullName: string; email: string; phone: string; password?: string; whatsappUpdates?: boolean }) => {
+  const signup = async (payload: { fullName: string; email: string; phone: string; role: "student" | "tutor"; password?: string; whatsappUpdates?: boolean }) => {
     initialRequest.current?.abort();
     setIsLoading(true);
     try {
@@ -168,11 +169,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       if (!res.ok) {
         return { success: false, redirectTo: "", error: data.error || "Signup failed" };
       }
+      if (data.pendingApproval) return { success: true, redirectTo: "/tutor-pending" };
+      if (!data.user || !data.redirectTo) return { success: false, redirectTo: "", error: "Could not confirm signup." };
       localStorage.setItem("thinkova_session_change", crypto.randomUUID());
       setUser(data.user);
       setStudents([]);
       setActiveStudentState(null);
-      return { success: true, redirectTo: data.redirectTo || "/tell-us-child" };
+      return { success: true, redirectTo: data.redirectTo };
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : "Network error";
       return { success: false, redirectTo: "", error: msg };

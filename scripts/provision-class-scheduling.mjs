@@ -76,23 +76,80 @@ async function main() {
     }
     await Promise.all([schools.command({ ping: 1 }), commerce.command({ ping: 1 })]);
     if (values["admin-indexes-only"]) {
+      const admin = schoolsClient.db("thinkova_admin");
       const targets = [
         [commerce, "tutor_questions", { batchId: 1, courseId: 1, createdAt: -1 }],
         [commerce, "tutor_questions", { id: 1 }, { unique: true }],
         [commerce, "course_progress", { studentId: 1, _id: -1 }],
         [dashboard, "class_sessions", { batchId: 1, tutorId: 1, status: 1, startsAt: 1 }],
-        [schools, "schools", { schoolUid: 1 }],
+        [schools, "schools", { schoolUid: 1 }, { unique: true }],
         [schools, "schools", { id: 1 }],
         [schools, "school_leads", { status: 1, _id: -1 }],
         [schools, "school_code_reviews", { status: 1, _id: -1 }],
         [schools, "batches", { schoolId: 1, gradeLevels: 1, status: 1 }],
         [schools, "video_uploads", { status: 1, storage: 1, completedAt: -1 }],
         [schools, "schools", { officialName: 1, city: 1, state: 1, board: 1 }, { collation: { locale: "en", strength: 2 } }],
+
+        [admin, "admin_requests", { id: 1 }, { unique: true }],
+        [admin, "admin_requests", { status: 1, _id: -1 }],
+        [admin, "admin_requests", { tutorId: 1, _id: -1 }],
+        [admin, "workflow_events", { id: 1 }, { unique: true }],
+        [admin, "workflow_events", { targetId: 1, _id: -1 }],
+        [admin, "workflow_events", { action: 1, _id: -1 }],
+        [admin, "workflow_events", { actorUserId: 1, _id: -1 }],
+        [schools, "tutors", { status: 1, _id: -1 }],
+        [schools, "tutors", { id: 1 }],
+        [schools, "batches", { id: 1 }],
+        [schools, "courses", { id: 1 }],
+        [dashboard, "class_sessions", { batchId: 1, courseId: 1, status: 1, startsAt: 1 }],
+        [dashboard, "class_sessions", { batchId: 1, courseId: 1, startsAt: -1 }],
+        [dashboard, "class_recording_events", { classId: 1, createdAt: -1, _id: -1 }],
+        [dashboard, "class_attendance", { studentId: 1, batchId: 1, courseId: 1, classId: 1 }],
+        [dashboard, "tutor_recording_publications", { courseId: 1, batchId: 1, publishedAt: -1 }],
+        [commerce, "users", { id: 1 }],
+        [commerce, "sessions", { id: 1 }],
+        [commerce, "students", { id: 1 }],
+        [commerce, "enrollments", { id: 1 }],
+        [commerce, "enrollments", { status: 1, paymentPlan: 1, _id: -1, installment2Paid: 1 }],
+        [commerce, "orders", { enrollmentId: 1, _id: -1 }],
+        [commerce, "orders", { status: 1, expiresAt: 1 }],
+        [commerce, "payments", { status: 1, amountInPaise: 1 }],
+        [commerce, "refunds", { enrollmentId: 1, _id: -1 }],
+        [commerce, "refunds", { status: 1, amountInPaise: 1 }],
+        [commerce, "assessments", { studentId: 1, courseId: 1, cohortBatchId: 1 }],
       ];
-      for (const [db, collection, key, options] of targets) {
-        console.log(values.apply ? "Ensuring" : "Planned", db.databaseName, collection, key);
-        if (values.apply) await db.collection(collection).createIndex(key, options);
+      // The existing schools client owns the admin transaction session.
+      const existing = new Map();
+      for (const [db, collection, key, spec] of targets) {
+        const name = db.databaseName + "." + collection;
+        if (!existing.has(name)) existing.set(name, await db.collection(collection).indexes()
+          .catch(err => { if (err.code === 26) return []; throw err; }));
+        const matching = indexes => indexes.some(i => !i.hidden && !i.partialFilterExpression && !i.sparse &&
+          JSON.stringify(i.key) === JSON.stringify(key) && (!spec?.unique || i.unique)
+          && (spec?.collation ? i.collation?.locale === "en" && i.collation.strength === 2 : !i.collation));
+        if (matching(existing.get(name))) continue;
+        console.log(values.apply ? "Creating" : "Missing", name, JSON.stringify(key));
+        if (values.apply) {
+          await db.collection(collection).createIndex(key, spec);
+          const current = await db.collection(collection).indexes();
+          if (!matching(current)) throw new Error("Unverified index on " + name);
+          existing.set(name, current);
+        }
       }
+      if (values.apply) {
+        for (const [from, to] of [["admin_requests", "admin_requests"], ["audit_events", "workflow_events"]]) {
+          const source = schools.collection(from);
+          const dest = admin.collection(to);
+          const projection = from === "audit_events"
+            ? { id: 1, actorUserId: 1, action: 1, targetId: 1, occurredAt: 1, revision: 1 } : undefined;
+          for await (const row of source.find({}, { projection })) {
+            if (!row.id) throw new Error("Missing source id in " + from);
+            await dest.updateOne({ id: row.id }, { $setOnInsert: row }, { upsert: true });
+          }
+          console.log("Admin records", to, await dest.countDocuments());
+        }
+      }
+      console.log("Index targets checked", targets.length);
       return;
     }
     if (values["dashboard-only"]) {

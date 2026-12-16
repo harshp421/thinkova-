@@ -1,8 +1,8 @@
 import { createTestSession } from "./fixtures";
 import { POST as logout } from "../backend/app/api/auth/logout/route";
-import { describe, it, expect, beforeEach } from "vitest";
-import { dbManager } from "../backend/database/client";
-import { createSessionToken, verifySessionToken } from "../backend/lib/auth-session";
+import { describe, it, expect, beforeEach, vi } from "vitest";
+import { dbRouter, dbManager } from "../backend/database/client";
+import { createSessionToken, getSessionFromRequest, verifySessionToken } from "../backend/lib/auth-session";
 import { notificationDispatcher } from "../backend/notifications/dispatcher";
 
 describe("Parent Auth & Student Profiles Flow", () => {
@@ -31,6 +31,21 @@ describe("Parent Auth & Student Profiles Flow", () => {
     expect(verified?.userId).toBe("usr_test_123");
     expect(verified?.email).toBe("parent@example.com");
     expect(verified?.fullName).toBe("Anita Desai");
+  });
+
+  it("shares only in-flight admin reads and checks logout on the next request", async () => {
+    const token = await createTestSession({ userId: "concurrent-admin", email: "admin@example.test",
+      username: "admin", fullName: "Admin", role: "SUPER_ADMIN" });
+    const headers = { authorization: "Bearer " + token };
+    const read = () => getSessionFromRequest(new Request("https://example.test/api/admin/enrollment-overview", { headers }));
+    const get = vi.spyOn(dbRouter, "get");
+    try {
+      const results = await Promise.all(Array.from({ length: 12 }, read));
+      expect(results.every(item => item?.userId === "concurrent-admin")).toBe(true);
+      expect(get.mock.calls.filter(([name]) => name === "sessions")).toHaveLength(1);
+      await logout(new Request("https://example.test/api/auth/logout", { method: "POST", headers }));
+      expect(await read()).toBeNull();
+    } finally { get.mockRestore(); }
   });
 
   it("revokes the server session on logout", async () => {

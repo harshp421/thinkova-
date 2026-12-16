@@ -1,4 +1,5 @@
 "use client";
+import { readEnrollmentPlan } from "@/lib/enrollment-plan";
 
 import { useState, useEffect } from "react";
 import Image from "next/image";
@@ -26,7 +27,7 @@ export default function TellUsChildPage() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const checkoutCourse = searchParams.get("courseId");
-  const checkoutPlan = searchParams.get("plan");
+  const checkoutPlan = readEnrollmentPlan(searchParams) ?? "full";
   const isAddingSibling =
     searchParams.get("sibling") === "true" ||
     searchParams.get("addSibling") === "true" ||
@@ -36,7 +37,7 @@ export default function TellUsChildPage() {
 
   const [fullName, setFullName] = useState("");
   const [schoolName, setSchoolName] = useState("");
-  const [selectedGrade, setSelectedGrade] = useState<number>(6);
+  const [selectedGrade, setSelectedGrade] = useState<number | null>(null);
   const [selectedTopics, setSelectedTopics] = useState<string[]>(["robotics", "ai"]);
   const [agreedToSafety, setAgreedToSafety] = useState(true);
   const [isLoading, setIsLoading] = useState(false);
@@ -51,7 +52,7 @@ export default function TellUsChildPage() {
         router.replace("/signup?redirectTo=/tell-us-child");
       } else if ((students.length > 0 || activeStudent) && !isAddingSibling) {
         if (checkoutCourse) {
-          router.replace(`/checkout?${new URLSearchParams({ courseId: checkoutCourse, plan: checkoutPlan || "full" })}`);
+          router.replace(`/checkout?${new URLSearchParams({ courseId: checkoutCourse, enrolPlan: checkoutPlan })}`);
         } else {
           router.replace("/who-is-learning");
         }
@@ -73,6 +74,10 @@ export default function TellUsChildPage() {
     e.preventDefault();
     if (!fullName.trim()) {
       setErrorMessage("Please enter child's name.");
+      return;
+    }
+    if (selectedGrade === null) {
+      setErrorMessage("Please select your child's grade.");
       return;
     }
     if (!agreedToSafety) {
@@ -97,7 +102,7 @@ export default function TellUsChildPage() {
     if (result.success && result.student) {
       if (checkoutCourse) {
         const selection = new URLSearchParams({
-          courseId: checkoutCourse, plan: checkoutPlan || "full", studentId: result.student.id,
+          courseId: checkoutCourse, enrolPlan: checkoutPlan, studentId: result.student.id,
         });
         router.push(`/checkout?${selection}`);
         return;
@@ -265,7 +270,7 @@ export default function TellUsChildPage() {
 
             {/* Dynamic Matching Badge */}
             <div className="rounded-xl border border-[#FFD8C4] bg-[#FFF0E8] px-4 py-3 text-xs font-medium text-[#A04118]">
-              5 courses fit Grade {selectedGrade} · {matchingCoursesCount} match these interests
+              {selectedGrade ? "Grade " + selectedGrade : "Select a grade"} · {matchingCoursesCount} match these interests
             </div>
 
             {/* Consent Checkbox */}

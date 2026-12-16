@@ -1,4 +1,8 @@
-import { describe, expect, it } from "vitest";
+import { readEnrollmentPlan } from "../frontend/src/lib/enrollment-plan";
+import { submitSchoolRequest, readCheckout } from "../frontend/src/lib/registration-client";
+import { registrationResponse } from "../backend/lib/registration-response";
+import { POST as submit } from "../backend/app/api/school-pack/route";
+import { describe, expect, it, vi } from "vitest";
 import { normalisePhone, schoolPackSchema } from "@shared/lib/validations";
 
 const valid = { name: "Priya Sharma", schoolCity: "Banyan Grove School, Pune", role: "Principal", phone: "98201 43210" };
@@ -103,5 +107,55 @@ describe("Enrolment Form Validation Logic", () => {
     expect(isEmailValid("gunvanth.m@thinkova.ai")).toBe(true);
     expect(isEmailValid("invalid-email")).toBe(false);
     expect(isEmailValid("")).toBe(false);
+  });
+});
+
+describe("shared registration and checkout contract", () => {
+  it("sends matching school and city fields from split and combined inputs", async () => {
+    const payloads: unknown[] = [];
+    vi.stubGlobal("fetch", vi.fn(async (_url, init) => {
+      payloads.push(JSON.parse(init.body));
+      return registrationResponse({ leadId: "lead", emailNotice: "Delivery pending" });
+    }));
+    try {
+      expect(await submitSchoolRequest(valid)).toBe("Delivery pending");
+      await submitSchoolRequest({ ...valid, schoolCity: undefined, schoolName: "Banyan Grove School", city: " Pune " });
+      expect(payloads[0]).toEqual(payloads[1]);
+    } finally { vi.unstubAllGlobals(); }
+  });
+
+  it("shows the server field error for an invalid school phone", async () => {
+    vi.stubGlobal("fetch", (_url: string, init: RequestInit) => submit(new Request("https://example.test/api/school-pack", init)));
+    try {
+      await expect(submitSchoolRequest({ ...valid, phone: "12" })).rejects.toThrow("10-digit");
+    } finally { vi.unstubAllGlobals(); }
+  });
+
+  it("rejects incomplete and non-JSON confirmations", async () => {
+    vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(registrationResponse({})).mockResolvedValueOnce(new Response("offline")));
+    try {
+      await expect(submitSchoolRequest(valid)).rejects.toThrow("confirm");
+      await expect(submitSchoolRequest(valid)).rejects.toThrow("confirm");
+    } finally { vi.unstubAllGlobals(); }
+    await expect(readCheckout(registrationResponse({}), vi.fn())).rejects.toThrow("payment session");
+  });
+
+  it("refreshes stale pricing and accepts only confirmed payment sessions", async () => {
+    const refresh = vi.fn();
+    await expect(readCheckout(registrationResponse({ error: "Fee changed", code: "PRICE_TAMPERING_DETECTED" },
+      { status: 400 }), refresh)).rejects.toThrow("Fee changed");
+    expect(refresh).toHaveBeenCalledTimes(1);
+    expect(await readCheckout(registrationResponse({ paymentSessionId: "session" }), refresh)).toMatchObject({ paymentSessionId: "session" });
+  });
+});
+
+describe("payment links", () => {
+  it.each(["enrolPlan=parts", "enrolPlan=installments", "plan=installments", "plan=parts"])(
+    "restores installments for %s", query => {
+      expect(readEnrollmentPlan(new URLSearchParams(query))).toBe("installments");
+    });
+  it("respects the explicit full plan and ignores unknown plans", () => {
+    expect(readEnrollmentPlan(new URLSearchParams("enrolPlan=full&plan=parts"))).toBe("full");
+    expect(readEnrollmentPlan(new URLSearchParams("plan=trial"))).toBeNull();
   });
 });

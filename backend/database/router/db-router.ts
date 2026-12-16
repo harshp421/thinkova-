@@ -163,6 +163,17 @@ export class DatabaseRouter {
   }
 
   private getActiveDriver(driverName: string): IDatabaseDriver {
+    // MongoDB handles reconnection in its pool. Never route durable reads or
+    // writes to a process-local copy, even after a previous outage.
+    const configured = this.drivers.get(driverName);
+    if (configured?.dialect === "mongodb") {
+      // Clear legacy memory-fallback state retained by development hot reload.
+      if (this.circuitBreakerTripped.get(driverName)) {
+        this.circuitBreakerTripped.set(driverName, false);
+        this.failureCounts.set(driverName, 0);
+      }
+      return configured;
+    }
     // Check circuit breaker status
     if (this.circuitBreakerTripped.get(driverName)) {
       if (this.config.fallbackToMemory) {
@@ -184,9 +195,9 @@ export class DatabaseRouter {
     const routeName = this.getRouteName(domain);
     const primaryDriver = this.getActiveDriver(routeName);
 
+    if (primaryDriver.dialect === "mongodb") return operation(primaryDriver);
     if (domain === "commerce" && process.env.NODE_ENV === "production") {
-      if (!(primaryDriver instanceof MongoDatabaseDriver)) throw new Error("Durable commerce database unavailable");
-      return operation(primaryDriver);
+      throw new Error("Durable commerce database unavailable");
     }
     try {
       const result = await operation(primaryDriver);
@@ -237,7 +248,10 @@ export class DatabaseRouter {
 
   public async commerceTransaction<T>(operation: () => Promise<T>): Promise<T> {
     const driver = this.getDriverForDomain("commerce");
-    if (driver instanceof MongoDatabaseDriver) return driver.transaction(operation);
+    if (driver.dialect === "mongodb") {
+      if (!("transaction" in driver) || typeof driver.transaction !== "function") throw new Error("MongoDB transactions unavailable");
+      return driver.transaction(operation);
+    }
     if (process.env.NODE_ENV === "production") throw new Error("Durable commerce database unavailable");
     const result = this.memoryTransaction.then(operation);
     this.memoryTransaction = result.catch(() => undefined);
@@ -281,8 +295,8 @@ export class DatabaseRouter {
       const storageRecord = UniversalSchemaMapper.toStorage(record, collection, driver.dialect);
       await driver.upsert(collection, storageRecord as unknown as T);
 
-      // Mirror to fallback store to keep state sync if failover occurs
-      if (driver !== this.fallbackDriver && process.env.NODE_ENV !== "production") {
+      // Mirror only drivers that support memory fallback.
+      if (driver.dialect !== "mongodb" && driver !== this.fallbackDriver && process.env.NODE_ENV !== "production") {
         await this.fallbackDriver.upsert(collection, record);
       }
     });
@@ -296,7 +310,7 @@ export class DatabaseRouter {
   ): Promise<void> {
     return this.executeWithFailover(domain, async (driver) => {
       await driver.update(collection, id, partial);
-      if (driver !== this.fallbackDriver && process.env.NODE_ENV !== "production") {
+      if (driver.dialect !== "mongodb" && driver !== this.fallbackDriver && process.env.NODE_ENV !== "production") {
         await this.fallbackDriver.update(collection, id, partial);
       }
     });
@@ -305,7 +319,7 @@ export class DatabaseRouter {
   public async delete(collection: string, id: string, domain: DomainPartition = "default"): Promise<boolean> {
     return this.executeWithFailover(domain, async (driver) => {
       const res = await driver.delete(collection, id);
-      if (driver !== this.fallbackDriver && process.env.NODE_ENV !== "production") {
+      if (driver.dialect !== "mongodb" && driver !== this.fallbackDriver && process.env.NODE_ENV !== "production") {
         await this.fallbackDriver.delete(collection, id);
       }
       return res;
@@ -356,5 +370,9 @@ declare global {
 }
 
 export const dbRouter = globalThis.__THINKOVA_DB_ROUTER__ ?? new DatabaseRouter();
+// Keep the pools across Next development reloads while picking up updated routing rules.
+if (process.env.NODE_ENV === "development" && !(dbRouter instanceof DatabaseRouter)) {
+  Object.setPrototypeOf(dbRouter, DatabaseRouter.prototype);
+}
 globalThis.__THINKOVA_DB_ROUTER__ = dbRouter;
 

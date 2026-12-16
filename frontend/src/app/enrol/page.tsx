@@ -1,3 +1,4 @@
+import { EnrollmentSelection } from "@/lib/enrollment-selection";
 import { Header } from "@/components/layout/Header";
 import { Footer } from "@/components/layout/Footer";
 import { EnrolSection } from "@/components/sections/EnrolSection";
@@ -13,7 +14,7 @@ export default function EnrolPage() {
     <div className="min-h-screen bg-[#F4F3EE] text-[#0B0C0F] selection:bg-[#FF6B2C] selection:text-white">
       <Header />
       <main id="main">
-        <EnrolSection />
+        <EnrollmentSelection><EnrolSection /></EnrollmentSelection>
       </main>
       <Footer />
     </div>

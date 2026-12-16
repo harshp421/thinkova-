@@ -1,7 +1,10 @@
 "use client";
 
+import { readCheckout } from "@/lib/registration-client";
+
 import { formatEnrollmentAmount } from "@shared/lib/enrollment-pricing";
-import { useEnrollmentPricing } from "@/lib/use-enrollment-pricing";
+import { useEnrollmentSelection } from "@/lib/enrollment-selection";
+import { enrollmentLink } from "@/lib/enrollment-plan";
 import { useState, useEffect } from "react";
 import Link from "next/link";
 import { Check, ChevronDown, Loader2, Sparkles, UserCheck } from "lucide-react";
@@ -15,16 +18,13 @@ export function EnrolSection() {
   const { user, activeStudent, isLoading } = useAuth();
 
   const [childName, setChildName] = useState("");
-  const [grade, setGrade] = useState("Grade 6");
+  const [grade, setGrade] = useState("");
   const [schoolCode, setSchoolCode] = useState("");
-  const [selectedCourseTitle, setSelectedCourseTitle] = useState(
-    allCourses[0]?.title ?? "Robotics Starter: Build a Rover"
-  );
+  const { courseId, setCourseId, pricing, unavailable, refresh, plan: payPlan, setPlan: setPayPlan } = useEnrollmentSelection();
   const [parentName, setParentName] = useState("");
   const [relationship, setRelationship] = useState("Mother");
   const [mobile, setMobile] = useState("");
   const [email, setEmail] = useState("");
-  const [payPlan, setPayPlan] = useState<"full" | "installments">("full");
   const [consent, setConsent] = useState(false);
   const [linkedProfileBanner, setLinkedProfileBanner] = useState<string | null>(null);
 
@@ -57,18 +57,17 @@ export function EnrolSection() {
         (t) => t.id.toLowerCase() === paramTrack.toLowerCase() || t.slug.toLowerCase() === paramTrack.toLowerCase()
       );
       if (trackMatch && trackMatch.courses.length > 0) {
-        const gNum = paramGrade ? parseInt(paramGrade.replace(/\D/g, ""), 10) : 6;
+        const gNum = paramGrade ? parseInt(paramGrade.replace(/\D/g, ""), 10) : NaN;
         const matchedCourse =
           trackMatch.courses.find((c) => gNum >= c.minGrade && gNum <= c.maxGrade) ||
           trackMatch.courses[0];
         if (matchedCourse) {
-          setSelectedCourseTitle(matchedCourse.title);
+          setCourseId(matchedCourse.id);
         }
       }
     }
-    const requestedCourse = allCourses.find(course => course.id === params.get("courseId"));
-    if (requestedCourse) setSelectedCourseTitle(requestedCourse.title);
-    if (params.get("enrolPlan") === "installments") setPayPlan("installments");
+    const requestedCourse = params.get("courseId");
+    if (requestedCourse) setCourseId(requestedCourse);
     if (paramParentName) setParentName(paramParentName);
     if (paramEmail) setEmail(paramEmail);
     if (paramPhone) setMobile(paramPhone.replace(/\D/g, ""));
@@ -92,21 +91,18 @@ export function EnrolSection() {
           (t) => t.id.toLowerCase() === activeStudent.preferredTrack?.toLowerCase()
         );
         if (trackMatch && trackMatch.courses.length > 0) {
-          const gNum = activeStudent.currentGrade || 6;
+          const gNum = activeStudent.currentGrade ?? NaN;
           const matchedCourse =
             trackMatch.courses.find((c) => gNum >= c.minGrade && gNum <= c.maxGrade) ||
             trackMatch.courses[0];
           if (matchedCourse) {
-            setSelectedCourseTitle(matchedCourse.title);
+            setCourseId(matchedCourse.id);
           }
         }
       }
     }
   }, [user, activeStudent]);
 
-  const activeCourse =
-    allCourses.find((c) => c.title === selectedCourseTitle) ?? allCourses[0]!;
-  const { pricing, unavailable, refresh } = useEnrollmentPricing(activeCourse.id);
   const currentAmount = pricing && (payPlan === "full" ? pricing.full : pricing.first);
 
   const handleEnrolSubmit = async (e: React.FormEvent) => {
@@ -117,13 +113,16 @@ export function EnrolSection() {
     if (!user) {
       setEnrolError("Please sign up or log in before enrolling your child.");
       if (typeof window !== "undefined") {
-        const selection = new URLSearchParams({ courseId: activeCourse.id, enrolPlan: payPlan });
-        const destination = `${window.location.pathname}?${selection}#enrol-title`;
+        const destination = enrollmentLink(courseId, payPlan, "enrol-title");
         window.location.href = `/signup?redirectTo=${encodeURIComponent(destination)}`;
       }
       return;
     }
 
+    if (!grade) {
+      setEnrolError("Please select your child's grade.");
+      return;
+    }
     if (!childName.trim()) {
       setEnrolError("Please enter your child's full name.");
       return;
@@ -154,22 +153,14 @@ export function EnrolSection() {
           parentEmail: email.trim() || undefined,
           parentPhone: cleanPhone,
           schoolUid: schoolCode.trim().toUpperCase(),
-          grade: parseInt(grade.replace(/\D/g, "") || "6", 10),
-          courseId: activeCourse.id,
+          grade: Number(grade.replace("Grade ", "")),
+          courseId,
           paymentPlan: payPlan === "full" ? "FULL" : "INSTALLMENTS",
           termsAccepted: consent,
           amountInRupees: currentAmount,
         }),
       });
-
-      if (!res.ok) {
-        const data = await res.json().catch(() => ({}));
-        if (data.code === "PRICE_TAMPERING_DETECTED") refresh();
-        throw new Error(data.message || data.error || "Failed to create order.");
-      }
-
-      const result = await res.json();
-
+      const result = await readCheckout(res, refresh);
       if (result.paymentSessionId) {
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         const loadCashfreeSdk = (): Promise<any> => {
@@ -366,6 +357,7 @@ export function EnrolSection() {
                             onChange={(e) => setGrade(e.target.value)}
                             className="w-full appearance-none rounded-xl border border-[#E3E1D9] bg-[#FBF9F5] px-4 py-3 text-sm text-[#0B0C0F] outline-none transition focus:border-[#FF6B2C] focus:bg-white"
                           >
+                            <option value="" disabled>Select grade</option>
                             {[5, 6, 7, 8, 9, 10, 11].map((g) => (
                               <option key={g} value={`Grade ${g}`}>
                                 Grade {g}
@@ -397,13 +389,14 @@ export function EnrolSection() {
                       </label>
                       <div className="relative mt-1.5">
                         <select
-                          value={selectedCourseTitle}
-                          onChange={(e) => setSelectedCourseTitle(e.target.value)}
+                          value={courseId}
+                          onChange={(e) => setCourseId(e.target.value)}
                           className="w-full appearance-none rounded-xl border border-[#E3E1D9] bg-[#FBF9F5] px-4 py-3 text-sm text-[#0B0C0F] outline-none transition focus:border-[#FF6B2C] focus:bg-white"
                         >
+                          {!allCourses.some(item => item.id === courseId) && <option value={courseId}>{courseId}</option>}
                           {allCourses.map((c) => (
-                            <option key={c.id} value={c.title}>
-                              {c.title} (₹{c.price.toLocaleString("en-IN")}) · Grades {c.minGrade}–{c.maxGrade}
+                            <option key={c.id} value={c.id}>
+                              {c.title} · Grades {c.minGrade}–{c.maxGrade}
                             </option>
                           ))}
                         </select>

@@ -1,19 +1,16 @@
 "use client";
 
 import { formatEnrollmentAmount } from "@shared/lib/enrollment-pricing";
-import { useEnrollmentPricing } from "@/lib/use-enrollment-pricing";
-import { useState } from "react";
+import { useEnrollmentSelection } from "@/lib/enrollment-selection";
 import { Check } from "lucide-react";
 import { Container } from "@/components/ui/Container";
 import { cn } from "@/lib/utils";
 
 export function PricingSection() {
-  const [feePlan, setFeePlan] = useState<"full" | "installments">("full");
-
-  const { pricing } = useEnrollmentPricing("robotics-starter");
+  const { plan: feePlan, setPlan: setFeePlan, pricing, course, courseId } = useEnrollmentSelection();
 
   const scrollToEnrol = () => {
-    const el = document.getElementById("enrol");
+    const el = document.getElementById("enrol-title");
     if (el) {
       el.scrollIntoView({ behavior: "smooth" });
     }
@@ -40,7 +37,7 @@ export function PricingSection() {
           {/* Left Fee Card (Cols 1-6) */}
           <div className="col-span-1 rounded-3xl bg-[#0B0C0F] p-8 text-white shadow-2xl sm:p-10 lg:col-span-6">
             <span className="text-[10px] font-bold uppercase tracking-wider text-white/50">
-              EXAMPLE · ROBOTICS STARTER: BUILD A ROVER
+              {course?.title ?? courseId}
             </span>
 
             <div className="mt-4 flex items-baseline gap-3">

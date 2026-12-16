@@ -1,4 +1,4 @@
-import { NextResponse } from "next/server";
+import { registrationResponse } from "@backend/lib/registration-response";
 import { normalisePhone, schoolPackSchema } from "@shared/lib/validations";
 import { registerCallback, resolveRegistrationKey, deliverCallback } from "@backend/lib/school-registry";
 import { DashboardError } from "@backend/admin/access";
@@ -18,22 +18,22 @@ export async function POST(request: Request) {
   try {
     json = await request.json();
   } catch {
-    return NextResponse.json({ error: "Invalid request payload." }, { status: 400 });
+    return registrationResponse({ error: "Invalid request payload." }, { status: 400 });
   }
 
   const parsed = schoolPackSchema.safeParse(json);
   if (!parsed.success) {
     if (parsed.error.flatten().fieldErrors.registrationKey) {
-      return NextResponse.json({ error: "Invalid registration key." }, { status: 400 });
+      return registrationResponse({ error: "Invalid registration key." }, { status: 400 });
     }
-    return NextResponse.json(
+    return registrationResponse(
       { error: "Please check the highlighted fields.", issues: parsed.error.flatten().fieldErrors },
       { status: 422 }
     );
   }
 
   // Honeypot check: pretend success to protect against automated bots
-  if (parsed.data.company) return NextResponse.json({ ok: true });
+  if (parsed.data.company) return registrationResponse({ ok: true });
 
   const { name, role = "Principal", phone, email, schoolName: rawSchoolName, city: rawCity, schoolCity: rawSchoolCity } = parsed.data;
   const cleanPhone = normalisePhone(phone);
@@ -54,7 +54,7 @@ export async function POST(request: Request) {
 
   // Reject static pre-fills: require actual dynamic school and city
   if (!schoolName || !city) {
-    return NextResponse.json(
+    return registrationResponse(
       {
         error: "Please provide both school name and city.",
         issues: {
@@ -75,11 +75,11 @@ export async function POST(request: Request) {
     leadId = saved.leadId;
     created = saved.created;
   } catch (error) {
-    if (error instanceof ZodError) return NextResponse.json({ error: "Invalid registration key." }, { status: 400 });
+    if (error instanceof ZodError) return registrationResponse({ error: "Invalid registration key." }, { status: 400 });
     if (error instanceof DashboardError && [400, 409].includes(error.status)) {
-      return NextResponse.json({ error: error.message }, { status: error.status });
+      return registrationResponse({ error: error.message }, { status: error.status });
     }
-    return NextResponse.json({ error: "Could not save the callback request. Please retry." }, { status: 503 });
+    return registrationResponse({ error: "Could not save the callback request. Please retry." }, { status: 503 });
   }
 
   // 2. Generate the dynamic Principal Outreach Email template
@@ -145,7 +145,7 @@ export async function POST(request: Request) {
   const results = await Promise.allSettled(tasks);
   const failed = results.some(item => item.status === "rejected" || ["FAILED", "UNKNOWN"].includes(item.value));
   const primary = results[0];
-  return NextResponse.json({
+  return registrationResponse({
     ok: true, leadId, salutation, schoolName, role, duplicate: !created,
     emailDispatched: primary?.status === "fulfilled" && primary.value === "SENT",
     ...(failed ? { emailNotice: "Saved your request. A notification could not be confirmed." } : {}),

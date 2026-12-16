@@ -1,3 +1,4 @@
+import { writeWorkflow } from "@backend/database/admin-dashboard";
 import { randomUUID } from "node:crypto";
 import type { NextRequest } from "next/server";
 import { dashboardRequest, DashboardError, readBody } from "@backend/admin/access";
@@ -30,7 +31,7 @@ export async function POST(req: NextRequest) {
       const upload = await rows.findOneAndUpdate({ id: body.id, status: "READY", storage: "azure_blob" },
         { $set: { status: "UNPUBLISHED", unpublishedAt: now, unpublishedBy: actor } }, { session: tx });
       if (!upload) return Boolean(await rows.findOne({ id: body.id, status: "UNPUBLISHED" }, { session: tx }));
-      await db.collection("audit_events").insertOne({ id: randomUUID(), action: "RECORDING_UNPUBLISHED",
+      await writeWorkflow(db, { id: randomUUID(), action: "RECORDING_UNPUBLISHED",
         actorUserId: actor, targetId: upload.id, occurredAt: now }, { session: tx });
       const videoUrl = videoUploadUrl(upload.id);
       await publications(db).updateOne({ _id: upload.id }, { $set: { unpublishedAt: now } }, { session: tx });

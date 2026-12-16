@@ -1,3 +1,4 @@
+import { writeWorkflow } from "@backend/database/admin-dashboard";
 import { generatedSchool, generatedSchoolIds } from "./school-identity";
 import { enqueueRecording, type RecordingEvent, type StoredRecording } from "@backend/recordings/store";
 import { tutorDashboardDb as dashboard } from "@backend/database/tutor-dashboard";
@@ -138,7 +139,7 @@ function schedule(fields: z.infer<typeof createClassInput> | Extract<z.infer<typ
 }
 
 function audit(db: Db, actorUserId: string, row: StoredClass, action: string, session?: ClientSession) {
-  return db.collection("audit_events").insertOne({
+  return writeWorkflow(db, {
     id: randomUUID(), action, actorUserId, targetId: row.id, revision: row.revision, occurredAt: new Date(),
   }, { session });
 }

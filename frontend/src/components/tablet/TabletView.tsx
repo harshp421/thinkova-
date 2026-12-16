@@ -1,7 +1,10 @@
 "use client";
 
+import { submitSchoolRequest, readCheckout } from "@/lib/registration-client";
+
 import { formatEnrollmentAmount } from "@shared/lib/enrollment-pricing";
-import { useEnrollmentPricing } from "@/lib/use-enrollment-pricing";
+import { useEnrollmentSelection } from "@/lib/enrollment-selection";
+import { enrollmentLink, readEnrollmentPlan } from "@/lib/enrollment-plan";
 import { useState, useRef, useEffect } from "react";
 import Image from "next/image";
 import Link from "next/link";
@@ -177,21 +180,18 @@ export function TabletView() {
 
   // Enrolment form modal / expander
   const [isEnrolFormOpen, setIsEnrolFormOpen] = useState(false);
-  const [selectedPlan, setSelectedPlan] = useState<"full" | "parts">("full");
   const [childName, setChildName] = useState("");
-  const [childGrade, setChildGrade] = useState("Grade 6");
+  const [childGrade, setChildGrade] = useState("");
   const [childSec, setChildSec] = useState("A");
   const [schoolCode, setSchoolCode] = useState("");
   const [parentName, setParentName] = useState("");
   const [parentEmail, setParentEmail] = useState("");
   const [mobileNum, setMobileNum] = useState("");
   const { user, isLoading: authLoading } = useAuth();
-  const { pricing, unavailable, refresh } = useEnrollmentPricing("robotics-starter");
+  const { pricing, unavailable, refresh, course, courseId, plan: selectedPlan, setPlan: setSelectedPlan } = useEnrollmentSelection();
   const [enrolError, setEnrolError] = useState("");
   useEffect(() => {
-    const plan = new URLSearchParams(window.location.search).get("enrolPlan");
-    if (plan === "full" || plan === "parts") {
-      setSelectedPlan(plan);
+    if (readEnrollmentPlan(new URLSearchParams(window.location.search))) {
       setIsEnrolFormOpen(true);
     }
   }, []);
@@ -237,8 +237,12 @@ export function TabletView() {
 
     if (authLoading || !pricing) return;
     if (!user) {
-      const destination = window.location.pathname + "?enrolPlan=" + selectedPlan + "#tablet-enrol";
+      const destination = enrollmentLink(courseId, selectedPlan, "tablet-enrol");
       window.location.assign(`/signup?redirectTo=${encodeURIComponent(destination)}`);
+      return;
+    }
+    if (!childGrade) {
+      setEnrolError("Please select your child's grade.");
       return;
     }
     setEnrolError("");
@@ -255,21 +259,14 @@ export function TabletView() {
           parentEmail: parentEmail.trim(),
           parentPhone: mobileNum.trim(),
           schoolUid: schoolCode.trim().toUpperCase(),
-          grade: parseInt(childGrade.replace(/\D/g, "") || "6", 10),
+          grade: Number(childGrade.replace("Grade ", "")),
           paymentPlan: selectedPlan === "full" ? "FULL" : "INSTALLMENTS",
-          courseId: "robotics-starter",
+          courseId,
           termsAccepted,
           amountInRupees,
         }),
       });
-      const result = await res.json().catch(() => ({}));
-      if (!res.ok) {
-        if (result.code === "PRICE_TAMPERING_DETECTED") refresh();
-        throw new Error(result.message || result.error || "Unable to start checkout. Please try again.");
-      }
-      if (!result.paymentSessionId) {
-        throw new Error("Cashfree did not return a payment session. Please try again.");
-      }
+      const result = await readCheckout(res, refresh);
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const loadSdk = (): Promise<any> => {
         return new Promise((resolve, reject) => {
@@ -318,28 +315,18 @@ export function TabletView() {
     }
   };
 
+  const [schoolNotice, setSchoolNotice] = useState("");
   const [schoolError, setSchoolError] = useState("");
   const [schoolSubmitting, setSchoolSubmitting] = useState(false);
 
   const handleSchoolSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!schoolName.trim() || !contactPerson.trim() || !schoolPhone.trim()) return;
     setSchoolError("");
     setSchoolSubmitting(true);
     try {
-      const response = await fetch("/api/school-pack", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          name: contactPerson.trim(),
-          schoolName: schoolName.trim(),
-          city: schoolCity.trim(),
-          role: schoolRole,
-          phone: schoolPhone.trim(),
-          email: schoolEmail.trim() || undefined,
-        }),
-      });
-      if (!response.ok) throw new Error((await response.json()).error || "Could not save your request.");
+      setSchoolNotice(await submitSchoolRequest({
+        name: contactPerson, schoolName, city: schoolCity, role: schoolRole, phone: schoolPhone, email: schoolEmail,
+      }));
       setSchoolSubmitted(true);
     } catch (error) {
       setSchoolError(error instanceof Error ? error.message : "Please retry your request.");
@@ -1663,10 +1650,10 @@ export function TabletView() {
                 {/* Pay in two parts */}
                 <button
                   type="button"
-                  onClick={() => setSelectedPlan("parts")}
+                  onClick={() => setSelectedPlan("installments")}
                   className={cn(
                     "flex items-center justify-between rounded-[16px] border p-4 text-left transition",
-                    selectedPlan === "parts"
+                    selectedPlan === "installments"
                       ? "border-2 border-[#FF6B2C] bg-[#16181F]"
                       : "border border-[#23262F] bg-[#16181F]/50 opacity-70 hover:opacity-100"
                   )}
@@ -1674,7 +1661,7 @@ export function TabletView() {
                   <div className="flex items-center gap-3">
                     {/* Radio circle */}
                     <div className="flex size-5 shrink-0 items-center justify-center rounded-full border-2 border-white/30">
-                      {selectedPlan === "parts" && (
+                      {selectedPlan === "installments" && (
                         <div className="size-2.5 rounded-full bg-[#FF6B2C]" />
                       )}
                     </div>
@@ -1855,6 +1842,7 @@ export function TabletView() {
           {isEnrolFormOpen && (
             <div className="mt-7 rounded-[18px] border border-[#E3E1D9] bg-white p-6 shadow-xl animate-in fade-in slide-in-from-top-4 duration-300">
                 <form onSubmit={handleEnrolSubmit} className="space-y-5">
+                  <p className="font-semibold text-stone-800">{course?.title ?? courseId}</p>
                   <div className="flex items-center justify-between border-b border-[#E3E1D9] pb-3">
                     <h3 className="font-display text-[18px] font-normal text-[#0B0C0F]">
                       Student & Parent Details
@@ -1925,6 +1913,7 @@ export function TabletView() {
                         onChange={(e) => setChildGrade(e.target.value)}
                         className="mt-1.5 w-full rounded-[8px] border border-[#E3E1D9] bg-[#F4F3EE] px-3.5 py-2.5 text-sm text-[#0B0C0F] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#FF6B2C]"
                       >
+                        <option value="" disabled>Select grade</option>
                         <option>Grade 5</option>
                         <option>Grade 6</option>
                         <option>Grade 7</option>
@@ -2209,6 +2198,7 @@ export function TabletView() {
               {schoolSubmitted ? (
                 <div className="mt-6 rounded-[12px] bg-[#1F9D55]/15 p-5 text-[#1F9D55] text-[15px]">
                   ✓ Callback requested for {schoolName}! Our school partnerships team will call {contactPerson.trim().split(" ")[0] || "you"} within one working day.
+                  {schoolNotice && <p role="status">{schoolNotice}</p>}
                 </div>
               ) : (
                 <form onSubmit={handleSchoolSubmit} className="mt-7 space-y-5">

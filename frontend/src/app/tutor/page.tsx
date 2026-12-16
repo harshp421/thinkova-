@@ -508,6 +508,7 @@ export default function TutorDashboardPage() {
     <TutorWorkspace section={activeTab} select={setActiveTab} name={displayTutorName} initials={displayTutorInitials}
       signOut={() => void logout().catch(() => setDataError("Sign-out failed. Please try again."))}>
         {user?.role === "SUPER_ADMIN" && <a href="/admin/recordings" className="font-semibold underline">View published recordings</a>}
+        {user?.role === "SUPER_ADMIN" && <a href="/admin/schools" className="font-semibold underline">School approvals</a>}
         {dataError && <p role="alert" className="rounded-xl bg-amber-50 p-3 text-sm text-amber-900">{dataError}</p>}
         {batchSection && batches.length > 0 && <label className="block text-sm font-medium">Assigned batch
           <select value={batchId || batch?.id || ""} disabled={isLoading} onChange={e => setBatchId(e.target.value)} className="ml-2 rounded-lg border border-stone-300 bg-white px-3 py-2">

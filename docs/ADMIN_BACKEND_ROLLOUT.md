@@ -82,3 +82,17 @@ Local disposable MongoDB 7, one CPU and 512 MiB. Each run issued 540 handler rea
 The single-student query examined one document in the indexed fixture. The two reruns passed eight backend tests each, with the live Azure suite skipped. A separate run passed 17 middleware, authentication and job selection tests. TypeScript passed across the workspace. Job execution was mocked for the selection test. No external delivery was requested.
 
 After deployment, check index usage, median and tail latency through the actual VM proxy, verify the active browser refresh behavior, and confirm scheduler visibility if the worker runs in a separate process.
+## Registration and checkout verification, 16 December 2026
+
+Deploy the backend before the frontend. Clients now expect a confirmed result on POST /api/school-pack and POST /api/cashfree/order. POST /api/admin/schools uses the same response fields. Existing identifiers and payment fields remain at the top level.
+
+| Outcome | Contract |
+|---|---|
+| Saved | HTTP 200 with ok and success true, status success, code OK and the route's identifier. A callback can include emailNotice if delivery is uncertain. |
+| Rejected | ok and success false, status error, code, error, message and issues. Invalid keys use 400, conflicts 409 and invalid form fields 422. |
+| Storage interrupted | Callback returns 503. Retry with the same input and key after recovery. |
+| Grade required | Send a numeric integer from 1 to 12. The course and the active batch assignment must admit it. Omitted grades and numeric strings are rejected. |
+
+The local disposable replica test closed the application's TCP connections, blocked new ones, then restored connectivity. The same driver recovered. No notification was attempted during the outage. Two submissions after recovery persisted one lead and triggered one mocked email. A separate location conflict rolled back the school, audit entry and school registration binding.
+
+Seven tests passed in the registry run. The 100,000-school benchmark measured p95 of 10.34 ms across 1,000 lookups at concurrency 100. Eleven isolated regression suites passed 132 tests. TypeScript passed. The tests cover shared client parsing and route handlers. Physical devices, production Atlas failover, live payments and external message delivery were outside this run.

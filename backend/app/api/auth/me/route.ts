@@ -1,3 +1,4 @@
+import { authFailure } from "@backend/lib/auth-failure";
 import { NextRequest, NextResponse } from "next/server";
 import { getSessionFromRequest } from "@backend/lib/auth-session";
 import { dbManager } from "@backend/database/client";
@@ -14,7 +15,7 @@ export async function GET(req: NextRequest) {
     const { id, fullName, username, email, phone, role } = account;
     const user = { id, fullName, username, email, phone, role };
 
-    const rawStudents = await dbManager.commerce.getStudentsByParentId(user.id);
+    const rawStudents = role === "PARENT" ? await dbManager.commerce.getStudentsByParentId(user.id) : [];
     const students = await Promise.all(
       rawStudents.map(async (student) => {
         const enrollments = await dbManager.commerce.getEnrollmentsByStudentId(student.id);
@@ -35,8 +36,7 @@ export async function GET(req: NextRequest) {
       students,
     });
   } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : "Internal server error";
-    return NextResponse.json({ error: message }, { status: 500 });
+    return authFailure(err);
   }
 }
 

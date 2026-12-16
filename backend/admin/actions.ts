@@ -1,6 +1,7 @@
+import { adminDashboardDb, writeWorkflow } from "@backend/database/admin-dashboard";
 import { generatedSchoolIds, visibleSchool } from "@backend/lib/school-identity";
 import { tutorDashboardDb } from "@backend/database/tutor-dashboard";
-import { registerSchool } from "@backend/lib/school-registry";
+import { registerSchool, registrationCode } from "@backend/lib/school-registry";
 import { randomUUID } from "node:crypto";
 import type { ClientSession, Db } from "mongodb";
 import { z } from "zod";
@@ -55,7 +56,7 @@ async function change(actorUserId: string, action: string, perform: (db: Db, ses
   const changed = await driver.transaction(() => driver.withDatabase(async (db, session) => {
     if (!session) throw new DashboardError(503, "Transactions required.");
     const targetId = await perform(db, session);
-    await db.collection("audit_events").insertOne({ id: randomUUID(), action, actorUserId, targetId,
+    await writeWorkflow(db, { id: randomUUID(), action, actorUserId, targetId,
       occurredAt: new Date() }, { session });
     return { success: true, id: targetId };
   }));
@@ -79,7 +80,7 @@ export function submitRequest(userId: string, body: unknown) {
   return change(userId, input.kind + "_REQUESTED", async (db, session) => {
     const owner = await tutorId(db, userId, session);
     const requestId = randomUUID();
-    await db.collection("admin_requests").insertOne({ ...input, id: requestId, tutorId: owner,
+    await adminDashboardDb(db).collection("admin_requests").insertOne({ ...input, id: requestId, tutorId: owner,
       status: "PENDING", createdAt: new Date() }, { session });
     return requestId;
   });
@@ -95,7 +96,7 @@ const batch = z.object({
 
 export async function createResource(name: string, actor: string, body: unknown, key?: string | null) {
   if (name === "schools") {
-    const { registrationKey, leadId, ...input } = z.object({ leadId: id.optional(), registrationKey: id.optional(), officialName: label, city: label, state: label, board: z.enum(["CBSE","ICSE","STATE","IB"]),
+    const { registrationKey, leadId, ...input } = z.object({ leadId: id.optional(), registrationKey: registrationCode.optional(), officialName: label, city: label, state: label, board: z.enum(["CBSE","ICSE","STATE","IB"]),
       labCapacity: z.number().int().positive().max(10000), partnerCommissionPct: z.number().min(0).max(100).default(0),
       coordinatorName: label.optional(), coordinatorEmail: z.string().email().optional(), coordinatorPhone: label.optional(),
     }).strict().parse(body);
@@ -150,7 +151,7 @@ export async function updateResource(name: string, actor: string, body: unknown)
   if (name === "requests") {
     const input = z.object({ id, status: z.enum(["APPROVED","REJECTED"]), decisionNote: note }).strict().parse(body);
     return change(actor, "REQUEST_" + input.status, async (db, session) => {
-      const request = await db.collection("admin_requests").findOneAndUpdate({ id: input.id, status: "PENDING" },
+      const request = await adminDashboardDb(db).collection("admin_requests").findOneAndUpdate({ id: input.id, status: "PENDING" },
         { $set: { status: input.status, decisionNote: input.decisionNote, reviewedAt: new Date(), reviewedBy: actor } }, { session });
       if (!request) throw new DashboardError(409, "Request missing or already decided.");
       if (input.status === "APPROVED") {
@@ -211,12 +212,26 @@ export async function updateResource(name: string, actor: string, body: unknown)
   }
   if (name === "schools" || name === "tutors") {
     const input = name === "schools"
-      ? z.object({ id, status: z.enum(["ACTIVE","PENDING","ARCHIVED"]) }).strict().parse(body)
-      : z.object({ id, status: z.enum(["ACTIVE","INACTIVE"]), backgroundVerified: z.boolean() })
+      ? z.object({ id, status: z.enum(["ACTIVE","PENDING","ARCHIVED"]), expectedStatus: z.literal("PENDING").optional() }).strict().parse(body)
+      : z.object({ id, status: z.enum(["ACTIVE","INACTIVE"]), expectedStatus: z.literal("INACTIVE").optional(), backgroundVerified: z.boolean() })
         .strict().refine(row => row.status !== "ACTIVE" || row.backgroundVerified).parse(body);
-    const { id: target, ...fields } = input;
+    if (name === "tutors" && input.status === "ACTIVE") {
+      const profile = await database("schools").withDatabase(db => db.collection("tutors").findOne(
+        { id: input.id }, { projection: { userId: 1, email: 1 } }));
+      const linked = profile?.userId && await database("commerce").withDatabase(db => db.collection("users").findOne(
+        { id: profile.userId, email: profile.email, role: "TUTOR" }, { projection: { id: 1 } }));
+      if (!linked) throw new DashboardError(409, "Link a matching tutor login before approval.");
+    }
+    const target = input.id;
+    const expected = "expectedStatus" in input ? input.expectedStatus : undefined;
+    const fields = "backgroundVerified" in input
+      ? { status: input.status, backgroundVerified: input.backgroundVerified }
+      : { status: input.status };
     return change(actor, name.toUpperCase() + "_" + input.status, async (db, session) => {
-      const result = await db.collection(name).updateOne({ id: target, ...(name === "schools" ? visibleSchool : {}) }, { $set: fields }, { session });
+      const result = await db.collection(name).updateOne({
+        id: target, ...(name === "schools" ? visibleSchool : {}), ...(expected ? { status: expected } : {}),
+      }, { $set: fields }, { session });
+      if (!result.matchedCount && expected) throw new DashboardError(409, "Status changed. Refresh the queue.");
       if (!result.matchedCount) throw new DashboardError(404, "Record unavailable.");
       return target;
     });
