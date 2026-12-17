@@ -1,3 +1,4 @@
+import {publishTracks} from "./adaptive";
 import { Readable } from "node:stream";
 import { NextResponse } from "next/server";
 import { randomUUID } from "node:crypto";
@@ -103,12 +104,13 @@ export async function publishRecording(upload: VideoUploadEntity, signal: AbortS
     }
   }
   if (!properties?.etag || properties.sizeBytes !== sizeBytes || properties.contentType !== upload.contentType) throw new Error("Azure verification failed.");
+  await publishTracks(config,upload,file+".source",signal);
   const etag = properties.etag;
   const metadata = await probeRecording(file, upload.contentType, signal);
   await mongo.transaction(() => mongo.withDatabase(async (db, session) => {
     const now = new Date();
     if (upload.tutorId) {
-      const tutor = await db.collection("tutors").findOne({ id: upload.tutorId, userId: upload.ownerUserId, status: "ACTIVE" }, { session });
+      const tutor = await db.collection("tutors").findOne({ id: upload.tutorId, ...(upload.uploadedByAdmin?{}:{userId:upload.ownerUserId}), status: "ACTIVE" }, { session });
       const batches = await db.collection("batches").find({ tutorId: upload.tutorId,
         ...(upload.batchId ? { id: upload.batchId } : {}) }, { session }).project({ id: 1 }).toArray();
       const assignment = await db.collection("batch_course_assignments").findOne({
@@ -144,6 +146,7 @@ export async function publishRecording(upload: VideoUploadEntity, signal: AbortS
       { upsert: true, session },
     );
     await publications(db).updateOne({ _id: id }, { $setOnInsert: {
+      ...(upload.classId?{classId:upload.classId}:{}), uploadedBy:upload.ownerUserId,
       tutorId: upload.tutorId || upload.ownerUserId, tutorName: upload.tutorName || "ThinkOva tutor",
       courseId, courseTitle: upload.courseTitle || courseId, ...(batchId ? { batchId } : {}),
       weekNumber, title: upload.originalFileName, videoUrl: videoUploadUrl(id),

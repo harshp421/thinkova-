@@ -106,7 +106,7 @@ describe("Video API CORS with virtual authenticated sessions", () => {
     expect(parent.headers.get("Access-Control-Allow-Origin")).toBe(DASHBOARD);
   });
 
-  it("accepts a virtual tutor session and reaches upload acceptance", async () => {
+  it("denies virtual tutor uploads even with an allowed origin", async () => {
     const token = await tutorSession();
     const req = new NextRequest(`${API}${PATH}`, {
       method: "POST",
@@ -117,10 +117,7 @@ describe("Video API CORS with virtual authenticated sessions", () => {
     expect(gate.headers.get("x-middleware-next")).toBe("1");
     expect(gate.headers.get("Access-Control-Allow-Origin")).toBe(DASHBOARD);
     const response = await acceptUpload(req);
-    expect(response.status).toBe(200);
-    const ticket = await response.json();
-    expect(ticket.uploadUrl).toBe("/api/tutor/videos/upload/" + ticket.uploadId);
-    expect((await dbManager.schools.getVideoUpload(ticket.uploadId))?.ownerUserId).toBe("cors_tutor");
+    expect(response.status).toBe(403);
   });
 
   it("accepts same-origin cookies and rejects a revoked virtual session", async () => {

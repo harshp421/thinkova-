@@ -1,3 +1,5 @@
+import {POST as ticket} from "../backend/app/api/tutor/videos/upload/route";
+import {POST as publish} from "../backend/app/api/tutor/videos/route";
 import { tutorDashboardDb } from "../backend/database/tutor-dashboard";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { NextRequest } from "next/server";
@@ -7,7 +9,7 @@ import { dbRouter } from "../backend/database/router/db-router";
 import { hashPassword } from "../backend/auth/crypto";
 import { POST as login } from "../backend/app/api/auth/login/route";
 import { GET as list, POST as create } from "../backend/app/api/tutor/class-sessions/route";
-import { PATCH as update } from "../backend/app/api/tutor/class-sessions/[classId]/route";
+import { POST as tutorJoin, PATCH as update } from "../backend/app/api/tutor/class-sessions/[classId]/route";
 import { GET as history, POST as capture } from "../backend/app/api/tutor/class-sessions/[classId]/capture/route";
 import { GET as tutorBatches } from "../backend/app/api/tutor/batches/route";
 import { GET as attendance, PATCH as mark } from "../backend/app/api/tutor/class-sessions/[classId]/attendance/route";
@@ -105,6 +107,14 @@ describe.skipIf(!disposableUri)("Tutor scheduling with a MongoDB replica set", (
     const base = "/api/tutor/class-sessions";
     expect((await create(req("POST", base, body, false))).status).toBe(401);
     expect((await create(req("POST", base, body, true, "https://elsewhere.test"))).status).toBe(403);
+    const tutorCookie=credentials;
+    expect((await create(req("POST",base,body))).status).toBe(403);
+    expect((await ticket(req("POST","/api/tutor/videos/upload",{}))).status).toBe(403);
+    expect((await publish(req("POST","/api/tutor/videos",{}))).status).toBe(403);
+    const host={userId:"admin-"+unique,email:"admin-"+unique+"@example.test",fullName:"Admin Host",username:"host",role:"SUPER_ADMIN" as const};
+    await commerce.withDatabase(db=>db.collection("users").insertOne({...host,id:host.userId}));
+    const adminCookie=SESSION_COOKIE_NAME+"="+await createSessionToken(host);
+    credentials=adminCookie;
     expect((await create(req("POST", base, { ...body, courseId: "unassigned-course" }))).status).toBe(404);
     expect((await create(req("POST", base, { ...body, endsAt: body.startsAt }))).status).toBe(400);
     const created = await create(req("POST", base, {
@@ -118,6 +128,12 @@ describe.skipIf(!disposableUri)("Tutor scheduling with a MongoDB replica set", (
     const classPath = `${base}/${id}`;
     const listing = await list(req("GET", base));
     expect(await listing.json()).toMatchObject({ classes: [{ id, revision: 1, status: "SCHEDULED" }] });
+    credentials=tutorCookie;
+    expect((await (await list(req("GET",base))).json()).classes[0]).toMatchObject({meetingUrl:"",hostName:"Admin Host"});
+    expect((await tutorJoin(req("POST",classPath,{}),params)).status).toBe(409);
+    expect((await update(req("PATCH",classPath,{action:"status",status:"ONGOING",expectedRevision:1}),params)).status).toBe(403);
+    expect((await capture(req("POST",classPath+"/capture",{}),params)).status).toBe(403);
+    credentials=adminCookie;
     const editable = {
       weekNumber: body.weekNumber, timezone: body.timezone, prepNotes: body.prepNotes,
       startsAt: data.class.startsAt, endsAt: data.class.endsAt,
@@ -130,6 +146,9 @@ describe.skipIf(!disposableUri)("Tutor scheduling with a MongoDB replica set", (
     expect(edits.map((res) => res.status).sort()).toEqual([200, 409]);
     expect((await update(req("PATCH", classPath, { action: "status", status: "COMPLETED", expectedRevision: 2 }), params)).status).toBe(409);
     expect((await update(req("PATCH", classPath, { action: "status", status: "ONGOING", expectedRevision: 2 }), params)).status).toBe(200);
+    credentials=tutorCookie;
+    expect(await (await tutorJoin(req("POST",classPath,{}),params)).json()).toMatchObject({joinUrl:editable.meetingUrl});
+    credentials=adminCookie;
     const parent = { userId: `parent_${unique}`, email: `parent-${unique}@example.test`, fullName: "Fixture Parent", username: "parent", role: "PARENT" as const };
     const studentId = `student_${unique}`;
     const enrollmentId = `enrollment_${unique}`;
@@ -145,8 +164,14 @@ describe.skipIf(!disposableUri)("Tutor scheduling with a MongoDB replica set", (
         body: method === "POST" ? JSON.stringify({ studentId: targetStudent, classId: id }) : undefined,
       },
     );
+    await driver.withDatabase(db=>tutorDashboardDb(db).collection("tutor_recording_publications").insertMany([
+      {courseId,batchId,title:"Allowed",videoUrl:"/api/learning/videos/blob/allowed"},
+      {courseId,batchId:"unrelated",title:"Other"},
+      {courseId,batchId,title:"Withdrawn",unpublishedAt:new Date()}
+    ]));
     const studentListing = await (await studentClasses(studentRequest("GET"))).json();
     expect(studentListing).toMatchObject({ classes: [{ id }] });
+    expect(studentListing.replays).toMatchObject([{title:"Allowed"}]);
     expect(studentListing.classes[0]).not.toHaveProperty("meetingUrl");
     expect((await join(studentRequest("POST", "another-student"))).status).toBe(404);
     for (const mismatch of [{ courseId: "wrong-course" }, { cohortBatchId: "wrong-batch" }, { status: "PENDING_PAYMENT" }]) {
@@ -177,6 +202,8 @@ describe.skipIf(!disposableUri)("Tutor scheduling with a MongoDB replica set", (
     expect(await result.json()).toEqual({ success: true, hasMore: false, recordings: [
       { ...recorded, delivery: "queued", createdAt: expect.any(String) },
     ] });
+    credentials=tutorCookie;
+    expect((await tutorJoin(req("POST",classPath,{}),params)).status).toBe(409);
     expect((await tutorBatches(req("GET", "/api/tutor/batches?batchId=unassigned"))).status).toBe(404);
     const batchResponse = await tutorBatches(req("GET", "/api/tutor/batches?batchId=" + batchId));
     expect(await batchResponse.json()).toMatchObject({ success: true, activeBatch: { id: batchId } });

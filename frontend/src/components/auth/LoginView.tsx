@@ -1,10 +1,11 @@
 "use client";
+import { TutorAccess } from "./TutorAccess";
 
 import { useState, Suspense } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Loader2, Shield, ShieldCheck } from "lucide-react";
+import { Loader2, Shield } from "lucide-react";
 import { Logo } from "@/components/ui/Logo";
 import { LoadingSessionOverlay } from "@/components/ui/LoadingSessionOverlay";
 import { AuthRoleSwitcher, type AuthRole } from "@/components/auth/AuthRoleSwitcher";
@@ -83,8 +84,6 @@ function LoginForm({ initialRole }: LoginViewProps) {
 
   const heading = isAdminRequested
     ? "Admin sign-in"
-    : isTutorRequested
-    ? "Tutor sign-in"
     : isStudentRequested
     ? "Student sign-in"
     : "Welcome back";
@@ -93,16 +92,13 @@ function LoginForm({ initialRole }: LoginViewProps) {
     ? errorParam === "admin_required"
       ? "Sign in with your ThinkOva super-admin account to access the admin dashboard."
       : "Sign in with your ThinkOva administrator account to approve schools and manage recordings."
-    : isTutorRequested
-    ? "Tutors access cohort rosters, live classes, recordings, and lab schedules."
     : "Parents manage the account. Students pick their profile next.";
 
   const emailPlaceholder = isAdminRequested
     ? "admin@thinkova.ai"
-    : isTutorRequested
-    ? "rohit.tutor@thinkova.ai"
     : "priya.sharma@gmail.com";
 
+  if (isTutorRequested) return <TutorAccess redirect={redirectParam} />;
   return (
     <div className="relative flex min-h-screen w-full flex-col lg:flex-row bg-[#F8F7F4] text-[#0B0C0F]">
       <LoadingSessionOverlay
@@ -155,15 +151,6 @@ function LoginForm({ initialRole }: LoginViewProps) {
             {heading}
           </h1>
           <p className="mt-1.5 text-sm leading-[22px] text-[#667085]">{subtitle}</p>
-
-          {isTutorRequested && (
-            <div className="mt-4 flex items-center gap-2.5 rounded-2xl border border-indigo-200/80 bg-indigo-50/80 p-3.5 text-xs text-indigo-900 shadow-sm">
-              <ShieldCheck className="size-4 shrink-0 text-indigo-600" />
-              <span>
-                <strong>Tutor Portal:</strong> Sign in with your ThinkOva Instructor credentials to access class rosters, recordings, and evaluations.
-              </span>
-            </div>
-          )}
 
           {isAdminRequested && (
             <div className="mt-4 flex items-center gap-2.5 rounded-2xl border border-amber-200/80 bg-amber-50/80 p-3.5 text-xs text-amber-900 shadow-sm">
@@ -262,7 +249,7 @@ function LoginForm({ initialRole }: LoginViewProps) {
             <p className="mt-8 text-center text-xs text-[#5A5F6B]">
               New to ThinkOva?{" "}
               <Link href={signupHref} className="font-semibold text-[#FF6026] hover:underline">
-                {isTutorRequested ? "Register as a tutor" : "Create a student account"}
+                Create a student account
               </Link>
             </p>
           )}

@@ -66,7 +66,8 @@ function base64UrlDecode(str: string): string {
  * Creates a signed HMAC-SHA256 session token
  */
 export async function createSessionToken(
-  payload: Omit<AuthSessionPayload, "createdAt" | "expiresAt" | "sessionId">
+  payload: Omit<AuthSessionPayload, "createdAt" | "expiresAt" | "sessionId">,
+  userAgent?: string | null
 ): Promise<string> {
   const secret = getSessionSecret();
   const now = Date.now();
@@ -82,7 +83,7 @@ export async function createSessionToken(
   const data = `${header}.${body}`;
   const signature = crypto.createHmac("sha256", secret).update(data).digest("base64url");
 
-  await dbRouter.upsert("sessions", { id: fullPayload.sessionId, userId: payload.userId, expiresAt: new Date(fullPayload.expiresAt) }, "commerce");
+  await dbRouter.upsert("sessions", { id: fullPayload.sessionId, userId: payload.userId, expiresAt: new Date(fullPayload.expiresAt), ...(userAgent ? {userAgent: userAgent.slice(0,256)} : {}) }, "commerce");
   return `${data}.${signature}`;
 }
 

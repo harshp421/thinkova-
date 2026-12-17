@@ -49,6 +49,7 @@ export async function uploadSourceRecording(input: {
   courseId: string;
   weekNumber: number;
   batchId?: string;
+  classId?:string;
   onProgress: (percent: number) => void;
 }) {
   const { owner, file, courseId, weekNumber, batchId, onProgress } = input;
@@ -56,7 +57,7 @@ export async function uploadSourceRecording(input: {
     JSON.stringify([file.name, file.size, file.lastModified, file.type]),
     file.slice(0, 64 * 1024), file.slice(-64 * 1024),
   ]));
-  const key = JSON.stringify([fingerprint, courseId, weekNumber, batchId]);
+  const key = JSON.stringify([fingerprint, courseId, weekNumber, batchId,input.classId]);
   const previous = savedUpload(owner);
   let ticket: RecordingJob | undefined;
   if (previous?.key === key) {
@@ -66,7 +67,7 @@ export async function uploadSourceRecording(input: {
   if (!ticket) {
     ticket = await responseData(await fetch(endpoint, {
       method: "POST", headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ transfer: "chunks", courseId, weekNumber, batchId,
+      body: JSON.stringify({ transfer: "chunks", classId:input.classId,courseId, weekNumber, batchId,
         fileName: file.name, contentType: file.type, sizeBytes: file.size, sourceIdentity: fingerprint }),
     }));
     try { localStorage.setItem(storageKey(owner), JSON.stringify({ id: ticket.videoId, key })); }

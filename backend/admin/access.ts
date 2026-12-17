@@ -19,7 +19,7 @@ export function database(domain: "schools" | "commerce") {
   return driver as MongoDatabaseDriver;
 }
 
-export async function readBody(req: NextRequest) {
+export async function readBody(req: NextRequest, limit=16384) {
   if (req.headers.get("content-type")?.split(";")[0]?.trim() !== "application/json") {
     throw new DashboardError(415, "Send application/json.");
   }
@@ -31,7 +31,7 @@ export async function readBody(req: NextRequest) {
     const part = await reader.read();
     if (part.done) break;
     size += part.value.length;
-    if (size > 16384) {
+    if (size > limit) {
       await reader.cancel();
       throw new DashboardError(413, "Request too large.");
     }

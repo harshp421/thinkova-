@@ -2,7 +2,7 @@ import { BuildTaskData, SubmittedFile } from "@shared/data/learning-tasks";
 import { LiveClassSession, BeforeJoinCheckItem } from "@shared/data/live-classes";
 
 export type ActiveTab = "course" | "lesson" | "quiz" | "build-task";
-export type CourseSubTab = "courses" | "live" | "progress";
+export type CourseSubTab = "doubts" | "courses" | "live" | "progress";
 export type LessonSubTab = "overview" | "notes" | "materials" | "build-task";
 
 export interface TutorQnAItem {

@@ -15,7 +15,7 @@ type Context = { params: Promise<{ uploadId: string }> };
 async function handle(req: NextRequest, { params }: Context) {
   const session = await getSessionFromRequest(req);
   if (!session) return NextResponse.json({ error: "Authentication required" }, { status: 401 });
-  if (!["TUTOR", "SUPER_ADMIN"].includes(session.role)) {
+  if (session.role !== "SUPER_ADMIN") {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
   const { uploadId } = await params;

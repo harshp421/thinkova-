@@ -1,3 +1,5 @@
+import { POST as issue } from "@backend/app/api/admin/tutor-invites/route";
+import { POST as activate } from "@backend/app/api/auth/tutor-invite/route";
 import { adminDashboardDb } from "../backend/database/admin-dashboard";
 import { retrySignupEmail } from "../backend/notifications/signup-retry";
 import { graphMailer } from "../backend/notifications/graph-mailer";
@@ -121,6 +123,24 @@ it.skipIf(!uri)("onboards a tutor, reviews requests once and reconciles payments
       await db.collection("students").insertOne({ id: "child", parentUserId: "family", fullName: "Learner" });
       await db.collection("enrollments").insertOne({ id: "e1", cohortBatchId: batch.id, courseId: "rover", status: "ENROLLED", studentId: "child" });
     });
+    const overview = await batches(request(tutor,"GET",undefined,"?view=overview"));
+    expect(overview.status).toBe(200);
+    const data = await overview.json();
+    expect(data.students).toEqual([{id:"child",name:"Learner",courseId:"rover",batchId:batch.id}]);
+    expect(data.reviews).toEqual([]);
+    expect(data.batches.map((b:{id:string})=>b.id)).toEqual([batch.id]);
+    expect(data.roster).toBeUndefined();
+    expect(data.offerings).toMatchObject([{batchId:batch.id,courseId:"rover",title:"Rover"}]);
+    const cohort=(params:string)=>batches(request(tutor,"GET",undefined,"?batchId="+batch.id+"&"+params));
+    const learners=await (await cohort("view=students&courseId=rover")).json();
+    expect(learners.students).toMatchObject([{id:"child",name:"Learner"}]);
+    expect(learners.students[0]).not.toHaveProperty("parentUserId");
+    expect((await cohort("view=students&courseId=unassigned")).status).toBe(404);
+    expect((await cohort("view=student&courseId=rover&studentId=other")).status).toBe(404);
+    expect((await cohort("view=student&courseId=rover")).status).toBe(404);
+    const detail=await cohort("view=student&courseId=rover&studentId=child");
+    expect(await detail.json()).toMatchObject({student:{name:"Learner",id:"child"},open:0,attendance:{held:0,present:0}});
+    expect(detail.headers.get("cache-control")).toContain("no-store");
     const summary = (token: string) => GET(request(token, "GET", undefined, "?enrollmentId=e1"), context("enrollment-overview"));
     expect((await summary(tutor)).status).toBe(403);
     expect(await (await summary(admin)).json()).toMatchObject({ student: { id: "child" }, school: { id: school.id },
@@ -157,6 +177,25 @@ it.skipIf(!uri)("onboards a tutor, reviews requests once and reconciles payments
     expect((await ask(request(tutor, "POST", answer))).status).toBe(200);
     const history = await questions(request(family, "GET", undefined, "?studentId=child&courseId=rover"));
     expect((await history.json()).questions[0].tutorReply.message).toBe(answer.message);
+    const doubtSummary = await (await questions(request(family,"GET",undefined,"?studentId=child&summary=true"))).json();
+    expect(doubtSummary.latest).toMatchObject({id:question.id,status:"answered",tutorReply:{message:answer.message}});
+    expect(doubtSummary.latest.messages).toBeUndefined();
+    const follow = {action:"followup",studentId:"child",questionId:question.id,message:"Which motor?",revision:1};
+    expect((await ask(request(await login("other","PARENT"),"POST",follow))).status).toBe(403);
+    const attempts = await Promise.all([1,2].map(()=>ask(request(family,"POST",follow))));
+    expect(attempts.map(r=>r.status).sort()).toEqual([200,409]);
+    const inbox = await (await questions(request(tutor,"GET",undefined,"?all=true"))).json();
+    expect(inbox.questions[0]).toMatchObject({status:"submitted",revision:2});
+    expect((await ask(request(tutor,"POST",answer))).status).toBe(409);
+    expect((await ask(request(tutor,"POST",{...answer,message:"Left motor.",revision:2,resolve:false}))).status).toBe(200);
+    const updated = await (await questions(request(family,"GET",undefined,"?studentId=child&courseId=rover"))).json();
+    expect(updated.questions[0].status).toBe("waiting");
+    expect(updated.questions[0].messages.map((m:{message:string})=>m.message)).toEqual([question.questionText,answer.message,follow.message,"Left motor."]);
+    const closed=await (await ask(request(family,"POST",{...follow,action:"resolve",revision:3}))).json();
+    expect(closed.question).toMatchObject({status:"answered",resolvedBy:question.studentName});
+    const reopened=await (await ask(request(tutor,"POST",{action:"reopen",questionId:question.id,revision:4}))).json();
+    expect(reopened.question).toMatchObject({status:"submitted",resolvedAt:null,revision:5});
+    expect(reopened.question.messages).toHaveLength(4);
     expect((await write("assignments", { batchId: batch.id, courseId: "rover", status: "INACTIVE" }, "PATCH")).status).toBe(200);
     expect((await (await videos(request(tutor, "GET", undefined, query))).json()).courses).toEqual([]);
     expect(await (await batches(request(tutor))).json()).toMatchObject({ roster: [], assessments: [] });
@@ -385,7 +424,7 @@ it("rejects self-assigned admin roles and separates dashboard redirects", async 
   expect(portalDestination("/who-is-learning", "/tutor")).toBe("/who-is-learning");
 });
 
-it.skipIf(!uri)("keeps tutor applications inactive across databases until admin verification", async () => {
+it.skipIf(!uri)("restricts tutor provisioning to verified one-time management invitations", async () => {
   if (!uri?.match(/^mongodb:\/\/127\.0\.0\.1:\d+\/thinkova_class_test\?directConnection=true$/)) throw Error("Local Mongo required.");
   const schools = new MongoDatabaseDriver(uri.replace("thinkova_class_test", "signup_schools"));
   const commerce = new MongoDatabaseDriver(uri.replace("thinkova_class_test", "signup_commerce"));
@@ -399,23 +438,37 @@ it.skipIf(!uri)("keeps tutor applications inactive across databases until admin 
     password: "fixture-only-password", role: "tutor", whatsappUpdates: true };
   const enter = (portal: string) => signIn(request("", "POST", { identifier: payload.email, password: payload.password, portal }));
   try {
-    const result = await signup(request("", "POST", payload));
+    expect((await signup(request("", "POST", payload))).status).toBe(403);
+    const admin = await login("registrar","SUPER_ADMIN");
+    const fields={fullName:payload.fullName,email:payload.email,phone:payload.phone,backgroundVerified:true};
+    expect((await issue(request(await login("family","PARENT"),"POST",fields))).status).toBe(403);
+    expect((await issue(request(admin,"POST",{...fields,backgroundVerified:false}))).status).toBe(400);
+    const first=await issue(request(admin,"POST",fields));
+    expect(first.status).toBe(200);
+    const pending=await schools.withDatabase(db=>db.collection("tutors").findOne({email:fields.email}));
+    expect(pending).toMatchObject({status:"INACTIVE",invitePending:true});
+    expect(await commerce.withDatabase(db=>db.collection("users").findOne({email:fields.email}))).toBeNull();
+    const details={fullName:fields.fullName,email:fields.email,code:(await first.json()).code,password:payload.password,subject:"Science",availability:"Mondays",accepted:true};
+    const second=await issue(request(admin,"POST",fields));
+    expect((await activate(request("","POST",details))).status).toBe(403);
+    details.code=(await second.json()).code;
+    expect((await activate(request("","POST",{...details,email:"wrong@example.test"}))).status).toBe(403);
+    expect((await activate(request("","POST",{...details,fullName:"Someone else"}))).status).toBe(403);
+    const result=await activate(request("","POST",details));
     expect(result.status).toBe(201);
     expect(result.headers.get("set-cookie")).toBeNull();
-    expect(await result.json()).toMatchObject({ redirectTo: "/tutor-pending", pendingApproval: true });
+    expect((await activate(request("","POST",details))).status).toBe(403);
+    expect((await issue(request(admin,"POST",fields))).status).toBe(409);
     const user = await commerce.withDatabase(db => db.collection("users").findOne({ email: payload.email }));
     expect(user?.role).toBe("TUTOR");
     const profile = await schools.withDatabase(db => db.collection("tutors").findOne({ userId: user?.id }));
-    expect(profile).toMatchObject({ status: "INACTIVE", backgroundVerified: false, email: payload.email });
+    expect(profile).toMatchObject({ id:pending?.id,status: "ACTIVE", backgroundVerified: true, email: payload.email });
     expect(profile).not.toHaveProperty("passwordHash");
     expect(await commerce.count("students")).toBe(0);
-    expect((await signup(request("", "POST", payload))).status).toBe(409);
-    expect(mail).toHaveBeenCalledTimes(1);
-    expect(wa).toHaveBeenCalledTimes(1);
-    expect(wa.mock.calls[0]?.[0].templateName).toBe("tutor_application_received");
-    expect(JSON.stringify([mail.mock.calls, wa.mock.calls])).not.toMatch(/child|parent/i);
+    expect(mail).not.toHaveBeenCalled();
+    expect(wa).not.toHaveBeenCalled();
+    await schools.update("tutors",profile!.id,{status:"INACTIVE",backgroundVerified:false});
     expect((await enter("tutor")).status).toBe(403);
-    const admin = await login("registrar", "SUPER_ADMIN");
     await commerce.update("users", "registrar", { passwordHash: hashPassword(payload.password) });
     const adminLogin = await signIn(request("", "POST", { identifier: "registrar@example.test", password: payload.password }));
     expect((await adminLogin.json()).redirectTo).toBe("/admin/schools");
@@ -435,10 +488,7 @@ it.skipIf(!uri)("keeps tutor applications inactive across databases until admin 
     expect((await checkout(request(token, "POST", {}))).status).toBe(403);
     expect((await dashboard(request(token))).status).toBe(403);
     expect(await commerce.count("students")).toBe(0);
-    const another = { ...payload, email: "another@example.test", phone: "9876543211", whatsappUpdates: false };
-    expect((await signup(request("", "POST", another))).status).toBe(201);
-    expect(wa).toHaveBeenCalledTimes(1);
-    expect(await schools.count("tutors")).toBe(2);
+    expect(await schools.count("tutors")).toBe(1);
     expect((await PATCH(request(admin, "PATCH", { id: profile?.id, status: "INACTIVE", backgroundVerified: false }),
       context("tutors"))).status).toBe(200);
     expect((await account(request(token))).status).toBe(401);

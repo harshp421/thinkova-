@@ -3,8 +3,6 @@ import { NextRequest, NextResponse } from "next/server";
 import { dbManager } from "@backend/database/client";
 import { notificationDispatcher } from "@backend/notifications/dispatcher";
 import { createSessionToken, setSessionCookie } from "@backend/lib/auth-session";
-import { registerTutor } from "@backend/lib/tutor-registration";
-import { DashboardError } from "@backend/admin/access";
 import { hashPassword } from "@backend/auth/crypto";
 
 export async function POST(req: NextRequest) {
@@ -21,7 +19,7 @@ export async function POST(req: NextRequest) {
     if (!["student", "parent", "tutor"].includes(requested)) {
       return NextResponse.json({ error: "Invalid account type." }, { status: 400 });
     }
-    const isTutor = requested === "tutor";
+    if (requested === "tutor") return NextResponse.json({ error: "Use your management invitation to activate a tutor account." }, { status: 403 });
     const fullName = String(body.fullName || "").trim();
     const email = String(body.email || "").toLowerCase().trim();
     const phone = String(body.phone || "").trim();
@@ -40,7 +38,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Please enter a valid 10-digit mobile number." }, { status: 400 });
     }
 
-    if ((isTutor || password) && password.length < 6) {
+    if (password && password.length < 6) {
       return NextResponse.json({ error: "Password must be at least 6 characters." }, { status: 400 });
     }
 
@@ -74,38 +72,13 @@ export async function POST(req: NextRequest) {
       username,
       email,
       phone,
-      role: isTutor ? "TUTOR" as const : "PARENT" as const,
-      isPhoneVerified: !isTutor,
-      isEmailVerified: !isTutor,
+      role: "PARENT" as const,
+      isPhoneVerified: true,
+      isEmailVerified: true,
       consentTimestamp: new Date(),
       createdAt: new Date(),
       passwordHash,
     };
-
-    if (isTutor) {
-      try {
-        await registerTutor({ ...user, phone: phone10 });
-      } catch (error) {
-        if (error instanceof DashboardError && error.status === 409) {
-          return NextResponse.json({ error: error.message }, { status: 409 });
-        }
-        if (error instanceof Error && "code" in error && error.code === 11000) {
-          return NextResponse.json({ error: "This tutor account already exists." }, { status: 409 });
-        }
-        return NextResponse.json({ error: "Tutor registration is unavailable. Please retry." }, { status: 503 });
-      }
-      const message = "We received your ThinkOva tutor application. An administrator will verify your profile before you can sign in to the tutor dashboard.";
-      const metadata = { userId, event: "TUTOR_APPLICATION" };
-      const notices: Promise<unknown>[] = [notificationDispatcher.sendEmail({
-        to: email, subject: "ThinkOva tutor application received", text: message, html: `<p>${message}</p>`, metadata,
-      })];
-      if (body.whatsappUpdates === true) notices.push(notificationDispatcher.sendWhatsApp({
-        to: phone, templateName: "tutor_application_received", fallbackText: message, metadata,
-      }));
-      await Promise.allSettled(notices);
-      // Pending applicants get neither a staff session nor access to parent onboarding.
-      return NextResponse.json({ success: true, pendingApproval: true, redirectTo: "/tutor-pending" }, { status: 201 });
-    }
 
     // Save to dynamic database layer
     await dbManager.commerce.upsertUser(user);

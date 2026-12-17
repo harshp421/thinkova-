@@ -1,5 +1,8 @@
 "use client";
+import {CourseRelease} from "@/components/learning/CourseRelease";
 
+import {useDoubts} from "@/components/doubts/useDoubts";
+import {StudentDoubts} from "@/components/doubts/Conversation";
 import React, { useState, useEffect } from "react";
 import { useParams, useSearchParams, useRouter } from "next/navigation";
 import { BookOpen, ArrowRight } from "lucide-react";
@@ -9,15 +12,12 @@ import { cn } from "@/lib/utils";
 import { TASK_DEFINITIONS } from "@shared/data/learning-tasks";
 import {
   BEFORE_YOU_JOIN_ITEMS,
-  PAST_RECORDINGS,
-  LiveClassSession,
   BeforeJoinCheckItem,
-  ReplayItem,
 } from "@shared/data/live-classes";
 import {
   ActiveTab,
   CourseSubTab,
-  TutorQnAItem,
+
   CourseRoadmapSection,
   LiveClassesSection,
   ProgressCertificatesSection,
@@ -25,7 +25,6 @@ import {
   QuizSection,
   BuildTaskSection,
   AskTutorModal,
-  RecordingModal,
 } from "@/components/learning";
 import { LoadingSessionOverlay } from "@/components/ui/LoadingSessionOverlay";
 
@@ -157,44 +156,18 @@ export default function MyLearningPage() {
       : "course"
   );
   const [courseSubTab, setCourseSubTab] = useState<CourseSubTab>(
-    initialTabParam === "live" || initialTabParam === "progress" ? initialTabParam : "courses"
+    initialTabParam === "doubts" || initialTabParam === "live" || initialTabParam === "progress" ? initialTabParam : "courses"
   );
   const [activeTaskId, setActiveTaskId] = useState<string>(initialTaskId);
   const [isLessonCompleted, setIsLessonCompleted] = useState(false);
 
   // Live classes & recordings state
   const [beforeJoinList, setBeforeJoinList] = useState<BeforeJoinCheckItem[]>(BEFORE_YOU_JOIN_ITEMS);
-  const [activeRecordingModal, setActiveRecordingModal] = useState<LiveClassSession | null>(null);
 
   // "Ask a Question" Modal & Real-time Tutor Sync
   const [isAskModalOpen, setIsAskModalOpen] = useState(false);
-  const [tutorQnAList, setTutorQnAList] = useState<TutorQnAItem[]>([]);
-  useEffect(() => {
-    setTutorQnAList([]);
-    if (!studentId || !activeCourseId) return;
-    const controller = new AbortController();
-    async function refresh() {
-      const query = new URLSearchParams({ studentId, courseId: activeCourseId });
-      const response = await fetch("/api/learning/tutor-question?" + query, {
-        cache: "no-store", signal: controller.signal,
-      }).catch(() => null);
-      if (!response?.ok) return;
-      const data = await response.json().catch(() => null);
-      if (!data?.questions || controller.signal.aborted) return;
-      setTutorQnAList(data.questions.map((item: {
-        id: string; questionText: string; createdAt: string;
-        tutorReply?: { message: string; tutorName: string; tutorRole: string; repliedAt: string };
-      }) => ({
-        id: item.id, question: item.questionText, askedAt: new Date(item.createdAt).toLocaleString(),
-        tutorName: item.tutorReply?.tutorName ?? "", tutorRole: item.tutorReply?.tutorRole ?? "",
-        reply: item.tutorReply?.message,
-        repliedAt: item.tutorReply && new Date(item.tutorReply.repliedAt).toLocaleString(),
-      })));
-    }
-    void refresh();
-    window.addEventListener("focus", refresh);
-    return () => { controller.abort(); window.removeEventListener("focus", refresh); };
-  }, [studentId, activeCourseId]);
+  const doubts=useDoubts(studentId?new URLSearchParams(activeView==="lesson"&&activeCourseId?{studentId,courseId:activeCourseId}:{studentId}).toString():"");
+  const conversation=<StudentDoubts store={doubts}/>;
 
   // Dynamic navigation router with unique ID variations & browser history push
   const navigateView = (
@@ -275,19 +248,6 @@ export default function MyLearningPage() {
     );
   };
 
-  // Open replay recording modal
-  const handleOpenRecording = (replay: ReplayItem) => {
-    const session =
-      PAST_RECORDINGS.find(
-        (r) =>
-          r.title.toLowerCase().includes(replay.title.toLowerCase().slice(0, 10)) ||
-          r.id === replay.id
-      ) ||
-      PAST_RECORDINGS[0] ||
-      null;
-    setActiveRecordingModal(session);
-  };
-
   if (authLoading && !user) {
     return (
       <div className="relative flex min-h-screen w-full items-center justify-center bg-[#F4F3EE]">
@@ -314,14 +274,14 @@ export default function MyLearningPage() {
           {/* ========================================================================= */}
           {activeView === "course" && (
             <div className="space-y-7">
-              {/* Header Title & Subtabs */}
+              {activeCourseId&&<CourseRelease key={studentId+activeCourseId} student={studentId} course={activeCourseId}/>}
               <div>
                 <h1 className="font-display text-[32px] sm:text-[36px] font-semibold text-[#0B0C0F] tracking-tight">
                   My learning
                 </h1>
 
                 {/* Sub-Tabs (Courses, Live classes, Progress and certificates) */}
-                <div className="mt-5 flex items-center gap-8 border-b border-[#E3E0D9]">
+                <div className="mt-5 flex flex-wrap items-center gap-x-8 gap-y-2 border-b border-[#E3E0D9]">
                   <button
                     type="button"
                     onClick={() => navigateView("course", { tab: "courses" })}
@@ -346,6 +306,18 @@ export default function MyLearningPage() {
                     )}
                   >
                     Live classes
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => navigateView("course", { tab: "doubts" })}
+                    className={cn(
+                      "pb-3 text-sm font-semibold transition-all duration-200 cursor-pointer relative",
+                      courseSubTab === "doubts"
+                        ? "text-[#0B0C0F] after:absolute after:bottom-0 after:left-0 after:right-0 after:h-0.5 after:bg-[#FF6026]"
+                        : "text-[#5A5F6B] hover:text-[#0B0C0F]"
+                    )}
+                  >
+                    My doubts {doubts.items.length || ""}
                   </button>
 
                   <button
@@ -402,6 +374,10 @@ export default function MyLearningPage() {
                 </div>
               ) : (
                 <>
+                  {courseSubTab==="doubts"&&<section className="rounded-3xl bg-white p-6">
+                  <div className="mb-4 flex flex-wrap items-center justify-between gap-3"><h2 className="text-xl font-semibold">Questions for your tutor</h2>
+                  <button className="rounded-full bg-[#ff6026] px-5 py-3 text-sm font-semibold text-white" onClick={()=>setIsAskModalOpen(true)}>Ask a question</button></div>
+                  {conversation}</section>}
                   {/* Subtab 1: Courses Roadmap */}
                   {courseSubTab === "courses" && (
                     <CourseRoadmapSection
@@ -426,7 +402,6 @@ export default function MyLearningPage() {
                       studentId={studentId}
                       beforeJoinList={beforeJoinList}
                       onToggleBeforeJoin={handleToggleBeforeJoin}
-                      onOpenRecording={handleOpenRecording}
                     />
                   )}
 
@@ -465,7 +440,7 @@ export default function MyLearningPage() {
                 navigateView("build-task", { taskId: tid || "level-6-memory" })
               }
               onOpenAskModal={() => setIsAskModalOpen(true)}
-              tutorQnAList={tutorQnAList}
+              conversation={conversation}
             />
           )}
 
@@ -486,7 +461,7 @@ export default function MyLearningPage() {
           {/* VIEW D: BUILD TASK WORKSPACE                                              */}
           {/* ========================================================================= */}
           {activeView === "build-task" && (
-            <BuildTaskSection
+            <BuildTaskSection key={studentId+":"+activeTaskId}
               studentId={studentId}
               activeTaskId={activeTaskId}
               onCloseTask={() => navigateView("course")}
@@ -502,14 +477,8 @@ export default function MyLearningPage() {
             onClose={() => setIsAskModalOpen(false)}
             studentId={studentId}
             courseId={activeCourseId || undefined}
-            onQuestionSubmitted={(newItem) =>
-              setTutorQnAList((prev) => [newItem, ...prev])
-            }
-          />
-
-          <RecordingModal
-            recording={activeRecordingModal}
-            onClose={() => setActiveRecordingModal(null)}
+            lessonTitle={activeView==="lesson"?"Week "+activeWeekNumber:undefined}
+            onQuestionSubmitted={doubts.add}
           />
 
         </div>

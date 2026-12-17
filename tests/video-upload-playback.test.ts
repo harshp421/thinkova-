@@ -22,9 +22,10 @@ import { GET as streamVideo } from "../backend/app/api/learning/videos/stream/[f
 import { POST as completeUpload, PUT as transferVideo } from "../backend/app/api/tutor/videos/upload/[uploadId]/route";
 import { GET as getBlobVideo } from "../backend/app/api/learning/videos/blob/[uploadId]/route";
 
-describe("Tutor Video Upload, Catalog & Student Playback Pipeline", () => {
+describe("Admin Video Upload, Catalog & Student Playback Pipeline", () => {
   let tempUploadDir = "";
   let tutorToken = "";
+  let adminToken="";
   let parentToken = "";
 
   beforeEach(async () => {
@@ -150,6 +151,7 @@ describe("Tutor Video Upload, Catalog & Student Playback Pipeline", () => {
       updatedAt: new Date(),
     });
 
+    adminToken=await createTestSession({role:"SUPER_ADMIN",userId:"host",username:"host",fullName:"Host",email:"host@example.test"});
     tutorToken = await createTestSession({
       userId: "tutor_rohan",
       email: "rohan.tutor@thinkova.ai",
@@ -187,7 +189,7 @@ describe("Tutor Video Upload, Catalog & Student Playback Pipeline", () => {
   function uploadRequest(overrides: Record<string, unknown> = {}) {
     return new NextRequest("http://localhost:3000/api/tutor/videos/upload", {
       method: "POST",
-      headers: { Cookie: `${SESSION_COOKIE_NAME}=${tutorToken}`, "Content-Type": "application/json" },
+      headers: { Cookie: `${SESSION_COOKIE_NAME}=${adminToken}`, "Content-Type": "application/json" },
       body: JSON.stringify({ courseId: "robotics-starter", weekNumber: 3, batchId: "batch_rohan_01", fileName: "lesson.mp4", contentType: "video/mp4", sizeBytes: 1024, ...overrides }),
     });
   }
@@ -231,7 +233,7 @@ describe("Tutor Video Upload, Catalog & Student Playback Pipeline", () => {
     });
     const context = { params: Promise.resolve({ uploadId: id }) };
     const transfer = (size: number) => transferVideo(new NextRequest("http://localhost:3000" + ticket.uploadUrl, {
-      method: "PUT", headers: { Cookie: `${SESSION_COOKIE_NAME}=${tutorToken}`, "Content-Type": "video/mp4" },
+      method: "PUT", headers: { Cookie: `${SESSION_COOKIE_NAME}=${adminToken}`, "Content-Type": "video/mp4" },
       body: bytes.slice(0, size),
     }), context);
     if (storage === "local_disk") {
@@ -258,7 +260,7 @@ describe("Tutor Video Upload, Catalog & Student Playback Pipeline", () => {
         },
       });
       const res = await transferVideo(new NextRequest("http://localhost:3000" + ticket.uploadUrl, {
-        method: "PUT", duplex: "half", headers: { Cookie: `${SESSION_COOKIE_NAME}=${tutorToken}`, "Content-Type": "video/mp4" }, body,
+        method: "PUT", duplex: "half", headers: { Cookie: `${SESSION_COOKIE_NAME}=${adminToken}`, "Content-Type": "video/mp4" }, body,
       }), { params: Promise.resolve({ uploadId: ticket.videoId }) });
       expect(res.status).toBe(200);
       expect((await res.json()).videoId).toBe(ticket.videoId);
@@ -281,12 +283,12 @@ describe("Tutor Video Upload, Catalog & Student Playback Pipeline", () => {
 
     const publish = () => postTutorVideo(new NextRequest("http://localhost:3000/api/tutor/videos", {
       method: "POST",
-      headers: { Cookie: `${SESSION_COOKIE_NAME}=${tutorToken}`, "Content-Type": "application/json" },
+      headers: { Cookie: `${SESSION_COOKIE_NAME}=${adminToken}`, "Content-Type": "application/json" },
       body: JSON.stringify({ courseId: "robotics-starter", batchId: "batch_rohan_01", weekNumber: 3, videoUrl: ticket.videoUrl }),
     }));
     expect((await publish()).status).toBe(409);
     const completionRequest = new NextRequest(`http://localhost:3000/api/tutor/videos/upload/${ticket.uploadId}`, {
-      method: "POST", headers: { Cookie: `${SESSION_COOKIE_NAME}=${tutorToken}` },
+      method: "POST", headers: { Cookie: `${SESSION_COOKIE_NAME}=${adminToken}` },
     });
     const context = { params: Promise.resolve({ uploadId: ticket.uploadId }) };
     const azure = vi.fn().mockResolvedValue(new Response(null, { headers: {
@@ -330,7 +332,7 @@ describe("Tutor Video Upload, Catalog & Student Playback Pipeline", () => {
     expect((await uploadVideo(uploadRequest())).status).toBe(503);
     configureAzure();
     expect((await uploadVideo(uploadRequest({ batchId: null }))).status).toBe(400);
-    expect((await uploadVideo(uploadRequest({ batchId: undefined }))).status).toBe(403);
+    expect((await uploadVideo(uploadRequest({ batchId: undefined }))).status).toBe(200);
     expect((await uploadVideo(uploadRequest({ batchId: "missing" }))).status).toBe(404);
     expect((await uploadVideo(uploadRequest({ batchId: "batch_other_01" }))).status).toBe(403);
     expect((await uploadVideo(uploadRequest({ courseId: "missing-course" }))).status).toBe(404);
@@ -347,7 +349,7 @@ describe("Tutor Video Upload, Catalog & Student Playback Pipeline", () => {
     const completionRequest = new NextRequest(`http://localhost:3000/api/tutor/videos/upload/${ticket.uploadId}`, {
       method: "POST", headers: { Cookie: `${SESSION_COOKIE_NAME}=${otherToken}` },
     });
-    expect((await completeUpload(completionRequest, { params: Promise.resolve({ uploadId: ticket.uploadId }) })).status).toBe(404);
+    expect((await completeUpload(completionRequest, { params: Promise.resolve({ uploadId: ticket.uploadId }) })).status).toBe(403);
     expect(await dbManager.schools.getCourseVideoByWeek("robotics-starter", 3, "batch_other_01")).toBeNull();
   });
 
@@ -439,7 +441,7 @@ describe("Tutor Video Upload, Catalog & Student Playback Pipeline", () => {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
-          Cookie: `${SESSION_COOKIE_NAME}=${tutorToken}`,
+          Cookie: `${SESSION_COOKIE_NAME}=${adminToken}`,
         },
         body: JSON.stringify({
           courseId: "robotics-starter",

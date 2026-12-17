@@ -1,14 +1,13 @@
+import { mediaPlaylist, trackBlob } from "@backend/recordings/adaptive";
 import { NextRequest, NextResponse } from "next/server";
 import { dbManager } from "@backend/database/client";
 import { getSessionFromRequest } from "@backend/lib/auth-session";
 import { verifyTutorVideoAccess } from "@backend/lib/tutor-access";
-import { buildProtectedPlaybackUrl } from "@backend/lib/video-cdn";
-import { requireAzureVideoStorage, videoUploadUrl } from "@backend/lib/video-uploads";
+import { buildProtectedPlaybackUrl, DEFAULT_PLAYBACK_SAS_TTL_SECONDS } from "@backend/lib/video-cdn";
+import { recordingUuid, requireAzureVideoStorage, videoUploadUrl } from "@backend/lib/video-uploads";
 import { assignedRecordingCourses, findPublication } from "@backend/recordings/library";
 
 export const runtime = "nodejs";
-
-const UUID_REGEX = /^[a-f0-9-]{36}$/;
 
 function noStoreJson(body: Record<string, unknown>, status: number) {
   return NextResponse.json(body, {
@@ -26,21 +25,38 @@ async function handlePlayback(req: NextRequest, { params }: { params: Promise<{ 
   if (!session) return noStoreJson({ error: "Authentication required" }, 401);
 
   const { uploadId } = await params;
-  if (!UUID_REGEX.test(uploadId)) {
+  if (!recordingUuid.test(uploadId)) {
     return noStoreJson({ error: "Video unavailable" }, 404);
   }
 
   const upload = await dbManager.schools.getVideoUpload(uploadId);
-  if (!upload || upload.status !== "READY" || upload.storage === "local_disk") {
+  if (
+    !upload ||
+    upload.id !== uploadId ||
+    upload.unpublishedAt ||
+    upload.status !== "READY" ||
+    upload.storage === "local_disk"
+  ) {
     return noStoreJson({ error: "Video unavailable" }, 404);
   }
 
   let allowed = session.role === "SUPER_ADMIN";
-  if (session.role === "TUTOR" && session.userId === upload.ownerUserId) {
+  if (session.role === "TUTOR" && Boolean(session.userId)) {
     const batchAccess = await verifyTutorVideoAccess(session, upload.batchId);
     if (batchAccess.allowed) {
       const assignment = await assignedRecordingCourses(session, upload.batchId);
-      allowed = assignment.courseIds === null || assignment.courseIds.includes(upload.courseId);
+      const assigned = assignment.tutor && assignment.courseIds?.includes(upload.courseId);
+      if (assigned && upload.uploadedByAdmin) {
+        const published = await findPublication(uploadId);
+        allowed =
+          !!published &&
+          !!upload.batchId &&
+          published.tutorId === assignment.tutor?.id &&
+          upload.tutorId === published.tutorId &&
+          published.batchId === upload.batchId &&
+          published.courseId === upload.courseId &&
+          published.videoUrl === videoUploadUrl(uploadId);
+      } else allowed = !!assigned && session.userId === upload.ownerUserId;
     }
   }
   if (session.role === "PARENT") {
@@ -57,14 +73,18 @@ async function handlePlayback(req: NextRequest, { params }: { params: Promise<{ 
         for (const enrollment of enrollments) {
           if (enrollment.status !== "ENROLLED" || enrollment.courseId !== upload.courseId) continue;
           if (upload.batchId && upload.batchId !== enrollment.cohortBatchId) continue;
-          if (publication?.courseId === upload.courseId && publication.batchId === upload.batchId) {
+          if (
+            publication?.videoUrl === videoUploadUrl(uploadId) &&
+            publication.courseId === upload.courseId &&
+            publication.batchId === upload.batchId
+          ) {
             allowed = true;
             break;
           }
           const published = await dbManager.schools.getCourseVideoByWeek(
             upload.courseId,
             upload.weekNumber,
-            enrollment.cohortBatchId
+            enrollment.cohortBatchId,
           );
           if (published?.videoUrl === videoUploadUrl(uploadId)) {
             allowed = true;
@@ -82,7 +102,51 @@ async function handlePlayback(req: NextRequest, { params }: { params: Promise<{ 
     if (config.accountName !== upload.storageAccount || config.containerName !== upload.containerName) {
       return noStoreJson({ error: "Video storage configuration has changed" }, 503);
     }
-    const playback = buildProtectedPlaybackUrl(config, upload.blobName, upload.contentType);
+    const tracks = upload.renditions || [];
+    const query = req.nextUrl.searchParams;
+    const stream = query.get("stream");
+    const link = (kind: string, height?: number) => {
+      const p = new URLSearchParams({ stream: kind });
+      if (height) p.set("height", String(height));
+      if (query.get("studentId")) p.set("studentId", query.get("studentId")!);
+      return videoUploadUrl(uploadId) + "?" + p;
+    };
+    if (stream === "info")
+      return noStoreJson({ adaptive: tracks.length > 0, expiresIn: DEFAULT_PLAYBACK_SAS_TTL_SECONDS }, 200);
+    const playlist = (text: string) =>
+      new NextResponse(text, {
+        headers: {
+          "Content-Type": "application/vnd.apple.mpegurl",
+          "Cache-Control": "private, no-store",
+          Vary: "Cookie, Authorization",
+          "X-Content-Type-Options": "nosniff",
+        },
+      });
+    if (stream === "master" && tracks.length)
+      return playlist(
+        [
+          "#EXTM3U",
+          "#EXT-X-VERSION:4",
+          "#EXT-X-INDEPENDENT-SEGMENTS",
+          ...tracks.flatMap((t) => [
+            "#EXT-X-STREAM-INF:BANDWIDTH=" + t.bandwidth,
+            link("playlist", t.height),
+          ]),
+          "",
+        ].join("\n"),
+      );
+    const track = tracks.find((t) => String(t.height) === query.get("height"));
+    if (stream === "playlist" && track) return playlist(mediaPlaylist(track, link("media", track.height)));
+    if (stream !== null && (stream !== "media" || !track))
+      return noStoreJson({ error: "Video unavailable" }, 404);
+    // Every byte-range request rechecks the session. No SAS is persisted in a playlist.
+    const playback = buildProtectedPlaybackUrl(
+      config,
+      stream && track ? trackBlob(upload.blobName, track.height) : upload.blobName,
+      stream ? "video/mp2t" : upload.contentType,
+      new Date(),
+      DEFAULT_PLAYBACK_SAS_TTL_SECONDS,
+    );
     const response = NextResponse.redirect(playback.url, 307);
     response.headers.set("Cache-Control", "private, no-store");
     response.headers.set("Pragma", "no-cache");

@@ -1,3 +1,4 @@
+import {trackBlob} from "./adaptive";
 import path from "node:path";
 import { readdir, rmdir, unlink } from "node:fs/promises";
 import type { VideoUploadEntity } from "../database/types";
@@ -67,6 +68,7 @@ export async function cleanExpiredRecordingStaging(now = new Date()) {
   }).limit(20).toArray();
   for (const recording of abandonedBlobs) {
     try {
+      for(const track of recording.renditions||[])await removeAbandonedBlob({...recording,blobName:trackBlob(recording.blobName,track.height)});
       await removeAbandonedBlob(recording);
       await collection.updateOne(
         { id: recording.id, status: "EXPIRED" }, { $set: { orphanBlobCheckedAt: now } },

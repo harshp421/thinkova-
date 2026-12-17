@@ -104,7 +104,7 @@ export function AuthRoleSwitcher({
           }`}
         >
           <div className="flex flex-col gap-0.5">
-            {ROLES.filter(role => openMenu !== "signup" || role.id !== "admin").map((role) => {
+            {ROLES.filter(role => openMenu !== "signup" || role.id === "student").map((role) => {
               const isSelected = activeMode === openMenu && activeRole === role.id;
               return (
                 <Link

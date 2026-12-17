@@ -16,6 +16,7 @@ import {
 } from "lucide-react";
 import { AppSidebar } from "@/components/layout/AppSidebar";
 import { useAuth } from "@/lib/auth-context";
+import {useEnrollmentPricing} from "@/lib/use-enrollment-pricing";
 import { getCourseById } from "@shared/data/tracks";
 import { cn } from "@/lib/utils";
 import { LoadingSessionOverlay } from "@/components/ui/LoadingSessionOverlay";
@@ -26,7 +27,8 @@ export default function CourseDetailsPage() {
   const { user, students, activeStudent, setActiveStudent, isLoading: authLoading } = useAuth();
 
   const courseId = (params?.courseId as string) || "robotics-starter";
-  const course = getCourseById(courseId);
+  const {course:live,unavailable}=useEnrollmentPricing(courseId);
+  const course=live??getCourseById(courseId);
 
   // Task 2: Mandatory login or signup to explore course details
   useEffect(() => {
@@ -41,6 +43,7 @@ export default function CourseDetailsPage() {
   const [activeTab, setActiveTab] = useState<"plan" | "tests" | "kit" | "tutor" | "faq">("plan");
   const [openWeek, setOpenWeek] = useState<number | null>(1);
 
+  if(course.id!==courseId)return <main className="p-10">{unavailable?"Course unavailable":"Loading course..."}</main>;
   const weeklyPlan = course.weeklyPlan || [
     {
       week: 1,
@@ -166,7 +169,7 @@ export default function CourseDetailsPage() {
                         By demo day your child will have
                       </span>
                       <p className="mt-1 text-sm sm:text-[15px] font-medium leading-[22px] text-[#0B0C0F]">
-                        {course.demoDayPromise ||
+                        {course.demoDayPromise || course.summary ||
                           "A rover that drives on its own, sees a wall 20 cm away and steers around it."}
                       </p>
                     </div>
@@ -180,7 +183,7 @@ export default function CourseDetailsPage() {
                         {course.duration}
                       </span>
                       <span className="rounded-lg bg-[#F4F3EE] px-3 py-1.5 text-xs font-semibold text-[#5A5F6B]">
-                        {course.classSchedule || "90-min class, Saturdays"}
+                        {course.classSchedule || "Schedule by batch"}
                       </span>
                       {course.kitIncluded && (
                         <span className="rounded-lg bg-[#F4F3EE] px-3 py-1.5 text-xs font-semibold text-[#5A5F6B]">
@@ -198,7 +201,7 @@ export default function CourseDetailsPage() {
                     <div className="relative size-10 shrink-0 overflow-hidden rounded-full bg-[#EAE6DE]">
                       <Image
                         src="/images/tutors/rohan.jpg"
-                        alt="Rohan Mehta"
+                        alt="Course tutor"
                         fill
                         className="object-cover"
                         onError={(e) => {
@@ -208,10 +211,10 @@ export default function CourseDetailsPage() {
                     </div>
                     <div>
                       <div className="text-xs sm:text-sm font-bold text-[#0B0C0F]">
-                        {course.tutor?.name || "Rohan Mehta"}
+                        {course.tutor?.name || "Course tutor"}
                       </div>
                       <div className="text-[11px] sm:text-xs text-[#8F94A0]">
-                        {course.tutor?.bio || "Robotics tutor · background-checked · ran 30+ clubs"}
+                        {course.tutor?.bio || "Tutor details are available after batch assignment."}
                       </div>
                     </div>
                   </div>
@@ -248,7 +251,7 @@ export default function CourseDetailsPage() {
             <div className="space-y-3">
               {weeklyPlan.map((item) => {
                 const isOpen = openWeek === item.week;
-                const isFinalWeek = item.week === 6;
+                const isFinalWeek = item.week === weeklyPlan.length;
 
                 return (
                   <div
@@ -310,7 +313,7 @@ export default function CourseDetailsPage() {
             {/* Black Pricing Card matching Image 3 */}
             <div className="rounded-[28px] bg-[#0E1015] p-7 text-white shadow-xl">
               <span className="text-[11px] font-bold uppercase tracking-wider text-white/50">
-                All 6 weeks · Kit included
+                {course.duration} {course.kitIncluded?"with kit":""}
               </span>
 
               <div className="mt-3 flex items-baseline gap-2">
@@ -321,7 +324,7 @@ export default function CourseDetailsPage() {
               </div>
 
               <div className="mt-1 text-xs text-white/50">
-                or {course.twoPartsPriceFormatted} in two parts
+                {course.parts!==null&&<>or {course.twoPartsPriceFormatted} in two parts</>}
               </div>
 
               {/* Big Orange Enrol Button with Active Student Name */}
@@ -347,13 +350,13 @@ export default function CourseDetailsPage() {
                 <div className="flex items-center justify-between">
                   <span className="text-white/40">Where</span>
                   <span className="font-semibold text-white">
-                    {course.location || "Banyan Grove School lab"}
+                    {course.location || "Assigned school"}
                   </span>
                 </div>
                 <div className="flex items-center justify-between">
                   <span className="text-white/40">Seats left</span>
                   <span className="font-semibold text-[#FF8B4E]">
-                    {course.seatsLeft || 7} of 25
+                    {course.seatsLeft ?? "Check availability"}
                   </span>
                 </div>
               </div>

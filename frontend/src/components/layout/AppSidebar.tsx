@@ -16,7 +16,7 @@ import { Logo } from "@/components/ui/Logo";
 import { StudentAvatar } from "@/components/ui/StudentAvatar";
 import { useAuth } from "@/lib/auth-context";
 import { cn } from "@/lib/utils";
-import type { LiveClassSession } from "@shared/data/live-classes";
+type LiveClassSession={status:string;dateDisplay:string;timeDisplay:string;levelNumber:number;hostName:string};
 
 interface AppSidebarProps {
   activeItem?: "home" | "explore" | "my-learning" | "events" | "profile";
@@ -174,7 +174,7 @@ export function AppSidebar({ activeItem }: AppSidebarProps) {
               {liveClass.dateDisplay}{liveClass.timeDisplay ? `, ${liveClass.timeDisplay}` : ""}
             </div>
             <div className="mt-0.5 text-xs text-white/50">
-              Level {liveClass.levelNumber} · {liveClass.tutorName}
+              Week {liveClass.levelNumber} · Hosted by {liveClass.hostName}
             </div>
           </div>
         )}

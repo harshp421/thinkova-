@@ -89,7 +89,7 @@ export async function GET(req: NextRequest) {
       }
 
       courses = courses.filter((c) => {
-        if (Array.isArray(c.targetGrades) && c.targetGrades.includes(grade)) return true;
+        if (c.targetGrades?.length) return c.targetGrades.includes(grade);
         return grade >= c.minGrade && grade <= c.maxGrade;
       });
     }

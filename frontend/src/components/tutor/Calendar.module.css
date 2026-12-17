@@ -1,0 +1,268 @@
+.wrap {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 24px;
+  color: #14161b;
+  font-size: 14px;
+  container-type: inline-size;
+}
+.wrap header,
+.card,
+.preview {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.wrap header {
+  gap: 8px;
+}
+.wrap p {
+  color: #595f6d;
+  white-space: pre-wrap;
+}
+.wrap b,
+.wrap h2 {
+  color: #15161b;
+}
+.wrap button {
+  cursor: pointer;
+}
+.wrap button:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+.wrap button:hover:enabled {
+  filter: brightness(0.94);
+  text-decoration: underline;
+}
+.card,
+.preview {
+  border-radius: 20px;
+  padding: 24px;
+  background: white;
+  box-shadow: 0 8px 22px #2418050d;
+  border: 1px solid #e4e1d9;
+  overflow-wrap: anywhere;
+}
+.card hr {
+  border-color: #e4e1d9;
+}
+.month,
+.row,
+.buttons,
+.inputs,
+.grid button div {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.month h2,
+.row > div {
+  margin-right: auto;
+}
+.month button,
+.grid button {
+  background: #f4f3ee;
+}
+.month button {
+  border-radius: 50%;
+  padding: 6px;
+}
+.grid {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 10px;
+}
+.grid > span {
+  text-align: center;
+}
+.grid button {
+  border-radius: 8px;
+  text-align: left;
+  padding: 9px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-height: 96px;
+}
+.grid button div {
+  justify-content: space-between;
+  width: 100%;
+  gap: 2px;
+}
+.grid button span {
+  border-radius: 4px;
+  padding: 3px 5px;
+  font-size: 13px;
+}
+.grid em {
+  font-style: normal;
+}
+.grid button span[data-active="true"] {
+  background: #e4e1da;
+  color: #595f6d;
+}
+.grid button small {
+  font-size: 13px;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  width: 100%;
+}
+.grid .outside {
+  background: white;
+  border: 1px solid #f4f3ee;
+  color: #737373;
+}
+.grid button[aria-pressed="true"] {
+  background: #ffe3d4;
+}
+.grid button[aria-pressed="true"] span {
+  background: white;
+}
+.row {
+  padding: 16px 0;
+  flex-wrap: wrap;
+}
+.row + .row {
+  border-top: 1px solid #e4e1d9;
+}
+.row b {
+  font-size: 16px;
+}
+.row button {
+  font-weight: 600;
+  text-decoration: underline;
+  color: #595f6d;
+}
+.row span,
+.badge {
+  border-radius: 24px;
+  background: #e0f1ff;
+  color: #2455aa;
+  padding: 4px 10px;
+  align-self: center;
+}
+.badge {
+  align-self: flex-start;
+  background: #ffede4;
+  color: #c5440c;
+}
+.card dl {
+  display: grid;
+  grid-template-columns: 1fr 2fr;
+  gap: 14px;
+  color: #595f6d;
+}
+.card dd {
+  text-align: right;
+  font-weight: 600;
+  color: #15161b;
+}
+.buttons {
+  justify-content: flex-end;
+  flex-wrap: wrap;
+}
+.buttons button,
+.preview button {
+  border: 1px solid #e4e1d9;
+  border-radius: 30px;
+  padding: 12px 22px;
+  font-weight: 600;
+}
+.buttons .primary,
+.preview button[aria-pressed="true"] {
+  color: white;
+  background: #ff6b26;
+  border-color: #ff6b26;
+}
+.preview {
+  background: #0b0c0f;
+  border-radius: 16px;
+  color: white;
+  min-height: 410px;
+  text-align: center;
+  align-items: center;
+  justify-content: center;
+}
+.preview p,
+.preview h2 {
+  color: white;
+}
+.preview i {
+  background: #ffe3d4;
+  color: #ff6b26;
+  font-size: 36px;
+  border-radius: 100%;
+  width: 80px;
+  line-height: 80px;
+  font-style: normal;
+}
+.preview video {
+  max-height: 320px;
+  width: 100%;
+  object-fit: contain;
+}
+.inputs label {
+  flex: 1;
+  min-width: 0;
+  font-weight: 600;
+}
+.inputs select {
+  display: block;
+  border: 1px solid #e4e1d9;
+  border-radius: 12px;
+  padding: 10px;
+  width: 100%;
+  margin-top: 6px;
+  font-weight: 400;
+}
+@container (max-width:880px) {
+  .grid em {
+    display: none;
+  }
+  .grid button {
+    padding: 6px;
+  }
+  .grid {
+    gap: 5px;
+  }
+}
+@container (max-width:600px) {
+  .card {
+    padding: 12px;
+  }
+  .grid button small,
+  .grid button span[data-active="false"] {
+    display: none;
+  }
+  .grid button {
+    min-height: 55px;
+    padding: 3px;
+  }
+  .grid button div {
+    flex-direction: column;
+  }
+  .grid {
+    font-size: 12px;
+    gap: 3px;
+  }
+  .row,
+  .inputs {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .row span,
+  .row button {
+    justify-self: start;
+  }
+  .month {
+    gap: 5px;
+  }
+  .month h2 {
+    font-size: 18px;
+  }
+  .preview {
+    padding: 12px;
+  }
+}

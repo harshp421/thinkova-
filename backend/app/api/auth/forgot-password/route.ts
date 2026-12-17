@@ -16,7 +16,7 @@ export async function POST(req: NextRequest) {
     const user = await dbManager.commerce.getUserByEmail(email);
 
     // If user exists, generate reset token and dispatch notifications
-    if (user) {
+    if (user && (body.portal !== "tutor" || user.role === "TUTOR")) {
       const { token, expiresAt } = generatePasswordResetToken(1); // 1 hour validity
       user.resetPasswordToken = token;
       user.resetPasswordExpires = expiresAt;

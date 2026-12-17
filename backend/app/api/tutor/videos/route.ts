@@ -65,7 +65,7 @@ export async function GET(req: NextRequest) {
       courseTitle: shared.course.title,
       courses,
       recordings: assignment.tutor ? (await latestPublications(assignment.tutor.id)).filter(row =>
-        courses.some(course => course.id === row.courseId) && (!batchId || !row.batchId || row.batchId === batchId)) : [],
+        assignment.pairs?.some(pair => pair.courseId === row.courseId && (!row.batchId || row.batchId === pair.batchId))) : [],
       weeklyPlan,
       videos: shared.videos,
       storageMode: getAzureBlobConfig() ? "azure_blob" : "local_disk",
@@ -80,7 +80,7 @@ export async function POST(req: NextRequest) {
   try {
     const session = await getSessionFromRequest(req);
     if (!session) return NextResponse.json({ error: "Authentication required" }, { status: 401 });
-    if (!["TUTOR", "SUPER_ADMIN"].includes(session.role)) {
+    if (session.role !== "SUPER_ADMIN") {
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     }
 
@@ -93,9 +93,6 @@ export async function POST(req: NextRequest) {
     const notes = body.notes ? String(body.notes).trim() : undefined;
     const batchId = body.batchId ? String(body.batchId).trim() : undefined;
 
-    if (session.role === "TUTOR" && !batchId) {
-      return NextResponse.json({ error: "Choose an assigned batch before publishing." }, { status: 403 });
-    }
     const authCheck = await verifyTutorVideoAccess(session, batchId);
     if (!authCheck.allowed) {
       return NextResponse.json({ error: authCheck.error }, { status: authCheck.status });

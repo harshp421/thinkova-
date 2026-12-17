@@ -14,7 +14,7 @@ const resources = {
   "school-leads": ["schools", "school_leads", "id schoolName city name role phone email status schoolId delivery attempts createdAt"],
   "school-code-reviews": ["schools", "school_code_reviews", "id schoolUid status createdAt"],
   schools: ["schools", "schools", "id schoolUid officialName city state board labCapacity partnerCommissionPct coordinatorName coordinatorPhone coordinatorEmail status createdAt"],
-  tutors: ["schools", "tutors", "id userId fullName email phone backgroundVerified status createdAt"],
+  tutors: ["schools", "tutors", "id userId fullName email phone backgroundVerified status createdAt invitePending availability"],
   batches: ["schools", "batches", "id schoolId tutorId batchCode gradeLevels dayOfWeek startTime endTime startDate maxCapacity confirmedStudentsCount status"],
   assignments: ["schools", "batch_course_assignments", "id batchId courseId status"],
   courses: ["schools", "courses", "id title summary trackId minGrade maxGrade price priceFormatted twoPartsPriceFormatted firstPartFormatted secondPartFormatted status"],

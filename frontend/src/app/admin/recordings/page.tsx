@@ -49,13 +49,14 @@ export default function PublishedRecordings() {
   }, []);
   return <main className="mx-auto max-w-3xl space-y-5 p-8">
     <a className="text-sm font-semibold underline" href="/admin/schools">School approvals</a>
+    <a href="/admin/calendar" className="ml-4 font-semibold underline">Host classes and upload recordings</a>
     <h1 className="text-3xl font-bold">Published recordings</h1>
     <button onClick={refresh}>Refresh recordings</button>
     <p role="status">{message}</p>
     {notifications.length > 0 && <section aria-label="Recording notifications" className="space-y-3" aria-live="polite">
       <h2 className="text-xl font-semibold">Recording notifications</h2>
       {notifications.map(notice => <article key={notice.id} className="rounded-xl border bg-white p-4">
-        <p><strong>{notice.tutorName}</strong> published <strong>{notice.title}</strong> for {notice.courseTitle}.</p>
+        <p><strong>{notice.title}</strong> published for {notice.courseTitle} · {notice.tutorName}</p>
         <p className="text-sm text-stone-600">{notice.batchId || "Course-wide"} · {new Date(notice.publishedAt).toLocaleString()}</p>
         <a className="text-sm font-semibold underline" href={notice.videoUrl}>Play recording</a>
       </article>)}

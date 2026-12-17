@@ -94,6 +94,11 @@ export type TutorCaptureSummary = {
 };
 
 export type TutorClassSession = {
+  published?:boolean;
+  scheduleUpdatedAt?: string;
+  hostName?: string;
+  startedAt?: string;
+  completedAt?: string;
   id: string;
   batchId: string;
   courseId: string;

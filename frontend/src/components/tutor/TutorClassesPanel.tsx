@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { AdminUpload } from "./AdminUpload";
 import { ClassRecording } from "./ClassRecording";
 import { RecordingHistory } from "./RecordingHistory";
 import { ClassAttendance } from "./ClassAttendance";
@@ -30,7 +31,7 @@ async function request(url: string, init?: RequestInit): Promise<Payload> {
   return data;
 }
 
-export function TutorClassesPanel({ active, history, onDoubts }: { active: boolean; history: boolean; onDoubts: () => void }) {
+export function TutorClassesPanel({ active, history }: { active: boolean; history: boolean }) {
   const [assignments, setAssignments] = useState<ClassAssignment[]>([]);
   const [classes, setClasses] = useState<TutorClassSession[]>([]);
   const [openAttendance, setOpenAttendance] = useState("");
@@ -128,6 +129,7 @@ export function TutorClassesPanel({ active, history, onDoubts }: { active: boole
   }
 
   async function changeStatus(item: TutorClassSession, status: Exclude<ClassStatus, "SCHEDULED">) {
+    if(status==="COMPLETED"&&!window.confirm("End this class? End the meeting for everyone in "+item.provider+" first. This stops the ThinkOva recorder. Download the file before leaving."))return;
     setPending(true);
     setError("");
     setFeedback("");
@@ -153,7 +155,7 @@ export function TutorClassesPanel({ active, history, onDoubts }: { active: boole
       <div className="flex items-center justify-between gap-3 flex-wrap">
         <h2 className="text-lg font-bold">{history ? "Recording events by class" : "Class sessions"}</h2>
         <div className="flex gap-2">
-          <button type="button" className={buttonClass} onClick={onDoubts}>Student doubts</button>
+
           <button type="button" className={buttonClass} disabled={loading || pending} onClick={() => void load()}>Refresh</button>
         </div>
       </div>
@@ -213,13 +215,14 @@ export function TutorClassesPanel({ active, history, onDoubts }: { active: boole
                 {openAttendance === item.id && <ClassAttendance key={item.id} session={item} />}
                 {activeClass && <div className="flex flex-wrap gap-2">
                   <a className={buttonClass} href={item.meetingUrl} target="_blank" rel="noopener noreferrer">Open {item.provider}</a>
-                  <button className={buttonClass} type="button" disabled={Boolean(recording)} onClick={() => setRecording(item)}>Recording controls</button>
+                  {item.status==="ONGOING"&&<button className={buttonClass} type="button" disabled={Boolean(recording)} onClick={() => {setRecording(item);window.scrollTo(0,0)}}>Recording controls</button>}
                   {item.status === "SCHEDULED" && <button className={buttonClass} type="button" disabled={pending} onClick={() => selectEdit(item)}>Edit</button>}
                   <button className={buttonClass} type="button" disabled={pending} onClick={() => void changeStatus(item, item.status === "SCHEDULED" ? "ONGOING" : "COMPLETED")}>
-                    {item.status === "SCHEDULED" ? "Mark ongoing" : "Complete class"}
+                    {item.status === "SCHEDULED" ? "Start class" : "End class"}
                   </button>
                   <button className={buttonClass} type="button" disabled={pending} onClick={() => void changeStatus(item, "CANCELLED")}>Cancel class</button>
                 </div>}
+                {item.status==="COMPLETED"&&(item.published?<a className="underline" href="/admin/recordings">Published recording</a>:<AdminUpload session={item}/>)}
               </li>
             );
           })}

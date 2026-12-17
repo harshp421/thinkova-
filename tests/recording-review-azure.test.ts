@@ -64,7 +64,8 @@ it.skipIf(process.env.THINKOVA_TEST_AZURE_REVIEW !== "1")("publishes a tutor rec
     ]);
     await db.collection("batch_course_assignments").insertOne({ batchId: "fixture-batch", courseId: "robotics-starter", status: "ACTIVE" });
   });
-  const headers = { authorization:"Bearer "+owner };
+  const host = await createTestSession({role:"SUPER_ADMIN",userId:"host",username:"host",fullName:"Host",email:"host@example.test"});
+  const headers = { authorization:"Bearer "+host };
   const unassigned = await reserve(new NextRequest("http://localhost/api/tutor/videos/upload", {
     method: "POST", headers: { ...headers, "content-type": "application/json" },
     body: JSON.stringify({ courseId: "ai-study-helper", batchId: "fixture-batch", weekNumber: 1, fileName: "fixture.mp4", contentType: "video/mp4", sizeBytes: bytes.length }),
@@ -134,7 +135,7 @@ it.skipIf(process.env.THINKOVA_TEST_AZURE_REVIEW !== "1")("publishes a tutor rec
     expect(myPreview.headers.get("location")).toBe("/api/learning/videos/blob/"+ticket.videoId);
     expect((await preview(new NextRequest("http://localhost"+ticket.uploadUrl),context)).status).toBe(401);
     const other = await createTestSession({role:"TUTOR",userId:"other",username:"other",fullName:"Other",email:"other@example.test"});
-    expect((await preview(new NextRequest("http://localhost"+ticket.uploadUrl,{headers:{authorization:"Bearer "+other}}),context)).status).toBe(404);
+    expect((await preview(new NextRequest("http://localhost"+ticket.uploadUrl,{headers:{authorization:"Bearer "+other}}),context)).status).toBe(403);
     const catalog = await driver.withDatabase(db=>db.collection("course_videos").findOne({courseId:"robotics-starter",weekNumber:1}));
     expect(catalog?.videoUrl).toBe("/api/learning/videos/blob/"+ticket.videoId);
     const admin = await createTestSession({role:"SUPER_ADMIN",userId:"admin",username:"admin",fullName:"Admin",email:"admin@example.test"});
@@ -143,8 +144,9 @@ it.skipIf(process.env.THINKOVA_TEST_AZURE_REVIEW !== "1")("publishes a tutor rec
       { id: ticket.videoId, tutorId: "fixture-tutor", tutorName: "Fixture Tutor", courseTitle: "Robotics Starter",
         videoUrl: "/api/learning/videos/blob/" + ticket.videoId, metadata: { width: 320, hasAudio: true } },
     ]});
-    expect((await listPublished(new NextRequest("http://localhost/api/admin/recordings", { headers }))).status).toBe(403);
-    const tutorLibrary = await tutorVideos(new NextRequest("http://localhost/api/tutor/videos?courseId=robotics-starter", { headers }));
+    const tutorHeaders={authorization:"Bearer "+owner};
+    expect((await listPublished(new NextRequest("http://localhost/api/admin/recordings", { headers:tutorHeaders }))).status).toBe(403);
+    const tutorLibrary = await tutorVideos(new NextRequest("http://localhost/api/tutor/videos?courseId=robotics-starter", { headers:tutorHeaders }));
     expect(await tutorLibrary.json()).toMatchObject({ courses: [{ id: "robotics-starter" }],
       recordings: [{ _id: ticket.videoId, tutorId: "fixture-tutor" }] });
     const endpoint = new NextRequest("http://localhost/api/learning/videos/blob/"+ticket.videoId,{headers});
@@ -265,7 +267,10 @@ it.skipIf(process.env.THINKOVA_TEST_AZURE_REVIEW !== "1")("publishes a tutor rec
       expect(await hidden.json()).toMatchObject({ recordings: [], hasUploadedVideo: false });
       console.log("Verified interrupted compression, Azure publication under the same UUID, and scoped student playback.");
     } finally {
-      if (row) await deleteFixture(row.blobName);
+      if(row){
+        for(const track of (await chunkRow())?.renditions||[])await deleteFixture(row.blobName+".hls-"+track.height+".ts");
+        await deleteFixture(row.blobName);
+      }
     }
     const samples = [lectureBytes, lectureBytes, bytes, new Uint8Array(downloaded)];
     const attempts = await Promise.allSettled(samples.map(async (file, index) => {

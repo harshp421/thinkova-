@@ -20,6 +20,7 @@ export interface RateLimitResult {
  */
 export const RATE_LIMIT_RULES: Record<string, RateLimitRule> = {
   // Max 5 signup attempts per IP per minute (prevents automated bot registrations)
+  "/api/auth/tutor-invite": { maxRequests: 5, windowSeconds: 60 },
   "/api/auth/signup": {
     maxRequests: 5,
     windowSeconds: 60,
@@ -34,6 +35,7 @@ export const RATE_LIMIT_RULES: Record<string, RateLimitRule> = {
     maxRequests: 5,
     windowSeconds: 60,
   },
+  "/api/tutor/settings": { maxRequests: 30, windowSeconds: 60 },
   // Max 5 password resets per IP per minute (prevents reset token brute-forcing)
   "/api/auth/reset-password": {
     maxRequests: 5,

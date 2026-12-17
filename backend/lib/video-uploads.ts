@@ -7,8 +7,10 @@ export function videoUploadUrl(id: string) {
   return `/api/learning/videos/blob/${id}`;
 }
 
+export const recordingUuid=/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 export function videoUploadId(url: string) {
-  return /^\/api\/learning\/videos\/blob\/([a-f0-9-]{36})$/.exec(url)?.[1];
+  const id=/^\/api\/learning\/videos\/blob\/([^/]+)$/.exec(url)?.[1];
+  return id&&recordingUuid.test(id)?id:undefined;
 }
 
 export function requireAzureVideoStorage() {
@@ -19,6 +21,8 @@ export function requireAzureVideoStorage() {
 }
 
 export async function createVideoUpload(input: {
+  classId?:string;
+  uploadedByAdmin?:boolean;
   ownerUserId: string;
   courseId: string;
   batchId?: string;
@@ -44,6 +48,8 @@ export async function createVideoUpload(input: {
     id,
     reviewRequired,
     ownerUserId: input.ownerUserId,
+    ...(input.classId?{classId:input.classId}:{}),
+    ...(input.uploadedByAdmin?{uploadedByAdmin:true}:{}),
     ...(input.tutorId ? { tutorId: input.tutorId } : {}),
     ...(input.tutorName ? { tutorName: input.tutorName } : {}),
     ...(input.courseTitle ? { courseTitle: input.courseTitle } : {}),

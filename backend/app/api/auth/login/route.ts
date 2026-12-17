@@ -26,6 +26,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json(
         {
           error: body.portal === "admin" ? "Administrator account not found. Contact ThinkOva operations."
+            : body.portal === "tutor" ? "No tutor account found. Ask management for an invitation."
             : "No account found with this email or mobile number. Please sign up first.",
           code: "ACCOUNT_NOT_FOUND",
         },
@@ -99,7 +100,7 @@ export async function POST(req: NextRequest) {
       fullName: (user as { fullName?: string }).fullName || user.username,
       phone: user.phone,
       role: user.role, tutorProfileId,
-    });
+    }, req.headers.get("user-agent"));
 
     // Strip sensitive fields before returning
     const { passwordHash: _ph, resetPasswordToken: _rt, resetPasswordExpires: _re, ...safeUser } = user;

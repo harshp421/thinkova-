@@ -1,6 +1,6 @@
 import { generateBlobSas, type AzureBlobConfig } from "./video-storage";
 
-export const DEFAULT_PLAYBACK_SAS_TTL_SECONDS = 900;
+export const DEFAULT_PLAYBACK_SAS_TTL_SECONDS = 1800;
 export const DEFAULT_PLAYBACK_CACHE_CONTROL = "private, no-store";
 
 export interface VideoCdnConfig {
@@ -93,10 +93,11 @@ export function buildProtectedPlaybackUrl(
   config: AzureBlobConfig,
   blobName: string,
   contentType: string,
-  now = new Date()
+  now = new Date(),
+  ttlSeconds?:number
 ): ProtectedPlaybackTarget {
   const cdn = getVideoCdnConfig();
-  const expiresAt = new Date(now.getTime() + cdn.playbackTtlSeconds * 1000);
+  const expiresAt = new Date(now.getTime() + (ttlSeconds??cdn.playbackTtlSeconds) * 1000);
   const url = generateBlobSas(config, blobName, "r", expiresAt, {
     cacheControl: cdn.cacheControl,
     contentType,

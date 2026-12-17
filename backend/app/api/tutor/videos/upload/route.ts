@@ -1,10 +1,11 @@
-import { dbManager } from "@backend/database/client";
+import { dbManager,dbRouter } from "@backend/database/client";
 import { NextRequest, NextResponse } from "next/server";
 import { getSessionFromRequest } from "@backend/lib/auth-session";
 import { verifyTutorVideoAccess } from "@backend/lib/tutor-access";
 import { createVideoUpload, videoUploadUrl } from "@backend/lib/video-uploads";
 import { publishRecording } from "@backend/recordings/review";
-import { assignedRecordingCourses } from "@backend/recordings/library";
+import {database} from "@backend/admin/access";
+import {tutorDashboardDb} from "@backend/database/tutor-dashboard";
 import { z } from "zod";
 import {
   getAzureBlobConfig,
@@ -16,6 +17,7 @@ import {
 export const runtime = "nodejs";
 
 const uploadRequest = z.object({
+  classId:z.string().uuid().optional(),
   courseId: z.string().trim().min(1).max(100),
   weekNumber: z.number().int().min(1).max(16),
   batchId: z.string().trim().min(1).max(100).optional(),
@@ -37,7 +39,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Authentication required" }, { status: 401 });
     }
 
-    if (!["TUTOR", "SUPER_ADMIN"].includes(session.role)) {
+    if (session.role !== "SUPER_ADMIN") {
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     }
 
@@ -55,6 +57,7 @@ export async function POST(req: NextRequest) {
         }
         fileEntry = entry;
         metadata = {
+          classId: formData.get("classId")||undefined,
           courseId: formData.get("courseId"),
           weekNumber: Number(formData.get("weekNumber") || 1),
           batchId: formData.get("batchId") || undefined,
@@ -75,9 +78,6 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Invalid course, week, batch or video metadata." }, { status: 400 });
     }
     const { courseId, weekNumber, batchId, fileName, contentType, sizeBytes } = parsed.data;
-    if (session.role === "TUTOR" && !batchId) {
-      return NextResponse.json({ error: "Choose an assigned batch before uploading." }, { status: 403 });
-    }
     const chunked = parsed.data.transfer === "chunks";
     if (chunked && !parsed.data.sourceIdentity) {
       return NextResponse.json({ error: "Source identity is required for resumable uploads." }, { status: 400 });
@@ -91,11 +91,13 @@ export async function POST(req: NextRequest) {
     if (!course || course.status !== "ACTIVE") {
       return NextResponse.json({ error: "Course not found." }, { status: 404 });
     }
-    const { tutor, courseIds } = await assignedRecordingCourses(session, batchId);
-    if (courseIds && !courseIds.includes(courseId)) {
-      return NextResponse.json({ error: "An active tutor assignment for this course is required." }, { status: 403 });
-    }
-
+    const {classId}=parsed.data;
+    const batch=batchId?await dbManager.schools.getBatch(batchId):null;
+    const tutor=batch?.tutorId?await dbManager.schools.getTutor(batch.tutorId):null;
+    if(batchId&&(!tutor||tutor.status!=="ACTIVE"||!(await dbRouter.find("batch_course_assignments",{batchId,courseId,status:"ACTIVE"},{limit:1},"schools")).length))
+      return NextResponse.json({error:"Check the active course assignment."},{status:403});
+    if(classId&&(!batchId||!tutor||!await database("schools").withDatabase(db=>tutorDashboardDb(db).collection("class_sessions").findOne({id:classId,batchId,courseId,weekNumber,tutorId:tutor.id,status:"COMPLETED"}))))
+      return NextResponse.json({error:"Select a completed class for this course and batch."},{status:403});
     const validation = validateVideoUploadInput({
       fileName,
       mimeType: contentType,
@@ -110,7 +112,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Private Azure storage is unavailable." }, { status: 503 });
     }
     const { upload } = await createVideoUpload({
-      ownerUserId: session.userId, courseId, weekNumber, batchId, originalFileName: fileName,
+      classId,uploadedByAdmin:true,ownerUserId: session.userId, courseId, weekNumber, batchId, originalFileName: fileName,
       sizeBytes, ext: chunked || validation.ext === ".mov" ? ".mp4" : validation.ext, contentType: validation.contentType,
       tutorId: tutor?.id, tutorName: tutor?.fullName || session.fullName, courseTitle: course.title,
       ...(chunked ? { chunkSize: VIDEO_SOURCE_CHUNK_BYTES, sourceIdentity: parsed.data.sourceIdentity } : {}),

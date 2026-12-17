@@ -1,10 +1,11 @@
 "use client";
+import { TutorAccess } from "./TutorAccess";
 
 import { useState, useEffect, Suspense } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Loader2, Shield, ShieldCheck } from "lucide-react";
+import { Loader2, Shield } from "lucide-react";
 import { Logo } from "@/components/ui/Logo";
 import { LoadingSessionOverlay } from "@/components/ui/LoadingSessionOverlay";
 import { AuthRoleSwitcher, type AuthRole } from "@/components/auth/AuthRoleSwitcher";
@@ -51,8 +52,6 @@ function SignUpForm({ initialRole }: SignUpViewProps) {
       setErrorMessage(
         isAdmin
           ? "Please enter administrator full name."
-          : isTutor
-          ? "Please enter tutor's full name."
           : "Please enter parent's full name."
       );
       return;
@@ -75,7 +74,7 @@ function SignUpForm({ initialRole }: SignUpViewProps) {
     setIsLoading(true);
 
     const result = await signup({
-      role: isTutor ? "tutor" : "student",
+      role: "student",
       fullName: fullName.trim(),
       email: email.trim().toLowerCase(),
       phone: cleanPhone,
@@ -94,40 +93,29 @@ function SignUpForm({ initialRole }: SignUpViewProps) {
 
   const stepLabel = isAdmin
     ? "Administrator Portal"
-    : isTutor
-    ? "Tutor Onboarding"
     : "Step 1 of 2";
 
   const heading = isAdmin
     ? "Administrator access"
-    : isTutor
-    ? "Create a tutor account"
     : "Create a student account";
 
   const subtitle = isAdmin
     ? "Administrator accounts are issued internally. Contact ThinkOva operations for access."
-    : isTutor
-    ? "Register your tutor details. Your school cohorts will be linked once approved."
     : "Parents manage the account. You'll add your child on the next step.";
 
   const nameLabel = isAdmin
     ? "Administrator full name"
-    : isTutor
-    ? "Tutor's full name"
     : "Parent's full name";
 
   const namePlaceholder = isAdmin
     ? "e.g. Ananya Rao"
-    : isTutor
-    ? "e.g. Rohit Verma"
     : "e.g. Priya Sharma";
 
   const emailPlaceholder = isAdmin
     ? "admin@thinkova.ai"
-    : isTutor
-    ? "rohit.tutor@thinkova.ai"
     : "you@example.com";
 
+  if (isTutor) return <TutorAccess invite redirect={redirect} />;
   return (
     <div className="relative flex min-h-screen w-full flex-col lg:flex-row bg-[#F8F7F4] text-[#0B0C0F]">
       <LoadingSessionOverlay
@@ -135,8 +123,6 @@ function SignUpForm({ initialRole }: SignUpViewProps) {
         message={
           isAdmin
             ? "Creating your admin account..."
-            : isTutor
-            ? "Creating your tutor account..."
             : "Creating your student account..."
         }
         subMessage="Setting up safety guardrails and preparing your ThinkOva workspace."
@@ -190,15 +176,6 @@ function SignUpForm({ initialRole }: SignUpViewProps) {
             {heading}
           </h1>
           <p className="mt-1.5 text-sm leading-[22px] text-[#667085]">{subtitle}</p>
-
-          {isTutor && (
-            <div className="mt-4 flex items-center gap-2.5 rounded-2xl border border-indigo-200/80 bg-indigo-50/80 p-3.5 text-xs text-indigo-900 shadow-sm">
-              <ShieldCheck className="size-4 shrink-0 text-indigo-600" />
-              <span>
-                <strong>Tutor verification:</strong> An administrator will review your application before you can sign in.
-              </span>
-            </div>
-          )}
 
           {isAdmin && (
             <div className="mt-4 flex items-center gap-2.5 rounded-2xl border border-amber-200/80 bg-amber-50/80 p-3.5 text-xs text-amber-900 shadow-sm">
@@ -269,7 +246,7 @@ function SignUpForm({ initialRole }: SignUpViewProps) {
                 />
               </div>
               <p className="mt-1 text-[11px] text-[#8F94A0]">
-                {isTutor || isAdmin
+                {isAdmin
                   ? "Used for account alerts and cohort notifications."
                   : "We'll send your welcome orientation and child's weekly lab reports here."}
               </p>
@@ -309,9 +286,7 @@ function SignUpForm({ initialRole }: SignUpViewProps) {
                   className="size-4 rounded accent-[#FF6026]"
                 />
                 <label htmlFor="waUpdates" className="text-xs text-[#5A5F6B] cursor-pointer">
-                  {isTutor
-                    ? "Send my tutor application confirmation on WhatsApp"
-                    : "Send welcome guide & child reports on WhatsApp"}
+                  Send welcome guide &amp; child reports on WhatsApp
                 </label>
               </div>
             )}

@@ -17,7 +17,7 @@ import {
 } from "lucide-react";
 import { AppSidebar } from "@/components/layout/AppSidebar";
 import { useAuth } from "@/lib/auth-context";
-import { tracksData, allCourses, Course } from "@shared/data/tracks";
+import { tracksData, allCourses as initial, Course } from "@shared/data/tracks";
 import { cn } from "@/lib/utils";
 import { LoadingSessionOverlay } from "@/components/ui/LoadingSessionOverlay";
 
@@ -33,6 +33,8 @@ export default function ExplorePage() {
     }
   }, [authLoading, user, router]);
 
+  const [allCourses,setCourses]=useState<Course[]>(initial);
+  useEffect(()=>{const c=new AbortController();fetch("/api/courses",{signal:c.signal,cache:"no-store"}).then(r=>r.json()).then(d=>{if(d.courses?.length)setCourses(d.courses)}).catch(()=>{});return()=>c.abort()},[]);
   const initialTrack = searchParams.get("track") || "all";
   const [selectedTrack, setSelectedTrack] = useState<string>(initialTrack);
   const [selectedGrade, setSelectedGrade] = useState<number>(activeStudent?.currentGrade || 6);
@@ -47,7 +49,7 @@ export default function ExplorePage() {
   const filteredCourses = useMemo(() => {
     const list = allCourses.filter((course) => {
       // Real-time Class / Grade filter
-      if (selectedGrade && (selectedGrade < course.minGrade || selectedGrade > course.maxGrade)) {
+      if (selectedGrade && (course.targetGrades?.length&&!course.targetGrades.includes(selectedGrade)||selectedGrade < course.minGrade || selectedGrade > course.maxGrade)) {
         return false;
       }
       // Track filter
@@ -87,7 +89,7 @@ export default function ExplorePage() {
     }
 
     return list;
-  }, [selectedTrack, selectedGrade, searchQuery, filterKitOnly]);
+  }, [allCourses,selectedTrack, selectedGrade, searchQuery, filterKitOnly]);
 
   const fitGradeCount = filteredCourses.length;
   const olderGradeCount = allCourses.length - fitGradeCount;
@@ -127,7 +129,7 @@ export default function ExplorePage() {
               Explore
             </h1>
             <p className="mt-1 text-sm sm:text-base text-[#667085]">
-              10 courses across 5 tracks. Each one ends with something you build.
+              {allCourses.length} courses across {new Set(allCourses.map(c=>c.trackId)).size} tracks. Each one ends with something you build.
             </p>
           </div>
 
@@ -157,7 +159,7 @@ export default function ExplorePage() {
 
               {isGradeDropdownOpen && (
                 <div className="absolute right-0 top-full mt-2 z-30 w-36 rounded-2xl border border-[#EAE6DE] bg-white p-1.5 shadow-xl">
-                  {[5, 6, 7, 8, 9, 10, 11].map((grade) => (
+                  {[4, 5, 6, 7, 8, 9, 10, 11].map((grade) => (
                     <button
                       key={grade}
                       type="button"
@@ -231,7 +233,7 @@ export default function ExplorePage() {
                       isSelected ? "text-white/60" : "text-[#8F94A0]"
                     )}
                   >
-                    {tab.count}
+                    {allCourses.filter(c=>tab.id==="all"||tab.id===c.trackId).length} courses
                   </div>
                 </div>
               </button>
@@ -362,7 +364,7 @@ export default function ExplorePage() {
                   <div className="mt-6 flex items-center justify-between border-t border-[#F0ECE1] pt-4">
                     <div className="flex items-baseline gap-1.5">
                       <span className="text-base font-bold text-[#0B0C0F]">
-                        {course.priceFormatted}
+                        {course.priceFormatted}{course.parts&&<small className="block">or {course.twoPartsPriceFormatted} in two parts</small>}
                       </span>
                       <span className="text-xs text-[#8F94A0]">
                         {course.nextBatch}

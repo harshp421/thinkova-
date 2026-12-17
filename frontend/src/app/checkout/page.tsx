@@ -33,8 +33,9 @@ export default function CheckoutPage() {
 
   // Selected course from URL or default to game design matching Image 3
   const courseId = searchParams.get("courseId") || "game-design-starter";
-  const course = getCourseById(courseId);
-  const { pricing, unavailable, refresh } = useEnrollmentPricing(course.id);
+
+  const { pricing, unavailable, refresh,course:live } = useEnrollmentPricing(courseId);
+  const course=live??getCourseById(courseId);
 
   const studentIdParam = searchParams.get("studentId");
   const checkoutPath = `/checkout?${searchParams.toString()}`;
@@ -97,6 +98,7 @@ export default function CheckoutPage() {
   const [errorMessage, setErrorMessage] = useState("");
 
   const fullPrice = pricing?.full;
+  useEffect(()=>{if(pricing?.split===false)setPaymentPlan("full")},[pricing?.split]);
   const payTodayAmount = pricing && (paymentPlan === "full" ? pricing.full : pricing.first);
   const secondPartAmount = pricing?.second;
 
@@ -200,6 +202,7 @@ export default function CheckoutPage() {
     }
   };
 
+  if(course.id!==courseId)return <main className="p-10">{unavailable?"Course unavailable":"Loading course..."}</main>;
   if (authLoading && !user) {
     return (
       <div className="relative flex min-h-screen w-full items-center justify-center bg-[#F4F3EE]">
@@ -280,7 +283,7 @@ export default function CheckoutPage() {
                   </h2>
                 </div>
                 <p className="mt-1 text-xs text-[#5A5F6B]">
-                  Same course either way. Two parts costs ₹500 more in total.
+                  {pricing?.split?"Two parts total "+formatEnrollmentAmount(pricing.total)+".":"One payment for the full course."}
                 </p>
 
                 <div className="mt-5 grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -315,11 +318,11 @@ export default function CheckoutPage() {
                       {fullPrice ? formatEnrollmentAmount(fullPrice) : "—"}
                     </div>
                     <p className="mt-1 text-xs text-[#5A5F6B]">
-                      One payment · kit included
+                      One payment {course.kitIncluded?"with kit":""}
                     </p>
                   </div>
 
-                  {/* Two parts */}
+                  {pricing?.split && (
                   <div
                     onClick={() => setPaymentPlan("installments")}
                     className={cn(
@@ -350,9 +353,9 @@ export default function CheckoutPage() {
                       {pricing ? formatEnrollmentAmount(pricing.first) : "—"} <span className="text-base font-normal text-[#5A5F6B]">today</span>
                     </div>
                     <p className="mt-1 text-xs text-[#5A5F6B]">
-                      Then {secondPartAmount ? formatEnrollmentAmount(secondPartAmount) : "—"} before Level 5
+                      Then {secondPartAmount ? formatEnrollmentAmount(secondPartAmount) : "—"} before Level {pricing.due}
                     </p>
-                  </div>
+                  </div>)}
                 </div>
               </section>
 
@@ -590,7 +593,7 @@ export default function CheckoutPage() {
                     {course.title}
                   </h3>
                   <p className="mt-1.5 text-xs text-[#5A5F6B] leading-relaxed">
-                    6 weekly live classes, 90 min each · Saturdays 10:00 AM · starts 6 Dec
+                    {course.parts !== undefined ? course.duration : "6 weekly live classes, 90 min each · Saturdays 10:00 AM · starts 6 Dec"}
                   </p>
                 </div>
 
@@ -599,13 +602,13 @@ export default function CheckoutPage() {
                   <div className="flex justify-between">
                     <span>Course fee</span>
                     <span className="font-semibold text-[#0B0C0F]">
-                      {fullPrice ? formatEnrollmentAmount(fullPrice) : "—"}
+                      {pricing&&paymentPlan==="installments"?formatEnrollmentAmount(pricing.total):fullPrice ? formatEnrollmentAmount(fullPrice) : "—"}
                     </span>
                   </div>
-                  <div className="flex justify-between">
-                    <span>Rover kit</span>
+                  {course.kitIncluded&&<div className="flex justify-between">
+                    <span>Course kit</span>
                     <span className="font-semibold text-[#1F9D55]">Included</span>
-                  </div>
+                  </div>}
                   <div className="flex justify-between">
                     <span>Extra fees</span>
                     <span className="font-semibold text-[#0B0C0F]">₹0</span>

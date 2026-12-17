@@ -1,21 +1,9 @@
 "use client";
 
 import React, { useState, useEffect, useRef } from "react";
-import {
-  Check,
-  CheckCircle2,
-  ChevronRight,
-  FileText,
-  Loader2,
-  Paperclip,
-  UploadCloud,
-} from "lucide-react";
+import { Check, CheckCircle2, ChevronRight, FileText, Loader2, Paperclip, UploadCloud } from "lucide-react";
 import { cn } from "@/lib/utils";
-import {
-  TASK_DEFINITIONS,
-  BuildTaskData,
-  SubmittedFile,
-} from "@shared/data/learning-tasks";
+import { TASK_DEFINITIONS, BuildTaskData, SubmittedFile } from "@shared/data/learning-tasks";
 
 export interface BuildTaskSectionProps {
   studentId: string;
@@ -31,17 +19,21 @@ export function BuildTaskSection({
   onNavigateLive,
 }: BuildTaskSectionProps) {
   const [activeTaskData, setActiveTaskData] = useState<BuildTaskData>(
-    () => TASK_DEFINITIONS[activeTaskId] || TASK_DEFINITIONS["level-6-memory"]!
+    () => TASK_DEFINITIONS[activeTaskId] || TASK_DEFINITIONS["level-6-memory"]!,
   );
-  const [taskFiles, setTaskFiles] = useState<SubmittedFile[]>([
-    activeTaskData.defaultFile,
-  ]);
-  const [studentBuildNote, setStudentBuildNote] = useState<string>(
-    activeTaskData.defaultNote
-  );
-  const [taskDraftStatusText, setTaskDraftStatusText] = useState<string>(
-    "Draft saved 2 min ago"
-  );
+  const [taskFiles, setTaskFiles] = useState<SubmittedFile[]>([]);
+  const [selection, selectTerm] = useState("");
+  const [termId, setTerm] = useState("");
+  const [terms, setTerms] = useState<
+    { termId: string; batchCode: string; courseTitle: string; enrolledAt: string }[]
+  >([]);
+  const [history, setHistory] = useState<
+    { version: number; review: { feedback: string; tutorName: string; scores: number[] } }[]
+  >([]);
+  const [walkthroughTitle, setTitle] = useState("");
+  const [changes, setChanges] = useState("");
+  const [studentBuildNote, setStudentBuildNote] = useState("");
+  const [taskDraftStatusText, setTaskDraftStatusText] = useState("Loading...");
   const [buildTaskSubmissionStatus, setBuildTaskSubmissionStatus] = useState<
     "draft_saved" | "submitted" | "reviewed"
   >("draft_saved");
@@ -58,114 +50,119 @@ export function BuildTaskSection({
   const [pastedLinkText, setPastedLinkText] = useState("");
   const [isBuildJustSubmitted, setIsBuildJustSubmitted] = useState(false);
 
-  // Sync when activeTaskId changes
   useEffect(() => {
-    const def = TASK_DEFINITIONS[activeTaskId] || TASK_DEFINITIONS["level-6-memory"]!;
-    setActiveTaskData(def);
-    setTaskFiles([def.defaultFile]);
-    setStudentBuildNote(def.defaultNote);
+    const controller = new AbortController();
+    setTerm("");
+    setTaskFiles([]);
+    setTitle("");
+    setChanges("");
+    setStudentBuildNote("");
+    setHistory([]);
     setBuildTaskSubmissionStatus("draft_saved");
     setTaskReviewData(null);
     setIsBuildJustSubmitted(false);
-    setTaskDraftStatusText("Draft saved 2 min ago");
-  }, [activeTaskId, studentId]);
-
-  // Fetch the authorized submission when switching students or tasks.
-  useEffect(() => {
-    const controller = new AbortController();
-    async function loadBuildTask() {
-      try {
-        const res = await fetch(
-          `/api/learning/build-task?studentId=${studentId}&taskId=${activeTaskId}`, { signal: controller.signal }
-        );
-        if (res.ok) {
-          const data = await res.json();
-          if (controller.signal.aborted) return;
-          if (data.task) {
-            setActiveTaskData(data.task);
-          }
-          if (data.submission) {
-            if (data.submission.files && data.submission.files.length > 0) {
-              setTaskFiles(data.submission.files);
-            }
-            if (data.submission.note) {
-              setStudentBuildNote(data.submission.note);
-            }
-            if (data.submission.status) {
-              setBuildTaskSubmissionStatus(data.submission.status);
-              setIsBuildJustSubmitted(data.submission.status === "submitted");
-            }
-            setTaskReviewData(data.submission.review ?? null);
-          }
+    setTaskDraftStatusText("Loading...");
+    fetch(
+      "/api/learning/build-task?" +
+        new URLSearchParams({ studentId, taskId: activeTaskId, termId: selection }),
+      {
+        signal: controller.signal,
+        cache: "no-store",
+      },
+    )
+      .then(async (r) => {
+        const d = await r.json();
+        if (controller.signal.aborted) return;
+        if (!r.ok) throw Error();
+        setTerms(d.terms);
+        setTerm(d.termId || "");
+        setActiveTaskData(d.task);
+        setHistory(d.history);
+        const w = d.submission;
+        setTaskFiles((w?.files || []).filter((f: SubmittedFile) => f.data || f.url));
+        setTitle(w?.walkthroughTitle || "");
+        setChanges(w?.changes || "");
+        setStudentBuildNote(w?.note || "");
+        if (w && !d.legacy) {
+          setBuildTaskSubmissionStatus(w.status);
+          setTaskReviewData(w.review || null);
         }
-      } catch {
-        // safe fallback
-      }
-    }
-    loadBuildTask();
-    return () => controller.abort();
-  }, [studentId, activeTaskId]);
-
-  // Real File Upload Handler (triggers native file input)
-  const handleRealFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const files = e.target.files;
-    if (!files || files.length === 0) return;
-    const newFiles: SubmittedFile[] = [];
-    for (let i = 0; i < files.length; i++) {
-      const file = files[i];
-      if (!file) continue;
-      const sizeMB = (file.size / (1024 * 1024)).toFixed(1);
-      newFiles.push({
-        id: `file-${Date.now()}-${i}`,
-        name: file.name,
-        size: `${sizeMB === "0.0" ? "< 0.1" : sizeMB} MB`,
-        type: file.type || "application/octet-stream",
-        uploadedAt: "Uploaded just now",
+        setTaskDraftStatusText(
+          !d.termId
+            ? "No active enrollment"
+            : d.legacy
+              ? "Older work has no batch. Check your enrollment and reattach any files before submitting."
+              : w
+                ? "Saved " + new Date(w.savedAt).toLocaleDateString()
+                : "Ready",
+        );
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setTaskDraftStatusText("Could not load your work.");
       });
+    return () => controller.abort();
+  }, [studentId, activeTaskId, selection]);
+  async function attach(files: File[]) {
+    if (
+      files.reduce((n, f) => n + f.size, 0) +
+        taskFiles.reduce((n, f) => n + (f.data?.length || 0) * 0.75, 0) >
+      3145728
+    ) {
+      setTaskDraftStatusText("Attachments exceed 3 MB");
+      return;
     }
-    setTaskFiles((prev) => [...prev, ...newFiles]);
-    setTaskDraftStatusText("Draft saved just now");
-    if (fileInputRef.current) fileInputRef.current.value = "";
+    try {
+      const added = await Promise.all(
+        files.map(async (file) => {
+          const data = await new Promise<string>((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onerror = reject;
+            reader.onload = () => resolve(String(reader.result).split(",")[1]!);
+            reader.readAsDataURL(file);
+          });
+          return {
+            data,
+            name: file.name,
+            type: file.type,
+            id: crypto.randomUUID(),
+            uploadedAt: new Date().toISOString(),
+            size: Math.ceil(file.size / 1024) + " KB",
+          };
+        }),
+      );
+      setTaskFiles((prev) => [...prev, ...added]);
+      setTaskDraftStatusText("Unsaved changes");
+    } catch {
+      setTaskDraftStatusText("Could not read file.");
+    }
+  }
+  const handleRealFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    void attach(Array.from(e.target.files || []));
+    e.target.value = "";
   };
-
-  // File Drop Handler for Drag-and-Drop
   const handleFileDrop = (e: React.DragEvent<HTMLDivElement>) => {
     e.preventDefault();
     setIsDraggingFile(false);
-    const files = e.dataTransfer.files;
-    if (!files || files.length === 0) return;
-    const newFiles: SubmittedFile[] = [];
-    for (let i = 0; i < files.length; i++) {
-      const file = files[i];
-      if (!file) continue;
-      const sizeMB = (file.size / (1024 * 1024)).toFixed(1);
-      newFiles.push({
-        id: `file-${Date.now()}-${i}`,
-        name: file.name,
-        size: `${sizeMB === "0.0" ? "< 0.1" : sizeMB} MB`,
-        type: file.type || "application/octet-stream",
-        uploadedAt: "Uploaded just now",
-      });
-    }
-    setTaskFiles((prev) => [...prev, ...newFiles]);
-    setTaskDraftStatusText("Draft saved just now");
+    void attach(Array.from(e.dataTransfer.files));
   };
-
   // Paste a Link Handler
   const handleAddPastedLink = () => {
     if (!pastedLinkText.trim()) return;
     let displayName = pastedLinkText.trim();
     try {
-      if (displayName.startsWith("http")) {
+      if (!displayName.startsWith("https://")) throw Error();
+      {
         const parsed = new URL(displayName);
         displayName = `${parsed.hostname}${parsed.pathname.length > 1 ? parsed.pathname.slice(0, 15) : ""}`;
       }
     } catch {
-      // keep original
+      setTaskDraftStatusText("Enter an HTTPS link.");
+      return;
     }
     const newLinkFile: SubmittedFile = {
       id: `link-${Date.now()}`,
       name: displayName,
+      url: pastedLinkText.trim(),
       size: "Project Link",
       type: "link",
       uploadedAt: "Attached just now",
@@ -173,7 +170,7 @@ export function BuildTaskSection({
     setTaskFiles((prev) => [...prev, newLinkFile]);
     setPastedLinkText("");
     setIsPasteLinkOpen(false);
-    setTaskDraftStatusText("Draft saved just now");
+    setTaskDraftStatusText("Unsaved changes");
   };
 
   const handleTriggerUpload = () => {
@@ -182,7 +179,7 @@ export function BuildTaskSection({
 
   const handleRemoveTaskFile = (fileId: string) => {
     setTaskFiles((prev) => prev.filter((f) => f.id !== fileId));
-    setTaskDraftStatusText("Draft saved just now");
+    setTaskDraftStatusText("Unsaved changes");
   };
 
   const handleSaveAndSubmitBuild = async () => {
@@ -195,11 +192,17 @@ export function BuildTaskSection({
           action: "submit_build",
           studentId,
           taskId: activeTaskId,
+          termId,
           files: taskFiles,
           note: studentBuildNote,
+          walkthroughTitle,
+          changes,
         }),
       });
-      if (!res.ok) throw new Error("Submission failed");
+      if (!res.ok) {
+        setTaskDraftStatusText((await res.json()).error);
+        return;
+      }
       {
         const data = await res.json();
         if (data.submission?.review) {
@@ -226,8 +229,11 @@ export function BuildTaskSection({
           action: "save_draft",
           studentId,
           taskId: activeTaskId,
+          termId,
           files: taskFiles,
           note: studentBuildNote,
+          walkthroughTitle,
+          changes,
         }),
       });
       setTaskDraftStatusText(response.ok ? "Draft saved just now" : "Draft could not be saved");
@@ -236,54 +242,30 @@ export function BuildTaskSection({
     }
   };
 
-  const handleSimulateTutorReview = async () => {
-    try {
-      const res = await fetch("/api/learning/build-task", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          action: "review",
-          studentId,
-          taskId: activeTaskId,
-          tutorName: "Ms Ananya",
-          grade: "Pass",
-          feedback:
-            "Clear blueprint. Next time, write down one thing that could go wrong and how your agent should handle it.",
-        }),
-      });
-      if (!res.ok) {
-        setTaskDraftStatusText("Tutor review could not be saved");
-        return;
-      }
-      const data = await res.json();
-      setBuildTaskSubmissionStatus("reviewed");
-      setIsBuildJustSubmitted(false);
-      if (data.submission?.review) {
-        setTaskReviewData(data.submission.review);
-      }
-    } catch {
-      setTaskDraftStatusText("Tutor review could not be saved");
-    }
-  };
-
   return (
     <div className="space-y-6 animate-fade-in">
+      <label className="block text-sm font-semibold">
+        Portfolio enrollment{" "}
+        <select
+          className="p-3 bg-white rounded-xl"
+          value={termId}
+          onChange={(e) => selectTerm(e.target.value)}
+        >
+          {terms.map((t) => (
+            <option key={t.termId} value={t.termId}>
+              {t.batchCode} · {t.courseTitle} · {new Date(t.enrolledAt).toLocaleDateString()}
+            </option>
+          ))}
+        </select>
+      </label>
       {/* Breadcrumb Navigation & Close Task */}
       <div className="flex items-center justify-between">
         <div className="flex items-center gap-2 text-xs text-[#5A5F6B]">
-          <button
-            type="button"
-            onClick={onCloseTask}
-            className="hover:text-[#0B0C0F] cursor-pointer"
-          >
+          <button type="button" onClick={onCloseTask} className="hover:text-[#0B0C0F] cursor-pointer">
             My learning
           </button>
           <span>/</span>
-          <button
-            type="button"
-            onClick={onCloseTask}
-            className="hover:text-[#0B0C0F] cursor-pointer"
-          >
+          <button type="button" onClick={onCloseTask} className="hover:text-[#0B0C0F] cursor-pointer">
             AI for Young Creators
           </button>
           <span>/</span>
@@ -320,9 +302,7 @@ export function BuildTaskSection({
           </div>
         </div>
 
-        <div className="text-xs text-[#5A5F6B] sm:text-right shrink-0 pt-1">
-          {taskDraftStatusText}
-        </div>
+        <div className="text-xs text-[#5A5F6B] sm:text-right shrink-0 pt-1">{taskDraftStatusText}</div>
       </div>
 
       {/* Status Banner when Submitted or Reviewed */}
@@ -331,7 +311,9 @@ export function BuildTaskSection({
           <div className="flex items-center gap-3">
             <CheckCircle2 className="size-5 shrink-0 stroke-[2.5]" />
             <div>
-              <p className="font-bold text-sm">Reviewed by {taskReviewData.tutorName} · Grade: {taskReviewData.grade}</p>
+              <p className="font-bold text-sm">
+                Reviewed by {taskReviewData.tutorName} · Grade: {taskReviewData.grade}
+              </p>
               <p className="text-[#0B0C0F] mt-0.5">{taskReviewData.feedback}</p>
             </div>
           </div>
@@ -347,23 +329,13 @@ export function BuildTaskSection({
             <CheckCircle2 className="size-5 shrink-0 stroke-[2.5] text-[#FF6026]" />
             <div>
               <p className="font-bold text-sm">Build Submitted for Tutor Review</p>
-              <p className="text-[#5A5F6B] mt-0.5">
-                Ms Ananya will review your attached file and note before Friday 9:00 PM.
-              </p>
+              <p className="text-[#5A5F6B] mt-0.5">Your tutor can now review your work.</p>
             </div>
           </div>
           <div className="flex items-center gap-2">
             <span className="rounded-full bg-white px-3 py-1 font-semibold text-[#FF6026] shadow-xs">
               Status: In Review
             </span>
-            <button
-              type="button"
-              onClick={handleSimulateTutorReview}
-              className="rounded-full bg-[#FF6026] px-3 py-1 text-[11px] font-semibold text-white hover:bg-[#E8531C] transition cursor-pointer"
-              title="Simulate tutor grading"
-            >
-              Receive Tutor Feedback
-            </button>
           </div>
         </div>
       )}
@@ -375,9 +347,7 @@ export function BuildTaskSection({
           {/* Card 1: The brief */}
           <div className="rounded-[24px] bg-white p-7 sm:p-8 shadow-sm border border-[#E3E0D9] space-y-5">
             <h2 className="text-base font-bold text-[#0B0C0F]">The brief</h2>
-            <p className="text-xs sm:text-sm text-[#5A5F6B] leading-relaxed">
-              {activeTaskData.brief}
-            </p>
+            <p className="text-xs sm:text-sm text-[#5A5F6B] leading-relaxed">{activeTaskData.brief}</p>
 
             <div className="pt-2 space-y-3">
               <h3 className="text-xs font-bold text-[#0B0C0F]">What good looks like</h3>
@@ -387,9 +357,7 @@ export function BuildTaskSection({
                     <div className="flex size-5 shrink-0 items-center justify-center rounded-full bg-[#E3F5E8] text-[#1F9D55] text-xs font-bold">
                       ✓
                     </div>
-                    <span className="text-xs sm:text-[13px] text-[#0B0C0F]">
-                      {item}
-                    </span>
+                    <span className="text-xs sm:text-[13px] text-[#0B0C0F]">{item}</span>
                   </div>
                 ))}
               </div>
@@ -405,7 +373,7 @@ export function BuildTaskSection({
               ref={fileInputRef}
               type="file"
               multiple
-              accept="image/*,.pdf,.zip,.py,.js"
+              accept="image/png,image/jpeg,.pdf"
               onChange={handleRealFileUpload}
               className="hidden"
             />
@@ -423,7 +391,7 @@ export function BuildTaskSection({
                 "rounded-2xl border-2 border-dashed p-6 text-center transition cursor-pointer select-none",
                 isDraggingFile
                   ? "border-[#FF6026] bg-[#FFEDE4]/40"
-                  : "border-[#E3E0D9] hover:border-[#FF6026] bg-[#FAF9F5]"
+                  : "border-[#E3E0D9] hover:border-[#FF6026] bg-[#FAF9F5]",
               )}
             >
               <div className="mx-auto size-10 rounded-full bg-[#FFEDE4] flex items-center justify-center text-[#FF6026]">
@@ -433,7 +401,7 @@ export function BuildTaskSection({
                 Drop a screenshot or file here
               </p>
               <p className="text-xs text-[#5A5F6B] mt-0.5">
-                PNG, JPG or PDF up to 10 MB ·{" "}
+                PNG, JPG or PDF up to 3 MB total ·{" "}
                 <button
                   type="button"
                   onClick={(e) => {
@@ -501,11 +469,27 @@ export function BuildTaskSection({
               </div>
             )}
 
-            {/* Note for Ms Ananya */}
+            <label className="block text-xs font-bold">
+              Walkthrough title (optional)
+              <input
+                className="mt-2 block w-full rounded-xl border p-3 font-normal"
+                maxLength={150}
+                value={walkthroughTitle}
+                onChange={(e) => setTitle(e.target.value)}
+              />
+            </label>
+            <label className="block text-xs font-bold">
+              What changed (optional)
+              <textarea
+                className="mt-2 block w-full rounded-xl border p-3 font-normal"
+                placeholder="List one change per line"
+                maxLength={1500}
+                value={changes}
+                onChange={(e) => setChanges(e.target.value)}
+              />
+            </label>
             <div className="space-y-2 pt-1">
-              <label className="text-xs font-bold text-[#0B0C0F] block">
-                Note for Ms Ananya
-              </label>
+              <label className="text-xs font-bold text-[#0B0C0F] block">Project walkthrough</label>
               <textarea
                 rows={3}
                 value={studentBuildNote}
@@ -522,9 +506,7 @@ export function BuildTaskSection({
                   <CheckCircle2 className="size-5 shrink-0 stroke-[2.5]" />
                   <div>
                     <p className="font-bold text-sm">Build submitted for tutor review!</p>
-                    <p className="text-[#0B0C0F] mt-0.5">
-                      Ms Ananya will review your attached screenshot and note before Friday 9:00 PM.
-                    </p>
+                    <p className="text-[#0B0C0F] mt-0.5">Your work is in the tutor review queue.</p>
                   </div>
                 </div>
                 <span className="rounded-full bg-white px-3 py-1 font-semibold text-[#1F9D55] shadow-xs shrink-0">
@@ -538,12 +520,12 @@ export function BuildTaskSection({
               <button
                 type="button"
                 onClick={handleSaveAndSubmitBuild}
-                disabled={isSubmittingBuild}
+                disabled={!termId || isSubmittingBuild}
                 className={cn(
                   "rounded-full px-6 py-2.5 text-xs font-semibold shadow-sm transition active:scale-95 cursor-pointer disabled:opacity-50 flex items-center gap-1.5",
                   buildTaskSubmissionStatus === "submitted"
                     ? "bg-[#1F9D55] hover:bg-[#188044] text-white"
-                    : "bg-[#FF6026] hover:bg-[#E8531C] text-white"
+                    : "bg-[#FF6026] hover:bg-[#E8531C] text-white",
                 )}
               >
                 {isSubmittingBuild ? (
@@ -563,6 +545,7 @@ export function BuildTaskSection({
 
               <button
                 type="button"
+                disabled={!termId || isSubmittingBuild}
                 onClick={handleSaveBuildDraftOnly}
                 className="rounded-full border border-[#E3E0D9] bg-white hover:bg-[#FAF9F5] px-5 py-2.5 text-xs font-semibold text-[#0B0C0F] transition cursor-pointer"
               >
@@ -574,31 +557,22 @@ export function BuildTaskSection({
 
         {/* Right 4 Columns (approx 35%) */}
         <div className="lg:col-span-4 space-y-6">
-          {/* Card 1: LAST FEEDBACK */}
-          <div className="rounded-[24px] bg-white p-6 shadow-sm border border-[#E3E0D9] space-y-4">
-            <span className="text-[10px] font-bold uppercase tracking-wider text-[#5A5F6B]">
-              LAST FEEDBACK
-            </span>
-
-            <div className="flex items-center gap-3">
-              <div className="size-10 rounded-full bg-[#FFEDE4] border border-[#FF6B2C]/20 text-[#FF6B2C] flex items-center justify-center font-bold text-xs shrink-0">
-                {activeTaskData.lastFeedback.avatarInitials}
-              </div>
-              <div>
-                <h4 className="text-xs font-bold text-[#0B0C0F]">
-                  {activeTaskData.lastFeedback.tutorName}
-                </h4>
-                <p className="text-[11px] text-[#5A5F6B]">
-                  {activeTaskData.lastFeedback.tutorMeta}
+          <section className="rounded-3xl bg-white p-6 space-y-4">
+            <h3>Feedback history</h3>
+            {!history.length && <p>No reviews yet.</p>}
+            {history.map(({ version, review: r }) => (
+              <article className="text-sm border-t pt-3" key={version}>
+                <strong>
+                  V{version} · {r.tutorName}
+                </strong>
+                <p>Task completion, prompt design, testing and iteration</p>
+                <p>
+                  {r.scores.join(" / ")} · {r.scores.reduce((a, b) => a + b, 0)} of 12
                 </p>
-              </div>
-            </div>
-
-            <p className="text-xs text-[#5A5F6B] leading-relaxed italic">
-              {activeTaskData.lastFeedback.quote}
-            </p>
-          </div>
-
+                <p>{r.feedback}</p>
+              </article>
+            ))}
+          </section>
           {/* Card 2: Stuck? (Dark Ink Card #15171C) */}
           <div className="rounded-[24px] bg-[#15171C] p-6 text-white space-y-4">
             <h3 className="text-sm font-bold text-white">Stuck?</h3>
@@ -615,12 +589,8 @@ export function BuildTaskSection({
                   className="flex items-center justify-between p-3.5 rounded-xl bg-[#202228] hover:bg-[#2A2C34] transition cursor-pointer"
                 >
                   <div>
-                    <h5 className="text-xs font-semibold text-white">
-                      {item.title}
-                    </h5>
-                    <p className="text-[11px] text-[#A7ACB8]">
-                      {item.subtitle}
-                    </p>
+                    <h5 className="text-xs font-semibold text-white">{item.title}</h5>
+                    <p className="text-[11px] text-[#A7ACB8]">{item.subtitle}</p>
                   </div>
                   <ChevronRight className="size-4 text-white/60" />
                 </div>
@@ -632,4 +602,3 @@ export function BuildTaskSection({
     </div>
   );
 }
-

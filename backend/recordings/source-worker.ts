@@ -1,3 +1,4 @@
+import {encodeTracks} from "./adaptive";
 import { spawn } from "node:child_process";
 import { createReadStream, createWriteStream } from "node:fs";
 import { link, readFile, readdir, rmdir, stat, unlink, writeFile } from "node:fs/promises";
@@ -262,8 +263,9 @@ async function prepareRecording(upload: VideoUploadEntity, token: string, signal
   if (!await collection.findOne(fenced(), { projection: { _id: 1 } })) throw new Error("Recording worker lease expired.");
   await createOnce(candidate, stagingPath(upload.id));
   const storedSizeBytes = (await stat(stagingPath(upload.id))).size;
+  const renditions=await encodeTracks(stagingPath(upload.id),directory,token,result.metadata.height||0,result.metadata.durationSeconds,signal,ffmpeg);
   const staged = await collection.updateOne(fenced(), {
-    $set: { status: "STAGED", contentType: "video/mp4", storedSizeBytes, "job.progress": 96,
+    $set: { status: "STAGED", renditions, contentType: "video/mp4", storedSizeBytes, "job.progress": 96,
       "job.state": "queued", "job.retryAt": new Date(), "job.attempts": 0 },
     $unset: { "job.token": "", "job.leaseUntil": "", "job.error": "" },
   });

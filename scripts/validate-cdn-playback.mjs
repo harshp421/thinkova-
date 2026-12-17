@@ -78,16 +78,7 @@ function getVideoCdnConfig() {
   }
 
   const stripContainer = process.env.AZURE_VIDEO_CDN_STRIP_CONTAINER?.trim() === "true";
-  const rawTtl = process.env.VIDEO_PLAYBACK_SAS_TTL_SECONDS?.trim();
-  let playbackTtlSeconds = 900;
-  if (rawTtl) {
-    if (!/^\d+$/.test(rawTtl)) throw new Error("VIDEO_PLAYBACK_SAS_TTL_SECONDS must be an integer between 60 and 7200.");
-    playbackTtlSeconds = Number(rawTtl);
-    if (!Number.isInteger(playbackTtlSeconds) || playbackTtlSeconds < 60 || playbackTtlSeconds > 7200) {
-      throw new Error("VIDEO_PLAYBACK_SAS_TTL_SECONDS must be an integer between 60 and 7200.");
-    }
-  }
-
+  const playbackTtlSeconds = 1800;
   const cacheControl = process.env.VIDEO_PLAYBACK_CACHE_CONTROL?.trim() || "private, no-store";
   if (/\b(public|s-maxage)\b/i.test(cacheControl) || !/\b(private|no-store)\b/i.test(cacheControl)) {
     throw new Error("VIDEO_PLAYBACK_CACHE_CONTROL must require private/no-store and forbid public/s-maxage.");

@@ -11,11 +11,13 @@ export interface Course {
   trackId: string;
   trackName: string;
   grades: string;
+  targetGrades?:number[];
   minGrade: number;
   maxGrade: number;
   duration: string;
   price: number;
   priceFormatted: string;
+  parts?:import("@shared/lib/enrollment-pricing").Parts;
   twoPartsPriceFormatted: string;
   firstPartFormatted: string;
   secondPartFormatted: string;

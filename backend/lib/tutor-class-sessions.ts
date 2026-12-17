@@ -1,3 +1,4 @@
+import { publications } from "@backend/recordings/library";
 import { writeWorkflow } from "@backend/database/admin-dashboard";
 import { generatedSchool, generatedSchoolIds } from "./school-identity";
 import { enqueueRecording, type RecordingEvent, type StoredRecording } from "@backend/recordings/store";
@@ -18,6 +19,7 @@ import {
 import type { z } from "zod";
 
 type StoredClass = Omit<TutorClassSession, "startsAt" | "endsAt"> & {
+  hostUserId?:string;
   _id: string;
   startsAt: Date;
   endsAt: Date;
@@ -120,9 +122,11 @@ async function assignedBatch(db: Db, account: AuthSessionPayload, batchId: strin
 function classView(row: StoredClass): TutorClassSession {
   return {
     id: row.id, batchId: row.batchId, courseId: row.courseId, tutorId: row.tutorId,
+    hostName:row.hostName,startedAt:row.startedAt,completedAt:row.completedAt,
     title: row.title, weekNumber: row.weekNumber, prepNotes: row.prepNotes, meetingUrl: row.meetingUrl,
     provider: row.provider, startsAt: row.startsAt.toISOString(), endsAt: row.endsAt.toISOString(),
     timezone: row.timezone, status: row.status, revision: row.revision,
+    scheduleUpdatedAt: row.updatedAt?.toISOString(),
   };
 }
 
@@ -181,8 +185,12 @@ export function listTutorClasses(req: NextRequest) {
     const scope: Filter<StoredClass>[] = assignments.map((item) => ({
       batchId: item.batchId, courseId: item.courseId, tutorId: byBatch.get(item.batchId)!.tutorId,
     }));
-    const rows = scope.length ? await dashboard(db).collection<StoredClass>("class_sessions").find({ $or: scope })
-      .sort({ startsAt: -1, _id: -1 }).skip(offset).limit(51).toArray() : [];
+    const upcoming = query.get("view") === "upcoming";
+    const rows = scope.length ? await dashboard(db).collection<StoredClass>("class_sessions").find({
+      $or: scope, ...(upcoming ? { status: { $in: ["SCHEDULED", "ONGOING"] }, endsAt: { $gt: new Date() } } : {})
+    }).sort({ startsAt: upcoming ? 1 : -1, _id: -1 }).skip(offset).limit(51).toArray() : [];
+    const completedIds=rows.filter(row=>row.status==="COMPLETED").map(row=>row.id);
+    const published=new Set(completedIds.length?await dashboard(db).collection("tutor_recording_publications").distinct("classId",{classId:{$in:completedIds},unpublishedAt:{$exists:false}}):[]);
     const tutorTotals = account.role === "SUPER_ADMIN" ? {
       activeProfiles: await db.collection("tutors").countDocuments({ status: "ACTIVE" }),
       loginAccounts: await dbRouter.count("users", { role: "TUTOR" }, "commerce"),
@@ -190,12 +198,13 @@ export function listTutorClasses(req: NextRequest) {
         day: { $gte: new Date(Date.now() - 6 * 86400_000).toISOString().slice(0, 10) },
       })).length,
     } : undefined;
-    return response({ success: true, assignments, classes: rows.slice(0, 50).map(classView), hasMore: rows.length > 50, tutorTotals });
+    return response({ success: true, assignments, classes: rows.slice(0, 50).map(row=>({...classView(row),published:published.has(row.id),meetingUrl:tutor?"":row.meetingUrl})), hasMore: rows.length > 50, tutorTotals });
   }));
 }
 
 export function createTutorClass(req: NextRequest) {
   return tutorClassRequest(req, async (account, driver) => {
+    if(account.role!=="SUPER_ADMIN") throw new ClassError(403,"Only administrators can manage classes and recordings.");
     const parsed = createClassInput.safeParse(await readJson(req));
     if (!parsed.success) throw new ClassError(400, "Check the class title, assignment, lesson, date and meeting link.");
     const { batchId, courseId } = parsed.data;
@@ -209,7 +218,7 @@ export function createTutorClass(req: NextRequest) {
         { $inc: { scheduleRevision: 1 } }, { session });
       if (!locked.matchedCount) throw new ClassError(409, "Batch assignment changed.");
       const row: StoredClass = {
-        _id: id, id, batchId, courseId, tutorId: batch.tutorId, ...fields,
+        _id: id, id, batchId, courseId, tutorId: batch.tutorId, ...fields, hostUserId:account.userId,hostName:account.fullName||account.username,
         status: "SCHEDULED", revision: 1, createdAt: now, updatedAt: now,
       };
       await dashboard(db).collection<StoredClass>("class_sessions").insertOne(row, { session });
@@ -231,6 +240,7 @@ async function getAssignedClass(db: Db, account: AuthSessionPayload, id: string,
 
 export function updateTutorClass(req: NextRequest, id: string) {
   return tutorClassRequest(req, async (account, driver) => {
+    if(account.role!=="SUPER_ADMIN") throw new ClassError(403,"Only administrators can manage classes and recordings.");
     const parsed = editClassInput.safeParse(await readJson(req));
     if (!parsed.success) throw new ClassError(400, "Check the class details and revision.");
     const input = parsed.data;
@@ -243,7 +253,11 @@ export function updateTutorClass(req: NextRequest, id: string) {
       if (input.action === "edit" && current.status !== "SCHEDULED") {
         throw new ClassError(409, "Only a scheduled class can be edited.");
       }
-      const changes = input.action === "edit" ? schedule(input) : { status: input.status };
+      if(input.action==="status"&&input.status==="ONGOING"&&Date.now()<current.startsAt.getTime()-600000)throw new ClassError(409,"Open this class within ten minutes of its scheduled start.");
+      if(input.action==="status" && input.status==="ONGOING" && new Date()>=current.endsAt) throw new ClassError(409,"Reschedule this expired class before starting.");
+      const changes = input.action === "edit" ? schedule(input) : { status: input.status,
+        ...(input.status==="ONGOING"?{hostUserId:account.userId,hostName:account.fullName||account.username,startedAt:new Date().toISOString()}:
+        input.status==="COMPLETED"?{completedAt:new Date().toISOString()}:{}) };
       const updated = await dashboard(db).collection<StoredClass>("class_sessions").findOneAndUpdate(
         { _id: id, revision: input.expectedRevision },
         { $set: { ...changes, updatedAt: new Date() }, $inc: { revision: 1 } },
@@ -259,6 +273,7 @@ export function updateTutorClass(req: NextRequest, id: string) {
 
 export function listTutorCaptures(req: NextRequest, id: string) {
   return tutorClassRequest(req, async (account, driver) => driver.withDatabase(async db => {
+    if(account.role!=="SUPER_ADMIN") throw new ClassError(403,"Only administrators can manage classes and recordings.");
     await getAssignedClass(db, account, id);
     const offset = Number(req.nextUrl.searchParams.get("offset") ?? 0);
     if (!Number.isSafeInteger(offset) || offset < 0 || offset > 10000) throw new ClassError(400, "Invalid recording page.");
@@ -335,13 +350,27 @@ export async function studentLiveClasses(req: NextRequest) {
           $or: scope, status: { $in: ["SCHEDULED", "ONGOING"] }, endsAt: { $gte: now },
         }).sort({ startsAt: 1 }).limit(25).toArray() : [];
         const eligible = await Promise.all(rows.map(async row => await hasActiveClassAssignment(db, row) ? {
-          id: row.id, title: row.title, startsAt: row.startsAt, endsAt: row.endsAt, timezone: row.timezone, provider: row.provider,
+          id: row.id, weekNumber:row.weekNumber,status:row.status, hostName:row.hostName, title: row.title, startsAt: row.startsAt, endsAt: row.endsAt, timezone: row.timezone, provider: row.provider,
         } : null));
-        return response({ success: true, classes: eligible.filter(Boolean) });
+        const sessions=eligible.filter(item=>item!==null);
+        if(req.nextUrl.pathname.endsWith("/live-classes")){
+          const upcomingSchedule=sessions.map(c=>({
+            id:c.id,title:c.title,levelNumber:c.weekNumber,
+            dateDisplay:c.startsAt.toLocaleDateString("en-IN",{weekday:"short",day:"numeric",month:"short",timeZone:c.timezone}),
+            timeDisplay:c.startsAt.toLocaleTimeString("en-IN",{hour:"numeric",minute:"2-digit",timeZone:c.timezone}),
+            status:c.status==="ONGOING"?"LIVE_NOW":"UPCOMING",hostName:c.hostName||"Administrator"
+          }));
+          return response({success:true,studentId,isEnrolled:!!scope.length,nextLiveClass:upcomingSchedule[0]??null,upcomingSchedule});
+        }
+        const replays=scope.length?await publications(db).find({unpublishedAt:{$exists:false},$or:scope.flatMap(e=>[
+          ...(e.batchId?[{courseId:e.courseId,batchId:e.batchId}]:[]),{courseId:e.courseId,batchId:{$exists:false}}
+        ])},{projection:{title:1,videoUrl:1,courseTitle:1,weekNumber:1}}).sort({publishedAt:-1}).limit(50).toArray():[];
+        return response({ success: true, classes: sessions,replays });
       }
       if (typeof body?.classId !== "string" || !classId.safeParse(body.classId).success || !scope.length) throw new ClassError(404, "Class unavailable.");
       const row = await classes.findOne({ _id: body.classId, $or: scope, status: { $in: ["SCHEDULED", "ONGOING"] } });
       if (!row || !await hasActiveClassAssignment(db, row)) throw new ClassError(404, "Class unavailable.");
+      if(row.status!=="ONGOING")throw new ClassError(409,"Waiting for the administrator to start class.");
       if (now.getTime() < row.startsAt.getTime() - 600_000 || now >= row.endsAt) throw new ClassError(409, "Joining opens ten minutes before class and closes at the scheduled end.");
       const link = meetingLink(row.meetingUrl, process.env.CLASS_MEETING_ALLOWED_HOSTS);
       if (!link) throw new ClassError(409, "The meeting link is unavailable.");
@@ -388,6 +417,7 @@ export async function nextAssignedSession(batchId: string, courseId: string) {
 
 export function reportTutorCapture(req: NextRequest, id: string) {
   return tutorClassRequest(req, async (account, driver) => {
+    if(account.role!=="SUPER_ADMIN") throw new ClassError(403,"Only administrators can manage classes and recordings.");
     const parsed = captureEventInput.safeParse(await readJson(req));
     if (!parsed.success) throw new ClassError(400, "Invalid recording metadata.");
     const event: RecordingEvent = { ...parsed.data, classId: id, kind: "recording.completed" };
@@ -398,4 +428,16 @@ export function reportTutorCapture(req: NextRequest, id: string) {
     if (state === "conflict") throw new ClassError(409, "Recording event ID is already in use.");
     return response({ success: true, automation: state });
   });
+}
+
+export function joinTutorClass(req:NextRequest,id:string){
+ return tutorClassRequest(req,async(account,driver)=>driver.withDatabase(async db=>{
+  const row=await getAssignedClass(db,account,id);
+  if(!await hasActiveClassAssignment(db,row))throw new ClassError(403,"Class unavailable.");
+  if(row.status!=="ONGOING"||Date.now()<row.startsAt.getTime()-600000||Date.now()>=row.endsAt.getTime())
+    throw new ClassError(409,"The host has not opened this class or the session has ended.");
+  const link=meetingLink(row.meetingUrl,process.env.CLASS_MEETING_ALLOWED_HOSTS);
+  if(!link)throw new ClassError(409,"Meeting unavailable.");
+  return response({success:true,joinUrl:link.meetingUrl});
+ }));
 }

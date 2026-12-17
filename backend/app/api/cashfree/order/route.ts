@@ -98,7 +98,8 @@ export async function POST(request: Request) {
       return registrationResponse({ error: "This course is unavailable for the selected grade.", code: "GRADE_INELIGIBLE" }, { status: 422 });
     }
     if (!["FULL", "INSTALLMENTS"].includes(paymentPlan)) return registrationResponse({ error: "Invalid payment plan" }, { status: 400 });
-    const amount = paymentPlan === "INSTALLMENTS" ? enrollmentPricing(catalogCourse.price).first : catalogCourse.price;
+    if(paymentPlan==="INSTALLMENTS"&&catalogCourse.parts===null)return registrationResponse({error:"Only full payment is available."},{status:422});
+    const amount = paymentPlan === "INSTALLMENTS" ? enrollmentPricing(catalogCourse.price,catalogCourse.parts).first : catalogCourse.price;
     if (!amount || amount <= 0 || (body.amountInRupees !== undefined && body.amountInRupees !== amount)) {
       return registrationResponse({ error: "Price tampering detected: checkout amount differs from the course fee.", code: "PRICE_TAMPERING_DETECTED" }, { status: 400 });
     }
@@ -178,7 +179,7 @@ export async function POST(request: Request) {
       currentLevel: 1,
       enrolledAt: new Date(),
       installment2Paid: false,
-      installmentBalanceInPaise: paymentPlan === "INSTALLMENTS" ? Math.round(enrollmentPricing(catalogCourse.price).second * 100) : undefined,
+      installmentBalanceInPaise: paymentPlan === "INSTALLMENTS" ? Math.round(enrollmentPricing(catalogCourse.price,catalogCourse.parts).second * 100) : undefined,
       termsAcceptedAt: body.termsAccepted === true ? new Date() : undefined,
     };
     const existingReservations = await dbManager.commerce.getEnrollmentsByBatchId(batchId);

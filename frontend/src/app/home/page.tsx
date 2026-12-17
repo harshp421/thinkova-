@@ -1,5 +1,6 @@
 "use client";
 
+import {DoubtShortcut} from "@/components/doubts/Conversation";
 import React, { useState, useEffect } from "react";
 import Image from "next/image";
 import Link from "next/link";
@@ -214,10 +215,10 @@ export default function HomePage() {
                   </div>
                   <div>
                     <h4 className="text-xs sm:text-sm font-semibold text-[#0B0C0F] group-hover:text-[#FF6026] transition">
-                      Live class: {completedLevels === 0 ? "Lab Orientation & Setup" : "Personalise and improve"}
+                      Live classes and recordings
                     </h4>
                     <p className="text-[11px] text-[#8F94A0]">
-                      Thu, 6:00 PM · {completedLevels === 0 ? "bring your curiosity" : `bring your Level ${activeLevel} agent`}
+                      View your schedule and join a class
                     </p>
                   </div>
                 </div>
@@ -253,6 +254,7 @@ export default function HomePage() {
           </div>
         )}
 
+        {isEnrolled && activeStudent?.id && <DoubtShortcut key={activeStudent.id} studentId={activeStudent.id}/>}
         {/* Section: Your courses */}
         <div className="mt-12">
           <div className="flex items-center justify-between">

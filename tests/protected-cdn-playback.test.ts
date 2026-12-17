@@ -369,6 +369,7 @@ describe("Protected CDN Playback, Auth, Format & Range Seeking", () => {
         contentType: "video/mp4",
         sizeBytes: 4096,
         status: "READY",
+        renditions:[{height:240,bandwidth:320000,size:2256,file:"test.ts",ranges:[[4,1880],[1,376]]}],
         etag: '"etag-cdn-1"',
         createdAt: new Date(),
         expiresAt: new Date(Date.now() + 30 * 60_000),
@@ -492,6 +493,22 @@ describe("Protected CDN Playback, Auth, Format & Range Seeking", () => {
         expect(location.searchParams.get("rscc")).toBe("private, no-store");
       }
 
+      const view=(query:string,id:string=uploadId)=>getBlobVideo(new NextRequest("http://localhost"+videoUploadUrl(id)+"?"+query,{headers:{Cookie:SESSION_COOKIE_NAME+"="+parentToken}}),{params:Promise.resolve({uploadId:id})});
+      expect((await view("stream=info","-".repeat(36))).status).toBe(404);
+      const master=await view("stream=master&studentId=stu_cdn_1");
+      expect(master.headers.get("cache-control")).toBe("private, no-store");
+      expect(await master.text()).toContain("stream=playlist&height=240&studentId=stu_cdn_1");
+      const playlist=await (await view("stream=playlist&height=240")).text();
+      expect(playlist).toContain("#EXT-X-BYTERANGE:376@1880");
+      expect(playlist).not.toContain("sig=");
+      expect((await view("stream=media&height=360")).status).toBe(404);
+      expect((await view("stream=media&height=240&studentId=wrong")).status).toBe(404);
+      const media=await view("stream=media&height=240");
+      expect(media.status).toBe(307);
+      const signed=new URL(media.headers.get("location")!);
+      expect(signed.pathname).toContain(uploadId+".mp4.hls-240.ts");
+      expect(signed.searchParams.get("sp")).toBe("r");
+      expect(Math.abs(Date.parse(signed.searchParams.get("se")!)-Date.now()-1800000)).toBeLessThan(5000);
       // Assigned tutor -> 307; then deactivate assignment -> 404
       const tutorOk = await getBlobVideo(
         new NextRequest(`http://localhost:3000/api/learning/videos/blob/${uploadId}`, {

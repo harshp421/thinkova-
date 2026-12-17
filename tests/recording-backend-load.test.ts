@@ -20,11 +20,11 @@ if (uri && !/^mongodb:\/\/127\.0\.0\.1:\d+\/thinkova_class_test\?directConnectio
   throw new Error("Use the disposable loopback MongoDB fixture.");
 }
 
-it.skipIf(!uri)("queues concurrent signed tutor submissions and drains leased deliveries across workers", async () => {
+it.skipIf(!uri)("queues concurrent signed admin submissions and drains leased deliveries across workers", async () => {
   const driver = new MongoDatabaseDriver(uri!.replace("/thinkova_class_test?", "/thinkova_recording_load_test?"));
   const run = randomUUID();
   const context = { params: Promise.resolve({ classId: run }) };
-  const account = { userId: run, fullName: "Fixture", username: run, role: "TUTOR" as const, email: run + "@example.test" };
+  const account = { userId: run, fullName: "Fixture", username: run, role: "SUPER_ADMIN" as const, email: run + "@example.test" };
   const items = Array.from({ length: 120 }, () => ({
     eventId: randomUUID(), mimeType: "video/webm", sizeBytes: 12000, durationSeconds: 5,
   }));
@@ -55,7 +55,7 @@ it.skipIf(!uri)("queues concurrent signed tutor submissions and drains leased de
     await driver.withDatabase(async db => {
       const events = tutorDashboardDb(db).collection("class_recording_events");
       await events.createIndex({ nextAttemptAt: 1 }, { name: "recording_delivery_due", sparse: true });
-      await db.collection("users").insertOne({ id: run, email: account.email, role: "TUTOR" });
+      await db.collection("users").insertOne({ id: run, email: account.email, role: "SUPER_ADMIN" });
       await db.collection("tutors").insertOne({ id: run, userId: run, status: "ACTIVE" });
       await db.collection("batches").insertOne({ id: run, tutorId: run });
       await db.collection("courses").insertOne({ id: run, status: "ACTIVE" });

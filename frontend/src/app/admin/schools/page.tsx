@@ -82,6 +82,9 @@ export default function SchoolApprovals() {
       <nav className="mx-auto flex max-w-6xl items-center justify-between px-5 py-5 sm:px-8">
         <Logo href="/admin/schools" imageClassName="h-7 sm:h-8" />
         <a href="/admin/tutors" className="ml-auto mr-4 font-medium hover:underline">Tutors</a>
+        <a href="/admin/course-reviews" className="mr-4 font-medium hover:underline">Course reviews</a>
+        <a href="/admin/portfolios" className="mr-4 font-medium hover:underline">Portfolios</a>
+        <a href="/admin/calendar" className="mr-4 font-medium hover:underline">Calendar</a>
         <a href="/admin/recordings" className="flex items-center gap-2 font-medium hover:underline"><Video size={17}/> Recordings</a>
       </nav>
     </header>

@@ -1,48 +1,571 @@
 "use client";
 
-import type { ReactNode } from "react";
-import { Calendar, ClipboardList, Cloud, FileVideo, GraduationCap, LogOut, MessageSquare, School, User, Users } from "lucide-react";
-import { Logo } from "@/components/ui/Logo";
+import { TutorSettings, TutorHelp, type Activity } from "./TutorSettings";
+import { useCallback, useEffect, useState, type ReactNode } from "react";
+import Image from "next/image";
+import {
+  Bell,
+  BookOpen,
+  Calendar,
+  Clipboard,
+  FileText,
+  House,
+  LifeBuoy,
+  Menu,
+  MessageSquare,
+  PlayCircle,
+  Search,
+  Users,
+  X,
+} from "lucide-react";
+import type { ClassAssignment, TutorClassSession } from "@shared/lib/class-session-schema";
+import { BatchExplorer, type BatchData } from "./BatchExplorer";
+import { Portfolios } from "./Portfolios";
+import { CourseBuilder } from "./CourseBuilder";
+import css from "./TutorWorkspace.module.css";
 
 const sections = [
-  { id: "live-classes", label: "Class sessions", icon: Calendar },
-  { id: "recordings", label: "Recording events", icon: FileVideo },
-  { id: "curriculum-videos", label: "Cloud uploads", icon: Cloud },
-  { id: "roster", label: "Roster & attendance", icon: Users },
-  { id: "assessments", label: "Assessments", icon: ClipboardList },
-  { id: "doubts", label: "Student doubts", icon: MessageSquare },
-  { id: "portfolios", label: "Student portfolios", icon: GraduationCap },
-  { id: "schedule", label: "Lab schedule", icon: School },
-  { id: "profile", label: "My profile", icon: User },
+  ["dashboard", "Dashboard", House],
+  ["batches", "Batches", Users],
+  ["doubts", "Doubt Clarification", MessageSquare],
+  ["live-classes", "Calendar", Calendar],
+  ["reviews", "Review Portfolio", Clipboard],
+  ["recordings", "Class Recordings", PlayCircle],
+  ["builder", "Course Builder", BookOpen],
+  ["notifications", "Notifications", Bell],
 ] as const;
-export type TutorSection = typeof sections[number]["id"];
+const subpanels = {
+  batches: [
+    ["batches", "Batches"],
+    ["roster", "Roster & attendance"],
+    ["schedule", "Lab schedule"],
+  ],
+  reviews: [
+    ["reviews", "Review Portfolio"],
+    ["assessments", "Assessments"],
 
-export function TutorWorkspace({ section, select, name, initials, signOut, children }: {
-  section: TutorSection; select: (id: TutorSection) => void; name: string; initials: string; signOut: () => void; children: ReactNode;
+  ],
+  recordings: [
+    ["recordings", "Class Recordings"],
+
+  ],
+} as const;
+export type TutorSection =
+  | (typeof sections)[number][0]
+  | (typeof subpanels)[keyof typeof subpanels][number][0]
+  | "profile" | "help";
+type Question = {
+  id: string;
+  studentName: string;
+  questionText: string;
+  messages?: {role:"student"|"tutor"; message:string; at:string}[];
+  lessonTitle: string;
+  status: string;
+  createdAt: string;
+};
+type Review = {
+  id: string;
+  studentId: string;
+  title: string;
+  courseId: string;
+  taskId: string;
+  submittedAt?: string;
+  note: string;
+  files: { name: string; size: string }[];
+};
+type Summary = BatchData & {
+  reviews: Review[];
+  tutor?: { fullName: string; subject?: string };
+};
+type CalendarData = { assignments: ClassAssignment[]; classes: TutorClassSession[]; hasMore: boolean };
+const format = (date: string, options: Intl.DateTimeFormatOptions) =>
+  new Intl.DateTimeFormat("en-IN", { ...options, timeZone: "Asia/Kolkata" }).format(new Date(date));
+const time = (d: string) => format(d, { hour: "numeric", minute: "2-digit", hour12: true }).toUpperCase();
+const day = (d: string) => format(d, { day: "numeric", month: "short" });
+const statsIcons = ["8c752eb0cae280f1", "ec285efabcaa9719", "7cb4a69d523818a3", "ade06482964cbf58"];
+
+function pendingAge(createdAt: string, now?: Date) {
+  if (!now || !Number.isFinite(Date.parse(createdAt))) return "";
+  const hours = Math.max(0, Math.floor((now.getTime() - Date.parse(createdAt)) / 3600000));
+  if (!hours) return "Pending < 1 hr";
+  if (hours < 24) return "Pending " + hours + (hours === 1 ? " hr" : " hrs");
+  const days = Math.floor(hours / 24);
+  return "Pending " + days + (days === 1 ? " day" : " days");
+}
+
+export function TutorWorkspace({
+  section,
+  select,
+  name,
+  initials,
+  signOut,
+  children,
+  questions,
+  doubtError,
+  openBatch,
+}: {
+  section: TutorSection;
+  select: (id: TutorSection) => void;
+  name: string;
+  initials: string;
+  signOut: () => void;
+  children: ReactNode;
+  questions: Question[];
+  doubtError: string;
+  openBatch: (id: string) => void;
 }) {
-  return <div className="min-h-screen bg-[#f4f5ef] text-[#192e26]">
-    <header className="border-b border-stone-200 bg-white">
-      <div className="mx-auto flex max-w-[1480px] items-center justify-between gap-3 px-4 py-4 lg:px-8">
-        <div className="flex items-center gap-4"><Logo href="/tutor" /><span className="hidden border-l border-stone-300 pl-4 text-sm font-semibold sm:block">Tutor dashboard</span></div>
-        <div className="flex items-center gap-3">
-          <button onClick={() => select("profile")} aria-label="Open tutor profile" className="flex items-center gap-2 text-sm font-semibold">
-            <span className="grid size-9 place-items-center rounded-full bg-[#e2ece3]">{initials}</span><span className="hidden sm:inline">{name}</span>
-          </button>
-          <button aria-label="Sign out" onClick={signOut} className="rounded-lg border p-2"><LogOut size={16} /></button>
-        </div>
-      </div>
+  const [menu, setMenu] = useState(false);
+  const [summary, setSummary] = useState<Summary>();
+  const [calendar, setCalendar] = useState<CalendarData>();
+  const [error, setError] = useState("");
+  const [search, setSearch] = useState("");
+
+  const [session, setSession] = useState<TutorClassSession>();
+  const [now, setNow] = useState<Date>();
+  const home = section === "dashboard";
+  const pending = questions.filter((q) => q.status === "submitted");
+  const reviews = summary?.reviews ?? [];
+  const classes = calendar?.classes ?? [];
+  const next = classes[0];
+  const panels = Object.values(subpanels).find((items) => items.some(([id]) => id === section));
+  const active = panels?.[0][0] ?? section;
+  const [batchPath, setBatchPath] = useState("");
+  useEffect(() => {
+    function sync() {
+      if (location.hash.startsWith("#batches")) {
+        setBatchPath(location.hash.split("?")[1] || "");
+        select("batches");
+        setMenu(false);
+        window.scrollTo(0, 0);
+      } else if(/^#course-builder(?:\/|$)/.test(location.hash)){select("builder");
+      } else if(/^#recordings(?:\/|$)/.test(location.hash)){
+        select("recordings");
+        setMenu(false);
+      } else if(/^#review-portfolio(?:[/?]|$)/.test(location.hash)) {
+        select("reviews");
+        setMenu(false);
+        window.scrollTo(0,0);
+      } else if(location.hash.startsWith("#calendar"))select("live-classes");
+      else if(location.hash==="#doubts"||location.hash.startsWith("#question-")) select("doubts");
+      else if (/^#profile(?:\/|$)/.test(location.hash)) select("profile");
+      else if (location.hash === "#notifications") select("notifications");
+      else if (location.hash === "#help") select("help");
+      else if (!location.hash) select("dashboard");
+    }
+    if (location.hash) sync();
+    window.addEventListener("hashchange", sync);
+    return () => window.removeEventListener("hashchange", sync);
+  }, [select]);
+  const navigate = (id: TutorSection) => {
+    if (id === "batches") {
+      setBatchPath("");
+      location.hash = "batches";
+    } else if(id==="reviews")location.hash="review-portfolio";
+    else if(id==="builder")location.hash="course-builder";
+    else if(id==="recordings")location.hash="recordings";
+    else if(id==="live-classes")location.hash="calendar";
+    else if(id==="profile"||id==="notifications"||id==="help") location.hash=id;
+    else if(id==="doubts") location.hash="doubts";
+    else if (location.hash.startsWith("#course-builder")||location.hash.startsWith("#recordings")||location.hash.startsWith("#review-portfolio")||location.hash.startsWith("#calendar")||location.hash.startsWith("#batches")||location.hash.startsWith("#question-")||(location.hash==="#doubts"||location.hash.startsWith("#profile")||location.hash==="#notifications"||location.hash==="#help"))
+      history.replaceState(history.state, "", location.pathname + location.search);
+
+    select(id);
+    setMenu(false);
+    setSearch("");
+    setSession(undefined);
+    window.scrollTo(0, 0);
+  };
+  useEffect(() => {
+    setNow(new Date());
+    setError("");
+    if (!["dashboard", "batches", "notifications", "reviews", "recordings", "builder"].includes(section)) return;
+    const controller = new AbortController();
+    async function load(url: string) {
+      const res = await fetch(url, { cache: "no-store", signal: controller.signal });
+      const data = await res.json();
+      if (!res.ok || !data.success) throw Error(data.error || "Dashboard unavailable.");
+      return data;
+    }
+    void Promise.all([
+      load("/api/tutor/batches?view=overview"),
+      load("/api/tutor/class-sessions?view=upcoming"),
+    ])
+      .then(([overview, schedule]) => {
+        if (!controller.signal.aborted) {
+          setSummary(overview);
+          setCalendar(schedule);
+        }
+      })
+      .catch((e) => {
+        if (!controller.signal.aborted) setError(e.message);
+      });
+    return () => controller.abort();
+  }, [section]);
+  const [profileCard,setProfileCard]=useState<{fullName:string;roleTitle:string;photo:string}>();
+  const syncProfile=useCallback((profile:{fullName:string;roleTitle:string;photo:string})=>setProfileCard(profile),[]);
+  const tutor = profileCard?.fullName || summary?.tutor?.fullName || name;
+  const activity:Activity[]=[
+    ...questions.map(q => {
+      const incoming = q.messages?.filter(message => message.role === "student").at(-1);
+      const date = incoming?.at ?? q.createdAt;
+      return { id:"doubt-"+q.id+"-"+date, kind:"doubts" as const, title:"Doubt from "+q.studentName,
+        detail:incoming?.message ?? q.questionText, date, href:"#question-"+encodeURIComponent(q.id) };
+    }),
+    ...reviews.filter(w=>w.submittedAt).map(w=>({id:"portfolio-"+w.id+"-"+w.submittedAt,kind:"portfolio" as const,title:"Portfolio submitted",detail:w.title,date:w.submittedAt!,href:"#review-portfolio/details?"+new URLSearchParams({id:w.id})})),
+    ...classes.slice(0, 5).flatMap(c => c.scheduleUpdatedAt ? [{
+      id: "class-" + c.id + "-" + c.scheduleUpdatedAt,
+      kind: "classes" as const,
+      title: c.revision > 1 ? "Class schedule updated" : "Upcoming live class",
+      detail: c.title + " · " + format(c.startsAt, { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" }),
+      date: c.scheduleUpdatedAt,
+      href: "#calendar/" + encodeURIComponent(c.id),
+    }] : []),
+  ];
+  const stats = [
+    ["Total students", summary ? new Set(summary.students.map((s) => s.id)).size : "–", "batches"],
+    ["Pending portfolio reviews", summary ? reviews.length : "–", "reviews"],
+    ["Pending doubts", doubtError ? "–" : pending.length, "doubts"],
+    [
+      "Upcoming live classes",
+      calendar ? classes.length + (calendar.hasMore ? "+" : "") : "–",
+      "live-classes",
+    ],
+  ] as const;
+  const course = (c: TutorClassSession) =>
+    calendar?.assignments.find((a) => a.batchId === c.batchId && a.courseId === c.courseId)?.courseTitle;
+  const query = search.trim().toLowerCase();
+  const matches = (...terms: (string | undefined)[]) => terms.join(" ").toLowerCase().includes(query);
+  const studentName = (id: string) => summary?.students.find((s) => s.id === id)?.name;
+  const batches = (summary?.batches ?? []).filter((b) =>
+    matches(
+      b.batchCode,
+      ...(calendar?.assignments.filter((a) => a.batchId === b.id).map((a) => a.courseTitle) ?? []),
+      ...summary!.students.filter((s) => s.batchId === b.id).map((s) => s.name),
+    ),
+  );
+  const filtered = reviews.filter((w) => matches(w.title, studentName(w.studentId)));
+  const hour = now ? Number(format(now.toISOString(), { hour: "numeric", hourCycle: "h23" })) : 0;
+  const empty = (message: string) => <p className={css.empty}>{summary ? message : "Loading…"}</p>;
+  const heading = (title: string, label: string, to: TutorSection) => (
+    <header>
+      <h2>{title}</h2>
+      <button onClick={() => navigate(to)}>{label} →</button>
     </header>
-    <div className="mx-auto grid max-w-[1480px] gap-5 px-4 py-5 lg:grid-cols-[220px_minmax(0,1fr)] lg:gap-8 lg:px-8">
-      <aside className="min-w-0"><nav aria-label="Tutor dashboard" className="flex gap-1 overflow-x-auto rounded-2xl bg-[#19392f] p-2 lg:sticky lg:top-5 lg:flex-col lg:p-3">
-        {sections.map(({ id, label, icon: Icon }) => <button key={id} type="button" aria-current={section === id ? "page" : undefined}
-          className={`flex shrink-0 items-center gap-3 whitespace-nowrap rounded-lg px-3 py-3 text-left text-sm font-medium ${section === id ? "bg-[#e4efdf] text-[#19392f]" : "text-white hover:bg-white/10"}`} onClick={() => select(id)}>
-          <Icon size={17} aria-hidden="true" />{label}
-        </button>)}
-      </nav></aside>
-      <main id="main" className="min-w-0 space-y-5 pb-8">
-        <h1 className="text-3xl font-bold tracking-tight">{sections.find(item => item.id === section)?.label}</h1>
+  );
+  const showClass = (item: TutorClassSession) => {
+
+    setSession(item);
+  };
+  return (
+    <div className={css.layout}>
+      <button className={css.mobile} onClick={() => setMenu(!menu)} aria-expanded={menu}>
+        <Menu size={20} /> Tutor dashboard
+      </button>
+      <aside data-portfolio={section==="reviews"||section==="builder"||section==="recordings"} className={css.side} data-open={menu}>
+        <button aria-label="Thinkova home" className={css.logo} onClick={() => navigate("dashboard")}>
+          <Image width={25} height={24} src="/images/tutor/27da8b4254d51627.svg" alt="" />
+          <Image width={67} height={13} src="/images/tutor/71fa3dd5240bb025.svg" alt="Thinkova" />
+        </button>
+        <nav aria-label="Tutor dashboard">
+          {sections.map(([id, label, Icon]) => {
+            const count = id === "doubts" ? pending.length : id === "reviews" ? reviews.length : 0;
+            return (
+              <button key={id} onClick={() => navigate(id)} aria-current={active === id ? "page" : undefined}>
+                <Icon size={19} strokeWidth={1.6} />
+                {label}
+                {count > 0 && <b>{count}</b>}
+              </button>
+            );
+          })}
+        </nav>
+        <a className={css.help} href="#help" aria-current={section === "help" ? "page" : undefined}>
+          <LifeBuoy size={18} /> Help &amp; Support
+        </a>
+        {next && (
+          <button className={css.next} onClick={() => showClass(next)}>
+            <small>NEXT LIVE CLASS</small>
+            <strong>
+              {day(next.startsAt)}, {time(next.startsAt)}
+            </strong>
+            <span>{course(next) || next.title}</span>
+          </button>
+        )}
+        <button className={css.profile} onClick={() => navigate("profile")}>
+          <i style={profileCard?.photo?{backgroundImage:"url("+profileCard.photo+")",backgroundSize:"cover",backgroundPosition:"center"}:undefined}>{profileCard?.photo?"":profileCard?.fullName.split(" ").filter(Boolean).slice(0,2).map(word=>word[0]).join("")||initials}</i>
+          <span>
+            {tutor}
+            <small>{profileCard?.roleTitle || ("Tutor"+(summary?.tutor?.subject ? " · " + summary.tutor.subject : ""))}</small>
+          </span>
+        </button>
+      </aside>
+      <main id="main" className={css.content}>
+        {error && <p role="alert">{error}</p>}
+        {section === "batches" ? (
+          summary && !error ? (
+            <BatchExplorer
+              data={summary}
+              classes={classes}
+              path={batchPath}
+              dashboard={() => navigate("dashboard")}
+              roster={(id) => {
+                navigate("roster");
+                openBatch(id);
+              }}
+            />
+          ) : !error ? (
+            <p role="status">Loading batches…</p>
+          ) : null
+        ) : home ? (
+          <>
+            <div className={css.greeting}>
+              <div>
+                <h1>
+                  Good {hour < 12 ? "morning" : hour < 17 ? "afternoon" : "evening"}, {tutor.split(" ")[0]}
+                </h1>
+                <p>
+                  {reviews.length
+                    ? reviews.length +
+                      " build task" +
+                      (reviews.length === 1 ? " is" : "s are") +
+                      " waiting for your feedback. "
+                    : ""}
+                  {next
+                    ? "Next class on " + day(next.startsAt) + " at " + time(next.startsAt) + " IST."
+                    : "Here’s your teaching schedule and student activity."}
+                </p>
+              </div>
+              <label>
+                <Search size={20} />
+                <input
+                  type="search"
+                  aria-label="Search learners, batches and build tasks"
+                  value={search}
+                  onChange={(e) => setSearch(e.target.value)}
+                  placeholder="Search learners, batches and build tasks"
+                />
+              </label>
+            </div>
+            <div className={css.stats}>
+              {stats.map(([label, value, to], i) => (
+                <button key={label} className={css.card} onClick={() => navigate(to)}>
+                  <span>
+                    <i>
+                      <Image width={16} height={16} alt="" src={"/images/tutor/" + statsIcons[i] + ".svg"} />
+                    </i>
+                    <Image width={14} height={14} alt="" src="/images/tutor/fb35c6d2461708f5.svg" />
+                  </span>
+                  <strong>{value}</strong>
+                  {label}
+                </button>
+              ))}
+            </div>
+          </>
+        ) : (section==="builder"||section==="recordings"||section==="reviews"||section==="doubts"||section==="live-classes"||section==="profile"||section==="help"||section==="notifications") ? null : (
+          <header className="flex items-center justify-between">
+            <h1>{sections.find((s) => s[0] === active)?.[1]}</h1>
+          </header>
+        )}
+        {panels && section !== "reviews" && section !== "builder" && section !== "recordings" && section !== "batches" && (
+          <div className="flex flex-wrap gap-2">
+            {panels.map(([id, label]) => (
+              <button
+                key={id}
+                onClick={() => navigate(id)}
+                className={
+                  "rounded-full px-4 py-2 text-sm " + (section === id ? "bg-black text-white" : "bg-white")
+                }
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+        )}
+        {home && (
+          <section className={css.group}>
+            {home && heading("Your batches", "See all batches", "batches")}
+            <div className={css.grid}>
+              {batches.slice(0, home && !query ? 2 : undefined).map((b) => {
+                const courses = calendar?.assignments.filter((a) => a.batchId === b.id) ?? [];
+                const learners = summary!.students.filter((s) => s.batchId === b.id);
+                const count = new Set(learners.map((s) => s.id)).size;
+                const title = courses.map((a) => a.courseTitle).join(" · ") || b.batchCode;
+                const art = /robot|rover/i.test(title)
+                  ? "rover"
+                  : /game/i.test(title)
+                    ? "games"
+                    : /electro/i.test(title)
+                      ? "electronics"
+                      : /\bai\b|agent/i.test(title)
+                        ? "ai"
+                        : "product";
+                return (
+                  <button
+                    key={b.id}
+                    className={css.card + " " + css.batch}
+                    onClick={() => {
+                      location.hash =
+                        courses.length === 1
+                          ? "batches?" +
+                            new URLSearchParams({ batchId: b.id, courseId: courses[0]!.courseId })
+                          : "batches";
+                    }}
+                  >
+                    <Image
+                      alt=""
+                      width={150}
+                      height={168}
+                      src={art === "rover" ? "/images/rover-color.png" : "/images/tracks-" + art + ".png"}
+                    />
+                    <span>
+                      <small>{b.batchCode}</small>
+                      <strong>{title}</strong>
+                      <span>
+                        {count} learner{count === 1 ? "" : "s"} · {b.dayOfWeek} {b.startTime}
+                      </span>
+                      <em>Open batch →</em>
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+            {!batches.length &&
+              empty(query ? "No matching batches or learners." : "No assigned batches yet.")}
+          </section>
+        )}
+        {home && (
+          <div className={css.columns}>
+            <section className={css.card}>
+              {heading("Upcoming live classes", "View calendar", "live-classes")}
+              {classes.slice(0, home ? 3 : undefined).map((c) => (
+                <div className={css.row} key={c.id}>
+                  <i>
+                    <small>{format(c.startsAt, { weekday: "short" })}</small>
+                    {format(c.startsAt, { day: "numeric" })}
+                  </i>
+                  <div>
+                    <strong>{c.title}</strong>{" "}
+                    <small className={css.tag}>
+                      {c.status === "ONGOING"
+                        ? "Live"
+                        : now && day(c.startsAt) === day(now.toISOString())
+                          ? "Today"
+                          : "Scheduled"}
+                    </small>
+                    <p>{course(c)}</p>
+                    <p>
+                      {time(c.startsAt)} – {time(c.endsAt)} ·{" "}
+                      {Math.round((Date.parse(c.endsAt) - Date.parse(c.startsAt)) / 60000)} min
+                    </p>
+                  </div>
+                  <button onClick={() => showClass(c)}>View details</button>
+                  <button
+                    data-hot={now && day(c.startsAt) === day(now.toISOString())}
+                    onClick={() => showClass(c)}
+                  >
+                    {c.status === "ONGOING" ? "Join class" : "View class"}
+                  </button>
+                </div>
+              ))}
+              {!classes.length && empty("No upcoming live classes.")}
+            </section>
+            <section className={css.card}>
+              {heading("Pending doubts", "View all", "doubts")}
+              {pending.slice(0, home ? 4 : undefined).map((q) => (
+                <div className={css.row + " " + css.question} key={q.id}>
+                  <i>{q.studentName[0]}</i>
+                  <div>
+                    <small className="float-right">{pendingAge(q.createdAt, now)}</small>
+                    <strong>{q.studentName}</strong>
+                    <p>{q.questionText}</p>
+                    <small>{q.lessonTitle}</small>
+                  </div>
+                  <button
+                    onClick={() => {
+                      navigate("doubts");
+                      location.hash = "question-" + encodeURIComponent(q.id);
+                    }}
+                  >
+                    Answer →
+                  </button>
+                </div>
+              ))}
+              {doubtError ? (
+                <p role="alert">{doubtError}</p>
+              ) : (
+                !pending.length && empty("No unanswered questions.")
+              )}
+            </section>
+          </div>
+        )}
+        {home && (
+          <section className={css.card}>
+            {heading("Pending portfolio reviews", "View all submissions", "reviews")}
+            {filtered.slice(0, home && !query ? 3 : undefined).map((w) => (
+              <div className={css.row} key={w.id}>
+                <i>
+                  <FileText size={17} />
+                </i>
+                <div>
+                  <strong>{w.title}</strong>
+                  <p>
+                    {studentName(w.studentId)} · {w.courseId}
+                  </p>
+                  {w.submittedAt && <p>Submitted {day(w.submittedAt)}</p>}
+                </div>
+                <span>Pending review</span>
+                <button
+                  onClick={() => {
+                    location.hash="review-portfolio/details?"+new URLSearchParams({id:w.id});
+                  }}
+                >
+                  Review
+                </button>
+              </div>
+            ))}
+            {!filtered.length && empty(query ? "No matching submissions." : "No pending portfolio reviews.")}
+          </section>
+        )}
+        {section === "builder" && <CourseBuilder />}
+        {section === "help" && <TutorHelp/>}
+        {(section === "profile" || section === "notifications") && <TutorSettings section={section} signOut={signOut} onProfile={syncProfile} activity={activity} classes={classes} feedError={error || doubtError}/>}
         {children}
+        {section==="reviews"&&<Portfolios onReviewed={id=>setSummary(old=>old&&({...old,reviews:old.reviews.filter(w=>w.id!==id)}))}/>}
+        {home && <button className={css.assessmentsLink} onClick={()=>navigate("assessments")}>Assessments</button>}
+        {session && (
+          <dialog
+            className={css.modal}
+            ref={(el) => {
+              if (el && !el.open) el.showModal();
+            }}
+            onCancel={() => {
+              setSession(undefined);
+            }}
+          >
+            <button
+              className="float-right"
+              aria-label="Close"
+              onClick={() => {
+                setSession(undefined);
+              }}
+            >
+              <X />
+            </button>
+            {session && (
+              <>
+                <h2>{session.title}</h2>
+                <p>
+                  {course(session)} · Week {session.weekNumber}
+                </p>
+                <p>
+                  {day(session.startsAt)} · {time(session.startsAt)} – {time(session.endsAt)} IST
+                </p>
+                <p>{session.prepNotes}</p>
+                <button onClick={()=>{const id=session.id;navigate("live-classes");location.hash="calendar/"+encodeURIComponent(id)}}>View class →</button>
+              </>
+            )}
+          </dialog>
+        )}
       </main>
     </div>
-  </div>;
+  );
 }

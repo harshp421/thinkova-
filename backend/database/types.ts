@@ -94,6 +94,9 @@ export interface CourseVideoEntity {
 }
 
 export interface VideoUploadEntity {
+  renditions?: {height:number; bandwidth:number; size:number; file:string; ranges:[number,number][]}[];
+  classId?: string;
+  uploadedByAdmin?: boolean;
   stagingCleanedAt?: Date;
   orphanBlobCheckedAt?: Date;
   unpublishedAt?: Date;
@@ -150,6 +153,7 @@ export interface CourseEntity {
   duration: string; // "6 weeks"
   price: number; // 5499
   priceFormatted: string; // "₹5,499"
+  parts?:import("@shared/lib/enrollment-pricing").Parts;
   twoPartsPriceFormatted: string; // "₹5,999"
   firstPartFormatted: string; // "₹3,000"
   secondPartFormatted: string; // "₹2,999"

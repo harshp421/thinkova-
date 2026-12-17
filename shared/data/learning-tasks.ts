@@ -1,4 +1,6 @@
 export interface SubmittedFile {
+  data?: string;
+  url?: string;
   id: string;
   name: string;
   size: string;
@@ -216,11 +218,15 @@ export interface BuildSubmissionRecord {
   taskTitle: string;
   files: SubmittedFile[];
   note: string;
+  walkthroughTitle?: string;
+  changes?: string;
   status: "draft_saved" | "submitted" | "reviewed";
   savedAt: string;
   submittedAt?: string;
   reviewedAt?: string;
   review?: {
+    scores?: number[];
+    reviewerId?: string;
     tutorName: string;
     tutorAvatar: string;
     grade: "Pass" | "Needs Revision" | "Exemplary";

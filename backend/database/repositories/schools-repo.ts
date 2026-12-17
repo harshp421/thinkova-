@@ -165,7 +165,7 @@ export class PreSchemaSchoolsRepository implements ISchoolsRepository {
     const numGrade = Number(grade);
     const all = await this.listAllCourses();
     return all.filter((c) => {
-      if (Array.isArray(c.targetGrades) && c.targetGrades.includes(numGrade)) return true;
+      if (c.targetGrades?.length) return c.targetGrades.includes(numGrade);
       return numGrade >= c.minGrade && numGrade <= c.maxGrade;
     });
   }

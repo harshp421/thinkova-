@@ -1,4 +1,5 @@
 "use client";
+import {AdaptiveVideo} from "./AdaptiveVideo";
 
 import type { RecordingMetadata } from "@shared/types/recording-metadata";
 
@@ -18,7 +19,7 @@ import {
   RefreshCw,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { LessonSubTab, NoteItem, BuildCheckItem, TutorQnAItem } from "@shared/components/learning/types";
+import { LessonSubTab, NoteItem, BuildCheckItem } from "@shared/components/learning/types";
 
 function getEmbedUrl(url?: string): { isEmbed: boolean; src: string } | null {
   if (!url) return null;
@@ -58,7 +59,7 @@ export interface LessonPlayerSectionProps {
   onNavigateQuiz: () => void;
   onNavigateBuildTask: (taskId?: string) => void;
   onOpenAskModal: () => void;
-  tutorQnAList: TutorQnAItem[];
+  conversation: React.ReactNode;
   isLessonCompleted: boolean;
   setIsLessonCompleted: React.Dispatch<React.SetStateAction<boolean>>;
   studentId?: string;
@@ -87,7 +88,7 @@ export function LessonPlayerSection({
   onNavigateQuiz,
   onNavigateBuildTask,
   onOpenAskModal,
-  tutorQnAList,
+  conversation,
   isLessonCompleted,
   setIsLessonCompleted,
   studentId = "aarav",
@@ -307,18 +308,6 @@ export function LessonPlayerSection({
     item.passed = !item.passed;
     setBuildChecks(updated);
 
-    try {
-      await fetch("/api/learning/build-task", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          studentId,
-          checkId: item.id,
-        }),
-      });
-    } catch {
-      // Safe fallback
-    }
   };
 
   const currentChapter =
@@ -465,7 +454,7 @@ export function LessonPlayerSection({
                       />
                     ) : (
                       <>
-                        <video
+                        <AdaptiveVideo
                           ref={videoRef}
                           src={resolveProtectedVideoSrc(tutorVideo.videoUrl, studentId, playbackNonce)}
                           onLoadedMetadata={({ currentTarget }) => {
@@ -1017,30 +1006,7 @@ export function LessonPlayerSection({
             <h4 className="text-sm font-bold">Questions for your tutor</h4>
 
             {/* Live Tutor Conversation Thread */}
-            {tutorQnAList[0] && (
-              <div className="rounded-xl bg-[#FAF9F5] border border-[#E3E0D9] p-3 text-xs space-y-2">
-                <div className="flex items-center justify-between text-[11px] text-[#5A5F6B]">
-                  <span className="font-semibold text-[#0B0C0F]">Your latest question:</span>
-                  <span>{tutorQnAList[0].askedAt}</span>
-                </div>
-                <p className="text-[#15171C] italic">
-                  &quot;{tutorQnAList[0].question}&quot;
-                </p>
-                {!tutorQnAList[0].reply && <span>Awaiting reply</span>}
-                {tutorQnAList[0].reply && (
-                  <div className="mt-2 pt-2 border-t border-[#E3E0D9]/60">
-                    <div className="flex items-center gap-1.5 text-[11px] font-semibold text-[#1F9D55] mb-1">
-                      <CheckCircle2 className="size-3.5" />
-                      <span>{tutorQnAList[0].tutorName} replied ({tutorQnAList[0].repliedAt}):</span>
-                    </div>
-                    <p className="text-[#0B0C0F] bg-white p-2.5 rounded-lg border border-[#E3E0D9] leading-relaxed">
-                      {tutorQnAList[0].reply}
-                    </p>
-                  </div>
-                )}
-              </div>
-            )}
-
+            {conversation}
             <button
               type="button"
               onClick={onOpenAskModal}

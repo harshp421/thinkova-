@@ -1,3 +1,4 @@
+import {queue,decide} from "./builder";
 import { adminDashboardDb, writeWorkflow } from "@backend/database/admin-dashboard";
 import { generatedSchoolIds, visibleSchool } from "@backend/lib/school-identity";
 import { tutorDashboardDb } from "@backend/database/tutor-dashboard";
@@ -76,6 +77,7 @@ export async function tutorRequests(userId: string, params: URLSearchParams) {
 }
 
 export function submitRequest(userId: string, body: unknown) {
+  if((body as {kind?:string})?.kind==="BUILDER")return change(userId,"COURSE_REQUESTED",async(db,s)=>queue(db,s,await tutorId(db,userId,s),body));
   const input = submission.parse(body);
   return change(userId, input.kind + "_REQUESTED", async (db, session) => {
     const owner = await tutorId(db, userId, session);
@@ -157,8 +159,9 @@ export async function updateResource(name: string, actor: string, body: unknown)
       if (input.status === "APPROVED") {
         const tutor = await db.collection("tutors").findOne({ id: request.tutorId, status: "ACTIVE" }, { session });
         if (!tutor) throw new DashboardError(409, "Tutor unavailable.");
-        if (request.kind === "COURSE") await createCourse(db, session, course.parse(request.course));
+        if (request.kind === "COURSE" && !request.builderRevision) await createCourse(db, session, course.parse(request.course));
       }
+      if(request.builderRevision)await decide(db,session,{id:request.id,tutorId:request.tutorId,builderRevision:request.builderRevision},input.status==="APPROVED",input.decisionNote);
       return input.id;
     });
   }
@@ -185,7 +188,7 @@ export async function updateResource(name: string, actor: string, body: unknown)
   if (name === "courses") {
     const input = z.object({ id, price, expectedPrice: z.number().positive() }).strict().parse(body);
     return change(actor, "COURSE_REPRICED", async (db, session) => {
-      const result = await db.collection("courses").updateOne({ id: input.id, price: input.expectedPrice },
+      const result = await db.collection("courses").updateOne({ id: input.id, builderTutor:{$exists:false}, price: input.expectedPrice },
         { $set: { ...pricing(input.price), updatedAt: new Date() } }, { session });
       if (!result.matchedCount) throw new DashboardError(409, "Reload the current course price.");
       return input.id;

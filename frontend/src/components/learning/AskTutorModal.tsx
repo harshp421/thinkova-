@@ -2,14 +2,14 @@
 
 import React, { useState } from "react";
 import { Loader2, Send, X } from "lucide-react";
-import { TutorQnAItem } from "@shared/components/learning/types";
+import { TutorQuestion } from "@shared/lib/doubts";
 
 export interface AskTutorModalProps {
   isOpen: boolean;
   onClose: () => void;
   studentId: string;
   courseId?: string;
-  onQuestionSubmitted: (item: TutorQnAItem) => void;
+  onQuestionSubmitted: (item: TutorQuestion) => void;
   lessonTitle?: string;
 }
 
@@ -21,8 +21,8 @@ export function AskTutorModal({
   onQuestionSubmitted,
   lessonTitle,
 }: AskTutorModalProps) {
+  const [subject,setSubject]=useState("");
   const [askQuestionText, setAskQuestionText] = useState("");
-  const [askAttachmentName, setAskAttachmentName] = useState("");
   const [isSubmittingQuestion, setIsSubmittingQuestion] = useState(false);
 
   const [error, setError] = useState("");
@@ -40,18 +40,15 @@ export function AskTutorModal({
           studentId,
           courseId,
           lessonTitle,
+          subject:subject.trim()||undefined,
           questionText: askQuestionText,
-          attachmentName: askAttachmentName || undefined,
         }),
       });
       const data = await res.json();
       if (!res.ok || !data.question) throw new Error(data.error || "Could not save your question.");
-      onQuestionSubmitted({
-        id: data.question.id, question: data.question.questionText,
-        askedAt: new Date(data.question.createdAt).toLocaleString(), tutorName: "", tutorRole: "",
-      });
+      onQuestionSubmitted(data.question);
+      setSubject("");
       setAskQuestionText("");
-      setAskAttachmentName("");
       onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Please retry.");
@@ -62,7 +59,7 @@ export function AskTutorModal({
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm p-4">
-      <div className="w-full max-w-[540px] rounded-[28px] bg-white p-6 sm:p-7 shadow-2xl border border-[#E3E0D9] space-y-5 animate-scale-in">
+      <div className="w-full max-w-[540px] max-h-[90dvh] overflow-y-auto rounded-[28px] bg-white p-6 sm:p-7 shadow-2xl border border-[#E3E0D9] space-y-5 animate-scale-in">
         {/* Header with Tutor Avatar */}
         <div className="flex items-start justify-between border-b border-[#E3E0D9] pb-4">
           <div className="flex items-center gap-3.5">
@@ -88,50 +85,26 @@ export function AskTutorModal({
           </button>
         </div>
 
-        {/* Lesson context pill */}
-        <div className="rounded-xl bg-[#FAF9F5] border border-[#E3E0D9] px-3.5 py-2 flex items-center justify-between text-xs">
+        {lessonTitle && <div className="rounded-xl bg-[#FAF9F5] border border-[#E3E0D9] px-3.5 py-2 flex items-center justify-between text-xs">
           <span className="font-semibold text-[#0B0C0F]">Active Lesson:</span>
           <span className="text-[#FF6B2C] font-medium">{lessonTitle}</span>
-        </div>
+        </div>}
 
-        {/* Question Textarea */}
+        <input aria-label="Question title" className="w-full rounded-xl border border-stone-300 px-4 py-3 text-sm" placeholder="Question title (optional)" maxLength={128} value={subject} onChange={e=>setSubject(e.target.value)}/>
         <div className="space-y-1.5">
           <label className="text-xs font-semibold text-[#0B0C0F]">
-            Your question for Ms Ananya:
+            Your question for your tutor
           </label>
           <textarea
             rows={4}
-            value={askQuestionText}
+            maxLength={2000} value={askQuestionText}
             onChange={(e) => setAskQuestionText(e.target.value)}
             placeholder="e.g. In step 2, how do I pass the user's question into the safety check so it doesn't give a generic fallback?"
             className="w-full rounded-2xl border border-[#E3E0D9] bg-white p-4 text-xs sm:text-sm text-[#0B0C0F] placeholder-[#A7ACB8] outline-none focus:border-[#FF6026] transition resize-none leading-relaxed"
           />
         </div>
 
-        {/* Attachment input simulation */}
-        <div className="space-y-1.5">
-          <label className="text-xs font-semibold text-[#0B0C0F]">
-            Attach file or screenshot (optional):
-          </label>
-          <div className="flex items-center gap-2">
-            <input
-              type="text"
-              value={askAttachmentName}
-              onChange={(e) => setAskAttachmentName(e.target.value)}
-              placeholder="e.g. agent-screenshot.png or agent-draft.json"
-              className="flex-1 rounded-xl border border-[#E3E0D9] bg-[#FAF9F5] px-3.5 py-2 text-xs text-[#0B0C0F] placeholder-[#A7ACB8] outline-none focus:border-[#FF6026]"
-            />
-            <button
-              type="button"
-              onClick={() => setAskAttachmentName("agent-workflow-screen.png")}
-              className="rounded-xl border border-[#E3E0D9] bg-white px-3 py-2 text-xs font-semibold text-[#5A5F6B] hover:text-[#0B0C0F] transition cursor-pointer"
-            >
-              Attach demo
-            </button>
-          </div>
-        </div>
-
-        {/* Action Buttons */}
+        {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
         <div className="flex items-center justify-end gap-3 pt-2">
           <button
             type="button"
