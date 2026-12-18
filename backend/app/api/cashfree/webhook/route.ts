@@ -1,3 +1,4 @@
+import { confirmCashfreePayment } from "@backend/payments/confirmation";
 import { dbRouter } from "@backend/database/router/db-router";
 import { NextResponse } from "next/server";
 import { cashfreeClient } from "@backend/payments/cashfree";
@@ -179,15 +180,10 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Payment does not match order" }, { status: 422 });
   }
   try {
-    await dbRouter.commerceTransaction(async () => {
-      const current = await dbManager.commerce.getOrderById(orderId);
-      if (!current) throw new Error("Order unavailable");
-      if (current.status === "PAID") return;
-      await dbManager.commerce.confirmOrderAndEnrollment({
-        orderId, paymentId, amountInPaise: amountPaidInPaise,
-        gatewayOrderId: String(orderData.cf_order_id || orderId),
-        paymentMethod: paymentData.payment_group,
-      });
+    await confirmCashfreePayment({
+      orderId, paymentId, amountInPaise: amountPaidInPaise,
+      gatewayOrderId: String(orderData.cf_order_id || orderId),
+      paymentMethod: paymentData.payment_group,
     });
   } catch {
     return NextResponse.json({ error: "Payment confirmation pending" }, { status: 503 });

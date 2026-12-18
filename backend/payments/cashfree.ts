@@ -15,6 +15,7 @@ export interface CashfreeCreateOrderInput {
   orderNote?: string;
   returnUrl?: string;
   notifyUrl?: string;
+  expiresAt?: Date;
 }
 
 export interface CashfreeOrderResult {
@@ -59,6 +60,8 @@ export interface CashfreeRefundResult {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   raw?: any;
 }
+
+export class CashfreeOrderNotFound extends Error {}
 
 export class CashfreeClient {
   /**
@@ -152,6 +155,7 @@ export class CashfreeClient {
       order_id: input.orderId,
       order_amount: input.orderAmount,
       order_currency: input.orderCurrency || "INR",
+      ...(input.expiresAt ? { order_expiry_time: input.expiresAt.toISOString() } : {}),
       customer_details: {
         customer_id: customerId,
         customer_name: customerName,
@@ -166,13 +170,17 @@ export class CashfreeClient {
       order_note: input.orderNote || "ThinkOva AI Program Admission",
     };
 
+    const key = crypto.createHash("sha256").update(input.orderId).digest("hex");
+    const idempotencyKey = [key.slice(0,8), key.slice(8,12), "4" + key.slice(13,16), "8" + key.slice(17,20), key.slice(20,32)].join("-");
     const res = await fetch(url, {
       method: "POST",
+      signal: AbortSignal.timeout(8000),
       headers: {
         "x-api-version": this.getApiVersion(),
         "x-client-id": process.env.CASHFREE_APP_ID || "",
         "x-client-secret": process.env.CASHFREE_SECRET_KEY || "",
         "Content-Type": "application/json",
+        "x-idempotency-key": idempotencyKey,
       },
       body: JSON.stringify(payload),
     });
@@ -215,6 +223,8 @@ export class CashfreeClient {
 
     const url = `${this.getBaseUrl()}/orders/${encodeURIComponent(orderId)}`;
     const res = await fetch(url, {
+      signal: AbortSignal.timeout(4000),
+      cache: "no-store",
       headers: {
         "x-api-version": this.getApiVersion(),
         "x-client-id": process.env.CASHFREE_APP_ID || "",
@@ -222,6 +232,7 @@ export class CashfreeClient {
       },
     });
 
+    if (res.status === 404) throw new CashfreeOrderNotFound("Cashfree order was not found.");
     if (!res.ok) {
       const errText = await res.text();
       throw new Error(`Cashfree Get Order Failed (${res.status}): ${errText}`);
@@ -238,6 +249,52 @@ export class CashfreeClient {
       isSimulation: false,
       raw: data,
     };
+  }
+
+  public async openCheckout(input: CashfreeCreateOrderInput, reuse: boolean): Promise<CashfreeOrderResult> {
+    if (!reuse && (!input.expiresAt || input.expiresAt.getTime() > Date.now())) {
+      try {
+        const created = await this.createOrder(input);
+        if (created.orderId === input.orderId && created.orderStatus === "ACTIVE" && created.paymentSessionId &&
+          created.orderAmount === input.orderAmount && created.orderCurrency === (input.orderCurrency ?? "INR")) return created;
+      } catch {
+        // The gateway may have created the order before the response was lost.
+      }
+    }
+    const existing = await this.getOrder(input.orderId);
+    const session = existing.raw?.payment_session_id;
+    if (existing.orderId !== input.orderId || existing.orderStatus !== "ACTIVE" ||
+      existing.orderAmount !== input.orderAmount || existing.orderCurrency !== (input.orderCurrency ?? "INR") ||
+      typeof session !== "string" || !session) throw Error("Cashfree checkout unavailable.");
+    const environment = this.getConfigSummary().mode === "PRODUCTION" ? "PRODUCTION" : "SANDBOX";
+    return {
+      ...existing, paymentSessionId: session, environment,
+      checkoutUrl: (environment === "PRODUCTION" ? "https://payments.cashfree.com" : "https://payments-test.cashfree.com")
+        + "/order/#" + encodeURIComponent(session),
+    };
+  }
+
+  public async getPayments(orderId: string): Promise<{
+    order_id: string;
+    cf_payment_id?: string | number;
+    payment_amount: number;
+    payment_currency: string;
+    payment_status: string;
+    payment_group?: string;
+  }[]> {
+    const response = await fetch(`${this.getBaseUrl()}/orders/${encodeURIComponent(orderId)}/payments`, {
+      signal: AbortSignal.timeout(4000),
+      cache: "no-store",
+      headers: {
+        "x-api-version": this.getApiVersion(),
+        "x-client-id": process.env.CASHFREE_APP_ID || "",
+        "x-client-secret": process.env.CASHFREE_SECRET_KEY || "",
+      },
+    });
+    if (!response.ok) throw Error("Cashfree payment lookup failed (" + response.status + ").");
+    const payments: unknown = await response.json();
+    if (!Array.isArray(payments)) throw Error("Invalid Cashfree payments response.");
+    return payments;
   }
 
   /**

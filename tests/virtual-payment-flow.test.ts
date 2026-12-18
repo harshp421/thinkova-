@@ -1,12 +1,15 @@
-import { POST as payInstallment, GET as quoteInstallment } from "../backend/app/api/cashfree/installment/route";
+import {
+  POST as payInstallment,
+  GET as quoteInstallment,
+} from "../backend/app/api/cashfree/installment/route";
 import { createTestSession } from "./fixtures";
 import { NextRequest } from "next/server";
 import { GET as getCourses } from "../backend/app/api/courses/route";
 import { authenticateParent } from "./fixtures";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { POST as createOrderHandler } from "../backend/app/api/cashfree/order/route";
+import { GET as checkOrder, POST as createOrderHandler } from "../backend/app/api/cashfree/order/route";
 import { POST as webhookHandler } from "../backend/app/api/cashfree/webhook/route";
-import { dbManager } from "../backend/database/client";
+import { dbManager, dbRouter } from "../backend/database/client";
 import { defaultDispatcher } from "../backend/notifications/dispatcher";
 import { CronEngine } from "../backend/cron/engine";
 import { enrollmentSuccessJob, abandonedCartJob } from "../backend/jobs";
@@ -26,31 +29,26 @@ describe("Cashfree Live Payment & Automated Email Pipeline", () => {
     process.env.CASHFREE_ENV = "SANDBOX";
     process.env.CASHFREE_SITE_URL = "https://sandbox.example.test";
 
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const mockFetch = vi.fn().mockImplementation(async (url: any, opts?: any) => {
-      const urlStr = typeof url === "string" ? url : (typeof url?.url === "string" ? url.url : (url?.toString ? url.toString() : ""));
-      if (urlStr.includes("cashfree") || urlStr.includes("/orders")) {
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        let body: any = {};
-        try {
-          if (opts?.body) body = JSON.parse(opts.body);
-        } catch {
-          // empty
-        }
-        return new Response(
-          JSON.stringify({
-            order_id: body.order_id || "ord_test_cf",
+    const gatewayOrders = new Map<string, object>();
+    const mockFetch = vi.fn().mockImplementation(async (url: string | Request | URL, opts?: RequestInit) => {
+      const urlStr = url instanceof Request ? url.url : String(url);
+      if (urlStr.startsWith("https://sandbox.cashfree.com/pg/orders")) {
+        if (opts?.method === "POST") {
+          const body = JSON.parse(String(opts.body));
+          const result = {
+            order_id: body.order_id,
             cf_order_id: 1234567,
             order_status: "ACTIVE",
-            order_amount: body.order_amount || 4499.0,
+            order_amount: body.order_amount,
             order_currency: "INR",
             payment_session_id: "session_live_test_session",
-          }),
-          {
-            status: 200,
-            headers: { "Content-Type": "application/json" },
-          }
-        );
+          };
+          gatewayOrders.set(body.order_id, result);
+          return Response.json(result);
+        }
+        if (urlStr.endsWith("/payments")) return Response.json([]);
+        const result = gatewayOrders.get(urlStr.split("/").at(-1)!);
+        return result ? Response.json(result) : Response.json({}, { status: 404 });
       }
       return nativeFetch(url, opts);
     });
@@ -66,18 +64,28 @@ describe("Cashfree Live Payment & Automated Email Pipeline", () => {
     vi.restoreAllMocks();
   });
 
-  it.each([undefined, null, "", "6", 0, 6.5, 13, 9])("rejects missing or ineligible grade %s before payment", async grade => {
-    const request = new Request("https://example.test/api/cashfree/order", {
-      method: "POST", body: JSON.stringify({
-        grade, courseId: "robotics-starter", termsAccepted: true, schoolUid: "DPS-PUN-01",
-        studentName: "Test Student", parentName: "Parent", parentEmail: "parent@example.test", parentPhone: "9876543210",
-      }),
-    });
-    await authenticateParent(request);
-    const response = await createOrderHandler(request);
-    expect(response.status).toBe(422);
-    expect((await response.json()).code).toBe(grade === 9 ? "GRADE_INELIGIBLE" : "INVALID_GRADE");
-  });
+  it.each([undefined, null, "", "6", 0, 6.5, 13, 9])(
+    "rejects missing or ineligible grade %s before payment",
+    async (grade) => {
+      const request = new Request("https://example.test/api/cashfree/order", {
+        method: "POST",
+        body: JSON.stringify({
+          grade,
+          courseId: "robotics-starter",
+          termsAccepted: true,
+          schoolUid: "DPS-PUN-01",
+          studentName: "Test Student",
+          parentName: "Parent",
+          parentEmail: "parent@example.test",
+          parentPhone: "9876543210",
+        }),
+      });
+      await authenticateParent(request);
+      const response = await createOrderHandler(request);
+      expect(response.status).toBe(422);
+      expect((await response.json()).code).toBe(grade === 9 ? "GRADE_INELIGIBLE" : "INVALID_GRADE");
+    },
+  );
 
   it.each([
     ["FULL", 5199],
@@ -88,18 +96,27 @@ describe("Cashfree Live Payment & Automated Email Pipeline", () => {
     if (!course) throw new Error("Expected the seeded robotics course");
     await dbManager.schools.upsertCourse({ ...course, price: 5199 });
 
-    const catalog = await getCourses(new NextRequest(`https://example.test/api/courses?courseId=${courseId}`));
+    const catalog = await getCourses(
+      new NextRequest(`https://example.test/api/courses?courseId=${courseId}`),
+    );
     expect((await catalog.json()).course.price).toBe(5199);
 
-    const orderRequest = () => new Request("https://example.test/api/cashfree/order", {
-      method: "POST",
-      body: JSON.stringify({
-        courseId, paymentPlan, amountInRupees: amount,
-        termsAccepted: true, grade: 6,
-        studentName: "Test Student", parentName: "Test Parent",
-        parentEmail: "quote-parent@example.test", parentPhone: "9876543210", schoolUid: "DPS-PUN-01",
-      }),
-    });
+    const orderRequest = () =>
+      new Request("https://example.test/api/cashfree/order", {
+        method: "POST",
+        body: JSON.stringify({
+          courseId,
+          paymentPlan,
+          amountInRupees: amount,
+          termsAccepted: true,
+          grade: 6,
+          studentName: "Test Student",
+          parentName: "Test Parent",
+          parentEmail: "quote-parent@example.test",
+          parentPhone: "9876543210",
+          schoolUid: "DPS-PUN-01",
+        }),
+      });
     expect((await createOrderHandler(orderRequest())).status).toBe(401);
 
     const request = orderRequest();
@@ -111,37 +128,220 @@ describe("Cashfree Live Payment & Automated Email Pipeline", () => {
     expect((await dbManager.commerce.getEnrollmentById(enrollmentId))?.courseId).toBe(courseId);
   });
 
-  it("uses the stored balance and marks installment two paid on the same enrollment", async () => {
-    const token = await createTestSession({
-      userId: "usr_parent_01", email: "installment@example.test", username: "Parent",
-      fullName: "Test Parent", role: "PARENT", phone: "9000000000",
-    });
-    const request = (method = "GET") => new Request("https://example.test/api/cashfree/installment?enrollmentId=enr_01", {
-      method, headers: { authorization: "Bearer " + token },
-    });
-    const quote = await quoteInstallment(request());
-    expect(await quote.json()).toMatchObject({ amount: 2499 });
-    const checkout = await payInstallment(request("POST"));
-    expect(checkout.status).toBe(200);
-    const orders = await dbManager.router.find<{ id: string; amountInPaise: number }>("orders", { enrollmentId: "enr_01", orderType: "INSTALLMENT_2" }, undefined, "commerce");
-    expect(orders).toHaveLength(1);
-    const order = orders[0];
-    if (!order) throw new Error("Expected a second installment order");
-    expect(order.amountInPaise).toBe(249900);
+  it.each([
+    ["FULL", 4499],
+    ["INSTALLMENTS", 3000],
+  ])(
+    "reuses concurrent %s requests and confirms through Cashfree lookup when the webhook is missing",
+    async (paymentPlan, amount) => {
+      const request = () =>
+        new Request("https://example.test/api/cashfree/order", {
+          method: "POST",
+          body: JSON.stringify({
+            courseId: "ai-study-helper",
+            paymentPlan,
+            amountInRupees: amount,
+            termsAccepted: true,
+            grade: 6,
+            studentName: "Retry Student",
+            parentName: "Parent",
+            parentPhone: "9876543210",
+            parentEmail: "parent@example.test",
+            schoolUid: "DPS-PUN-01",
+          }),
+        });
+      const first = request(),
+        second = request();
+      await authenticateParent(first);
+      second.headers.set("cookie", first.headers.get("cookie") || "");
+      const firstAuth = first.headers.get("authorization");
+      if (firstAuth) second.headers.set("authorization", firstAuth);
+      const results = await Promise.all([createOrderHandler(first), createOrderHandler(second)]);
+      expect(results.map((r) => r.status)).toEqual([200, 200]);
+      const [a, b] = await Promise.all(results.map((r) => r.json()));
+      expect(a.orderId).toBe(b.orderId);
+      expect(await dbRouter.count("orders", { enrollmentId: a.enrollmentId }, "commerce")).toBe(1);
+      const gateway = vi.mocked(globalThis.fetch);
+      const previous = gateway.getMockImplementation()!;
+      gateway.mockImplementation((url, init) => {
+        if (String(url).endsWith("/" + a.orderId + "/payments"))
+          return Promise.resolve(
+            Response.json([
+              {
+                order_id: a.orderId,
+                payment_currency: "INR",
+                payment_amount: amount,
+                payment_status: "SUCCESS",
+                cf_payment_id: "confirmed-in-lookup",
+              },
+            ]),
+          );
+        return previous(url, init);
+      });
+      const check = () =>
+        checkOrder(
+          new Request("https://example.test/api/cashfree/order?orderId=" + a.orderId, {
+            headers: first.headers,
+          }),
+        );
+      expect(await (await check()).json()).toMatchObject({ isPaid: true, amount });
+      expect(await (await check()).json()).toMatchObject({ isPaid: true, amount });
+      expect(await dbRouter.count("payments", { orderId: a.orderId }, "commerce")).toBe(1);
+      expect((await dbManager.commerce.getEnrollmentById(a.enrollmentId))?.status).toBe("ENROLLED");
+    },
+  );
 
-    const body = JSON.stringify({ type: "PAYMENT_SUCCESS_WEBHOOK", data: {
-      order: { order_id: order.id },
-      payment: { cf_payment_id: "test-second-installment", payment_status: "SUCCESS", payment_amount: 2499, payment_currency: "INR" },
-    } });
-    const timestamp = String(Date.now());
-    const signature = crypto.createHmac("sha256", testSecret).update(timestamp + body).digest("base64");
-    const confirmed = await webhookHandler(new Request("https://example.test/api/cashfree/webhook", {
-      method: "POST", headers: { "x-webhook-timestamp": timestamp, "x-webhook-signature": signature }, body,
-    }));
-    expect(confirmed.status).toBe(200);
-    expect(await dbManager.commerce.getEnrollmentById("enr_01")).toMatchObject({ status: "ENROLLED", installment2Paid: true });
-    expect((await quoteInstallment(request())).status).toBe(409);
+  it("books the next assigned batch when the first matching batch has no seats", async () => {
+    const batches = await dbRouter.find<{
+      id: string;
+      schoolId: string;
+      gradeLevels: number[];
+      startDate: Date;
+    }>(
+      "batches",
+      {
+        gradeLevels: 6,
+        status: { $in: ["UPCOMING", "RUNNING"] },
+      },
+      { sort: { startDate: "asc", id: "asc" } },
+      "schools",
+    );
+    const picked = batches[0]!;
+    const courseId = "ai-study-helper";
+    const assignment = await dbRouter.find<{ batchId: string }>(
+      "batch_course_assignments",
+      { courseId, status: "ACTIVE" },
+      undefined,
+      "schools",
+    );
+    const first = batches.find((batch) => assignment.some((row) => row.batchId === batch.id)) ?? picked;
+    await dbRouter.update("batches", first.id, { maxCapacity: 0 }, "schools");
+    await dbRouter.upsert(
+      "batches",
+      {
+        ...first,
+        id: "fallback-payment-batch",
+        maxCapacity: 10,
+        startDate: new Date(Date.now() + 86400000 * 1000),
+      },
+      "schools",
+    );
+    await dbRouter.upsert(
+      "batch_course_assignments",
+      { id: "fallback-pay-assignment", batchId: "fallback-payment-batch", courseId, status: "ACTIVE" },
+      "schools",
+    );
+    const request = new Request("https://example.test/api/cashfree/order", {
+      method: "POST",
+      body: JSON.stringify({
+        courseId,
+        grade: 6,
+        termsAccepted: true,
+        schoolUid: "DPS-PUN-01",
+        studentName: "Fallback Student",
+        parentName: "Parent",
+        parentPhone: "9876543210",
+        parentEmail: "parent@example.test",
+      }),
+    });
+    await authenticateParent(request);
+    const result = await createOrderHandler(request);
+    expect(result.status).toBe(200);
+    expect(
+      (await dbManager.commerce.getEnrollmentById((await result.json()).enrollmentId))?.cohortBatchId,
+    ).toBe("fallback-payment-batch");
   });
+
+  it.each(["webhook", "lookup"])(
+    "uses the stored balance and marks installment two paid via %s",
+    async (confirmation) => {
+      const token = await createTestSession({
+        userId: "usr_parent_01",
+        email: "installment@example.test",
+        username: "Parent",
+        fullName: "Test Parent",
+        role: "PARENT",
+        phone: "9000000000",
+      });
+      const request = (method = "GET") =>
+        new Request("https://example.test/api/cashfree/installment?enrollmentId=enr_01", {
+          method,
+          headers: { authorization: "Bearer " + token },
+        });
+      const quote = await quoteInstallment(request());
+      expect(await quote.json()).toMatchObject({ amount: 2499 });
+      const checkout = await payInstallment(request("POST"));
+      expect(checkout.status).toBe(200);
+      const orders = await dbManager.router.find<{ id: string; amountInPaise: number }>(
+        "orders",
+        { enrollmentId: "enr_01", orderType: "INSTALLMENT_2" },
+        undefined,
+        "commerce",
+      );
+      expect(orders).toHaveLength(1);
+      const order = orders[0];
+      if (!order) throw new Error("Expected a second installment order");
+      expect(order.amountInPaise).toBe(249900);
+
+      let confirmed: Response;
+      if (confirmation === "lookup") {
+        const gateway = vi.mocked(globalThis.fetch);
+        const previous = gateway.getMockImplementation()!;
+        gateway.mockImplementation((url, init) => {
+          if (String(url).endsWith("/" + order.id + "/payments"))
+            return Promise.resolve(
+              Response.json([
+                {
+                  order_id: order.id,
+                  payment_currency: "INR",
+                  payment_amount: 2499,
+                  payment_status: "SUCCESS",
+                  cf_payment_id: "confirmed-installment-two",
+                },
+              ]),
+            );
+          return previous(url, init);
+        });
+        confirmed = await checkOrder(
+          new Request("https://example.test/api/cashfree/order?orderId=" + order.id, {
+            headers: { authorization: "Bearer " + token },
+          }),
+        );
+        expect(await confirmed.clone().json()).toMatchObject({ isPaid: true, amount: 2499 });
+      } else {
+        const body = JSON.stringify({
+          type: "PAYMENT_SUCCESS_WEBHOOK",
+          data: {
+            order: { order_id: order.id },
+            payment: {
+              cf_payment_id: "test-second-installment",
+              payment_status: "SUCCESS",
+              payment_amount: 2499,
+              payment_currency: "INR",
+            },
+          },
+        });
+        const timestamp = String(Date.now());
+        const signature = crypto
+          .createHmac("sha256", testSecret)
+          .update(timestamp + body)
+          .digest("base64");
+        confirmed = await webhookHandler(
+          new Request("https://example.test/api/cashfree/webhook", {
+            method: "POST",
+            headers: { "x-webhook-timestamp": timestamp, "x-webhook-signature": signature },
+            body,
+          }),
+        );
+      }
+      expect(confirmed.status).toBe(200);
+      expect(await dbManager.commerce.getEnrollmentById("enr_01")).toMatchObject({
+        status: "ENROLLED",
+        installment2Paid: true,
+      });
+      expect((await quoteInstallment(request())).status).toBe(409);
+    },
+  );
 
   it("1. Creates a real Cashfree gateway order and stores user, student, and order in dynamic database", async () => {
     const orderPayload = {
@@ -154,7 +354,7 @@ describe("Cashfree Live Payment & Automated Email Pipeline", () => {
       grade: 6,
       paymentPlan: "FULL",
       courseId: "ai-study-helper",
-        amountInRupees: 4499,
+      amountInRupees: 4499,
     };
 
     const req = new Request("http://localhost:3000/api/cashfree/order", {
@@ -253,10 +453,17 @@ describe("Cashfree Live Payment & Automated Email Pipeline", () => {
 
     async function deliver(event: typeof webhookPayload) {
       const body = JSON.stringify(event);
-      const signature = crypto.createHmac("sha256", testSecret).update(timestamp + body).digest("base64");
-      return webhookHandler(new Request(webhookReq.url, {
-        method: "POST", headers: { "x-webhook-timestamp": timestamp, "x-webhook-signature": signature }, body,
-      }));
+      const signature = crypto
+        .createHmac("sha256", testSecret)
+        .update(timestamp + body)
+        .digest("base64");
+      return webhookHandler(
+        new Request(webhookReq.url, {
+          method: "POST",
+          headers: { "x-webhook-timestamp": timestamp, "x-webhook-signature": signature },
+          body,
+        }),
+      );
     }
     const mismatch = structuredClone(webhookPayload);
     mismatch.data.payment.payment_currency = "USD";
@@ -264,7 +471,10 @@ describe("Cashfree Live Payment & Automated Email Pipeline", () => {
     expect((await dbManager.commerce.getOrderById(orderId))?.status).toBe("AWAITING_PAYMENT");
 
     const duplicate = webhookReq.clone();
-    const [webhookRes, duplicateResponse] = await Promise.all([webhookHandler(webhookReq), webhookHandler(duplicate)]);
+    const [webhookRes, duplicateResponse] = await Promise.all([
+      webhookHandler(webhookReq),
+      webhookHandler(duplicate),
+    ]);
     expect(duplicateResponse.status).toBe(200);
     const delayedFailure = structuredClone(webhookPayload);
     delayedFailure.type = "PAYMENT_FAILED_WEBHOOK";
@@ -453,7 +663,8 @@ describe("Cashfree Live Payment & Automated Email Pipeline", () => {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        termsAccepted: true, grade: 6,
+        termsAccepted: true,
+        grade: 6,
         studentName: "Unconfigured Test",
         parentName: "Test Parent",
         parentEmail: "test@example.com",

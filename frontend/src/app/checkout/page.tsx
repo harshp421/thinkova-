@@ -11,7 +11,6 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
   ChevronRight,
-  Check,
   Loader2,
   ShieldCheck,
   CreditCard,
@@ -87,12 +86,6 @@ export default function CheckoutPage() {
   }, [targetStudent]);
 
   // Payment method state (matching Image 4)
-  const [paymentMethod, setPaymentMethod] = useState<"upi" | "card" | "netbanking">("upi");
-  const [upiId, setUpiId] = useState("");
-  const [cardNumber, setCardNumber] = useState("");
-  const [cardExpiry, setCardExpiry] = useState("");
-  const [cardCvv, setCardCvv] = useState("");
-  const [selectedBank, setSelectedBank] = useState("HDFC Bank");
   const [isProcessing, setIsProcessing] = useState(false);
   const [termsAccepted, setTermsAccepted] = useState(false);
   const [errorMessage, setErrorMessage] = useState("");
@@ -440,132 +433,9 @@ export default function CheckoutPage() {
                   </h2>
                 </div>
 
-                {/* Method Tabs matching Image 4 */}
-                <div className="mt-5 inline-flex p-1 rounded-2xl bg-[#EFECE6] gap-1">
-                  <button
-                    type="button"
-                    onClick={() => setPaymentMethod("upi")}
-                    className={cn(
-                      "px-5 py-2 rounded-xl text-xs sm:text-sm font-semibold transition-all duration-200 cursor-pointer",
-                      paymentMethod === "upi"
-                        ? "bg-white text-[#0B0C0F] shadow-sm"
-                        : "text-[#5A5F6B] hover:text-[#0B0C0F]"
-                    )}
-                  >
-                    UPI
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setPaymentMethod("card")}
-                    className={cn(
-                      "px-5 py-2 rounded-xl text-xs sm:text-sm font-semibold transition-all duration-200 cursor-pointer",
-                      paymentMethod === "card"
-                        ? "bg-white text-[#0B0C0F] shadow-sm"
-                        : "text-[#5A5F6B] hover:text-[#0B0C0F]"
-                    )}
-                  >
-                    Card
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setPaymentMethod("netbanking")}
-                    className={cn(
-                      "px-5 py-2 rounded-xl text-xs sm:text-sm font-semibold transition-all duration-200 cursor-pointer",
-                      paymentMethod === "netbanking"
-                        ? "bg-white text-[#0B0C0F] shadow-sm"
-                        : "text-[#5A5F6B] hover:text-[#0B0C0F]"
-                    )}
-                  >
-                    Net banking
-                  </button>
-                </div>
-
-                {/* Tab 1: UPI */}
-                {paymentMethod === "upi" && (
-                  <div className="mt-5 space-y-3">
-                    <div className="relative flex items-center">
-                      <input
-                        type="text"
-                        value={upiId}
-                        onChange={(e) => setUpiId(e.target.value)}
-                        placeholder="e.g. mobile@upi or username@okhdfcbank"
-                        className="w-full rounded-2xl border border-[#E3E0D9] bg-[#FBFBFA] px-4 py-3.5 pr-28 text-sm font-medium text-[#0B0C0F] outline-none focus:border-[#FF6026] focus:bg-white transition"
-                      />
-                      {upiId.includes("@") && upiId.length >= 5 && (
-                        <div className="absolute right-3 inline-flex items-center gap-1 rounded-full bg-[#E3F5E8] px-3 py-1 text-xs font-semibold text-[#1F9D55]">
-                          <Check className="size-3.5 stroke-[2.5]" />
-                          Valid
-                        </div>
-                      )}
-                    </div>
-                    <p className="text-xs text-[#5A5F6B]">
-                      Enter your UPI ID or choose Google Pay / PhonePe / QR on the next step. Real-time bank settlement via Cashfree.
-                    </p>
-                  </div>
-                )}
-
-                {/* Tab 2: Card */}
-                {paymentMethod === "card" && (
-                  <div className="mt-5 space-y-4">
-                    <div>
-                      <label className="text-xs font-semibold text-[#0B0C0F]">Card number</label>
-                      <input
-                        type="text"
-                        value={cardNumber}
-                        onChange={(e) => setCardNumber(e.target.value)}
-                        className="mt-1.5 w-full rounded-xl border border-[#E3E0D9] bg-[#FBFBFA] px-3.5 py-2.5 text-sm font-medium text-[#0B0C0F] outline-none focus:border-[#FF6026] focus:bg-white transition"
-                      />
-                    </div>
-                    <div className="grid grid-cols-2 gap-4">
-                      <div>
-                        <label className="text-xs font-semibold text-[#0B0C0F]">Expires</label>
-                        <input
-                          type="text"
-                          value={cardExpiry}
-                          onChange={(e) => setCardExpiry(e.target.value)}
-                          className="mt-1.5 w-full rounded-xl border border-[#E3E0D9] bg-[#FBFBFA] px-3.5 py-2.5 text-sm font-medium text-[#0B0C0F] outline-none focus:border-[#FF6026] focus:bg-white transition"
-                        />
-                      </div>
-                      <div>
-                        <label className="text-xs font-semibold text-[#0B0C0F]">CVV</label>
-                        <input
-                          type="password"
-                          value={cardCvv}
-                          onChange={(e) => setCardCvv(e.target.value)}
-                          className="mt-1.5 w-full rounded-xl border border-[#E3E0D9] bg-[#FBFBFA] px-3.5 py-2.5 text-sm font-medium text-[#0B0C0F] outline-none focus:border-[#FF6026] focus:bg-white transition"
-                        />
-                      </div>
-                    </div>
-                  </div>
-                )}
-
-                {/* Tab 3: Net banking */}
-                {paymentMethod === "netbanking" && (
-                  <div className="mt-5 space-y-3">
-                    <p className="text-xs font-medium text-[#5A5F6B]">Choose your bank:</p>
-                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
-                      {["HDFC Bank", "ICICI Bank", "State Bank of India", "Axis Bank", "Kotak Mahindra Bank", "Other Banks"].map(
-                        (bank) => (
-                          <button
-                            key={bank}
-                            type="button"
-                            onClick={() => setSelectedBank(bank)}
-                            className={cn(
-                              "rounded-xl border p-3 text-xs font-semibold text-left transition cursor-pointer",
-                              selectedBank === bank
-                                ? "border-[#FF6026] bg-[#FF6026]/5 text-[#FF6026]"
-                                : "border-[#E3E0D9] bg-[#FBFBFA] text-[#0B0C0F] hover:border-[#D5D0C5]"
-                            )}
-                          >
-                            {bank}
-                          </button>
-                        )
-                      )}
-                    </div>
-                  </div>
-                )}
+                <p className="mt-4 text-sm text-[#5A5F6B]">
+                  Choose UPI, a card, or net banking on Cashfree’s secure checkout.
+                </p>
               </section>
             </div>
 

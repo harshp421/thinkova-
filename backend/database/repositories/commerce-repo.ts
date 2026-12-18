@@ -108,7 +108,7 @@ export interface ICommerceRepository {
     gatewayOrderId?: string;
     paymentMethod?: string;
     amountInPaise?: number;
-  }): Promise<OrderWithFullDetails>;
+  }): Promise<void>;
   getSharedCurriculum(courseId: string, batchId?: string): Promise<{
     course: CourseEntity | null;
     batch: CohortBatchEntity | null;
@@ -652,7 +652,7 @@ export class PreSchemaCommerceRepository implements ICommerceRepository {
     gatewayOrderId?: string;
     paymentMethod?: string;
     amountInPaise?: number;
-  }): Promise<OrderWithFullDetails> {
+  }): Promise<void> {
     const order = await this.getOrderById(params.orderId);
     if (!order) {
       throw new Error(`Order ${params.orderId} not found in database.`);
@@ -683,9 +683,7 @@ export class PreSchemaCommerceRepository implements ICommerceRepository {
     if (order.orderType === "INSTALLMENT_2") {
       await this.router.update<EnrollmentEntity>("enrollments", enrollment.id, { installment2Paid: true }, "commerce");
       await this.updateOrderStatus(order.id, "PAID");
-      const details = await this.getOrderWithJoinedDetails(order.id);
-      if (!details) throw new Error("Installment details unavailable");
-      return details;
+      return;
     }
     await this.updateEnrollmentStatus(enrollment.id, "ENROLLED");
 
@@ -759,11 +757,7 @@ export class PreSchemaCommerceRepository implements ICommerceRepository {
     }
 
     await this.updateOrderStatus(params.orderId, "PAID");
-    const fullDetails = await this.getOrderWithJoinedDetails(params.orderId);
-    if (!fullDetails) {
-      throw new Error(`Failed to retrieve joined details for order ${params.orderId}.`);
-    }
-    return fullDetails;
+
   }
 
   async getSharedCurriculum(courseId: string, batchId?: string): Promise<{

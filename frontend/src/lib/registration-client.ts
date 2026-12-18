@@ -3,6 +3,9 @@ import type { SchoolPackInput } from "@shared/lib/validations";
 async function readResult(response: Response, refresh?: () => void) {
   const data = await response.json().catch(() => null);
   if (!response.ok || data?.ok !== true || data.success !== true || data.status !== "success") {
+    if (typeof data?.confirmedOrderId === "string") {
+      window.location.assign("/confirmation?orderId=" + encodeURIComponent(data.confirmedOrderId));
+    }
     if (data?.code === "PRICE_TAMPERING_DETECTED") refresh?.();
     const issue = Object.values(data?.issues ?? {}).flat().find(value => typeof value === "string");
     throw new Error(issue || data?.error || data?.message || "Could not confirm the request. Please retry.");

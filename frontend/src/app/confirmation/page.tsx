@@ -13,7 +13,7 @@ export default function ConfirmationPage() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const { user } = useAuth();
-  const [receipt, setReceipt] = useState<{ courseId: string; studentName: string; schoolName?: string } | null>(null);
+  const [receipt, setReceipt] = useState<{ courseId: string; studentName: string; schoolName?: string; enrollmentId?:string; orderType?:string; courseTitle?:string; batchCode?:string; batchStartDate?:string } | null>(null);
 
   const courseId = searchParams.get("courseId") || "robotics-starter";
   const course = getCourseById(receipt?.courseId || courseId);
@@ -31,55 +31,62 @@ export default function ConfirmationPage() {
     ""
   );
 
-  const verifyOrderPayment = async (targetOrderId: string) => {
+  const [statusCheck, setStatusCheck] = useState(0);
+  const [paymentPending, setPaymentPending] = useState(Boolean(orderId));
+  useEffect(() => {
+    if (!orderId) {
+      setIsVerifying(false);
+      setPaymentPending(false);
+      setVerificationError("No payment order reference was provided.");
+      return;
+    }
+    const controller = new AbortController();
+    let timer: ReturnType<typeof setTimeout>;
+    let checks = 0;
+    setIsPaidVerified(false);
     setIsVerifying(true);
     setVerificationError(null);
-
-    try {
-      const res = await fetch(`/api/cashfree/order?orderId=${encodeURIComponent(targetOrderId)}`);
-      const data = await res.json().catch(() => ({}));
-
-      if (!res.ok) {
-        throw new Error(data.error || "Unable to verify order payment status with Cashfree.");
-      }
-
-      if (data.isPaid || data.cashfreeStatus === "PAID" || data.dbStatus === "PAID") {
+    async function check(id: string) {
+      try {
+        const response = await fetch("/api/cashfree/order?orderId=" + encodeURIComponent(id), {
+          signal: controller.signal,
+          cache: "no-store",
+        });
+        const data = await response.json();
+        if (controller.signal.aborted) return;
+        if (!response.ok) throw Error(data.error || "Unable to check your payment.");
         setReceipt(data);
-        setIsPaidVerified(true);
-        if (data.amount) {
+        if (data.isPaid) {
+          setIsPaidVerified(true);
+          setPaymentPending(false);
           setPaidDisplay(Number(data.amount).toLocaleString("en-IN"));
+          return;
         }
-      } else {
-        setIsPaidVerified(false);
-        setVerificationError(
-          `Payment for order #${targetOrderId} has not been completed (Status: ${data.cashfreeStatus || data.dbStatus || "UNPAID"}). If your account was debited, it will be automatically confirmed within 15 minutes.`
-        );
+        const pending = data.dbStatus !== "FAILED" && data.dbStatus !== "EXPIRED";
+        setPaymentPending(pending);
+        setVerificationError(pending
+          ? "Your payment is awaiting confirmation. If you were debited, check the status before attempting another payment."
+          : "The order has closed. Check the status again if your account was debited.");
+        if (pending && ++checks < 5) timer = setTimeout(() => void check(id), 6000);
+      } catch (err) {
+        if (!controller.signal.aborted) {
+          setPaymentPending(true);
+          setVerificationError(err instanceof Error ? err.message : "Unable to check your payment.");
+        }
+      } finally {
+        if (!controller.signal.aborted) setIsVerifying(false);
       }
-    } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : "Error verifying payment status";
-      setVerificationError(msg);
-      setIsPaidVerified(false);
-    } finally {
-      setIsVerifying(false);
     }
-  };
-
-  useEffect(() => {
-    if (orderId) {
-      verifyOrderPayment(orderId);
-    } else {
-      setIsPaidVerified(false);
-      setVerificationError("No completed payment order reference was provided.");
-      setIsVerifying(false);
-    }
-  }, [orderId, courseId]);
+    void check(orderId);
+    return () => { controller.abort(); clearTimeout(timer); };
+  }, [orderId, statusCheck]);
 
   const handleDownloadInvoice = () => {
     alert("Downloading official tax invoice PDF for " + studentName + "...");
   };
 
   const handleAddToCalendar = () => {
-    alert("Calendar invite created for Sat 6 Dec, 10:00 AM! Added to your schedule.");
+    router.push("/home");
   };
 
   if (isVerifying) {
@@ -108,26 +115,26 @@ export default function ConfirmationPage() {
             </div>
 
             <h1 className="mt-6 font-display text-[26px] sm:text-[30px] font-bold tracking-tight text-[#0B0C0F]">
-              Payment Incomplete
+              {paymentPending ? "Payment pending" : "Payment incomplete"}
             </h1>
             <p className="mt-2 text-xs sm:text-sm text-[#667085] leading-relaxed">
               {verificationError || "We could not find a completed payment for this enrollment session."}
             </p>
 
             <div className="mt-8 flex flex-col sm:flex-row items-center justify-center gap-3">
-              <button
+              {!paymentPending && <button
                 type="button"
-                onClick={() => router.push(`/checkout?courseId=${course.id}`)}
+                onClick={() => router.push(receipt?.orderType === "INSTALLMENT_2" && receipt.enrollmentId ? "/parent/payments?enrollmentId=" + encodeURIComponent(receipt.enrollmentId) : "/checkout?courseId=" + encodeURIComponent(receipt?.courseId || course.id) + "&enrolPlan=" + (receipt?.orderType === "INSTALLMENT_1" ? "installments" : "full"))}
                 className="flex w-full sm:w-1/2 items-center justify-center gap-2 rounded-2xl bg-[#FF6026] py-3.5 px-5 text-xs sm:text-sm font-semibold text-white shadow-[0_4px_16px_rgba(255,96,38,0.35)] transition hover:bg-[#E8531C] active:scale-[0.99] cursor-pointer"
               >
                 <span>Retry Payment</span>
                 <ArrowRight className="size-4" />
-              </button>
+              </button>}
 
               {orderId && (
                 <button
                   type="button"
-                  onClick={() => verifyOrderPayment(orderId)}
+                  onClick={() => setStatusCheck(check => check + 1)}
                   className="flex w-full sm:w-1/2 items-center justify-center gap-2 rounded-2xl border border-[#DCD8CF] bg-white py-3.5 px-5 text-xs sm:text-sm font-semibold text-[#0B0C0F] shadow-sm transition hover:bg-[#F2EFE9] active:scale-[0.99] cursor-pointer"
                 >
                   <RefreshCw className="size-4 text-[#8F94A0]" />
@@ -146,7 +153,7 @@ export default function ConfirmationPage() {
 
             {/* Heading */}
             <h1 className="mt-6 font-display text-[28px] sm:text-[34px] font-bold tracking-tight text-[#0B0C0F]">
-              {studentFirstName} is enrolled
+              {receipt?.orderType === "INSTALLMENT_2" ? "Second installment paid" : studentFirstName + " is enrolled"}
             </h1>
             <p className="mt-2 text-xs sm:text-sm text-[#667085]">
               Enrollment confirmation for{" "}
@@ -157,16 +164,16 @@ export default function ConfirmationPage() {
             <div className="mt-6 rounded-2xl bg-[#F9F8F5] p-5 text-xs sm:text-sm text-left border border-[#F0ECE1] space-y-2.5">
               <div className="flex items-center justify-between">
                 <span className="text-[#8F94A0]">Course</span>
-                <span className="font-bold text-[#0B0C0F]">{course.title}</span>
+                <span className="font-bold text-[#0B0C0F]">{receipt?.courseTitle || course.title}</span>
               </div>
               <div className="flex items-center justify-between">
-                <span className="text-[#8F94A0]">First class</span>
-                <span className="font-bold text-[#0B0C0F]">Sat 6 Dec, 10:00 AM</span>
+                <span className="text-[#8F94A0]">Batch</span>
+                <span className="font-bold text-[#0B0C0F]">{receipt?.batchCode || "See your schedule"}</span>
               </div>
               <div className="flex items-center justify-between">
-                <span className="text-[#8F94A0]">Rover kit</span>
+                <span className="text-[#8F94A0]">School</span>
                 <span className="font-bold text-[#0B0C0F]">
-                  Waits at {receipt?.schoolName || "your school"}
+                  {receipt?.schoolName || "Your school"}
                 </span>
               </div>
               <div className="flex items-center justify-between">
@@ -187,7 +194,7 @@ export default function ConfirmationPage() {
                     1
                   </span>
                   <p className="text-xs sm:text-sm text-[#0B0C0F] pt-0.5">
-                    Collect the kit from school this week
+                    Check the course schedule and any materials you need
                   </p>
                 </div>
 

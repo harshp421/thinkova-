@@ -40,6 +40,7 @@ function InstallmentPayment() {
     try {
       const response = await fetch(endpoint, { method: "POST" });
       const data = await response.json();
+      if (data.confirmedOrderId) { window.location.assign("/confirmation?orderId=" + encodeURIComponent(data.confirmedOrderId)); return; }
       if (!response.ok) throw new Error(data.error || "Unable to start checkout.");
       const browser = window as CashfreeWindow;
       if (!browser.Cashfree) {

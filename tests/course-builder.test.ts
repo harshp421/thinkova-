@@ -125,11 +125,24 @@ it.skipIf(!uri)(
         await db.collection("students").insertOne({ id: "none", fullName: "Other", parentUserId: "parent" });
       });
       vi.spyOn(cashfreeClient, "isConfigured").mockReturnValue(true);
+      vi.spyOn(cashfreeClient, "getPayments").mockResolvedValue([]);
+      vi.spyOn(cashfreeClient, "getOrder").mockImplementation(async orderId => {
+        const order = await driver.withDatabase(db => db.collection("orders").findOne({id:orderId}));
+        if (!order) throw Error("Missing test order");
+        return {orderId,cfOrderId:orderId,orderStatus:"ACTIVE",orderAmount:order.amountInPaise/100,
+          orderCurrency:"INR",raw:{payment_session_id:"test"}};
+      });
       const gateway = vi.spyOn(cashfreeClient, "createOrder").mockImplementation(
         async (input) =>
           ({
+            orderId: input.orderId,
+            orderStatus: "ACTIVE",
+            orderCurrency: "INR",
             orderAmount: input.orderAmount,
+            cfOrderId: input.orderId,
             paymentSessionId: "test",
+            environment: "SANDBOX",
+            checkoutUrl: "https://payments-test.cashfree.com/order/#test",
           }) as Awaited<ReturnType<typeof cashfreeClient.createOrder>>,
       );
       const order = (paymentPlan: string, amountInRupees: number, grade = 5) =>
@@ -153,8 +166,11 @@ it.skipIf(!uri)(
         ["full", "FULL", 4499],
         ["split", "INSTALLMENTS", 2500],
       ] as const) {
-        const response = await order(plan, amount);
+        const [response, retry] = await Promise.all([order(plan, amount), order(plan, amount)]);
         const result = await response.json();
+        const retried = await retry.json();
+        expect(retry.status, JSON.stringify(retried)).toBe(200);
+        expect(retried.orderId).toBe(result.orderId);
         expect(response.status, JSON.stringify(result)).toBe(200);
         expect(result.amount).toBe(amount);
         ids[child] = result.studentId;
@@ -167,7 +183,7 @@ it.skipIf(!uri)(
             .updateOne({ id: result.enrollmentId }, { $set: { status: "ENROLLED" } });
         });
       }
-      expect(gateway).toHaveBeenCalledTimes(2);
+      expect(new Set(gateway.mock.calls.map(([input]) => input.orderId)).size).toBe(2);
       expect((await student("none")).status).toBe(403);
       const full = await (await student("full")).json();
       expect(full.levels).toHaveLength(2);
