@@ -281,6 +281,9 @@ export class CashfreeClient {
     payment_currency: string;
     payment_status: string;
     payment_group?: string;
+    payment_time?: string;
+    payment_message?: string;
+    error_details?: { error_code?: string; error_description?: string };
   }[]> {
     const response = await fetch(`${this.getBaseUrl()}/orders/${encodeURIComponent(orderId)}/payments`, {
       signal: AbortSignal.timeout(4000),
@@ -367,6 +370,8 @@ export class CashfreeClient {
     const isProd = (process.env.CASHFREE_ENV || "").toUpperCase() === "PRODUCTION";
     const url = `${this.getBaseUrl()}/orders/${encodeURIComponent(orderId)}/refunds/${encodeURIComponent(refundId)}`;
     const res = await fetch(url, {
+      signal: AbortSignal.timeout(5000),
+      cache: "no-store",
       headers: {
         "x-api-version": this.getApiVersion(),
         "x-client-id": process.env.CASHFREE_APP_ID || "",

@@ -7,7 +7,7 @@ const config: NextConfig = {
   outputFileTracingRoot: path.resolve(__dirname, ".."),
   poweredByHeader: false,
   experimental: { cpus: 2 },
-  serverExternalPackages: ["@azure/identity", "@microsoft/microsoft-graph-client"],
+  serverExternalPackages: ["@azure/identity", "@microsoft/microsoft-graph-client", "pdfkit"],
   async headers() {
     return [{ source: "/api/:path*", headers: [{ key: "Cache-Control", value: "private, no-store" }] }];
   },

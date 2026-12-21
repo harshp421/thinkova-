@@ -1,3 +1,4 @@
+import {paused} from "@backend/lib/enrolment-access";
 import { nextAssignedSession } from "@backend/lib/tutor-class-sessions";
 import { requireStudentAccess } from "@backend/lib/student-access";
 import { NextRequest, NextResponse } from "next/server";
@@ -23,7 +24,7 @@ export async function GET(
     // 2. Query active enrollments for this student
     const enrollments = await dbManager.commerce.getEnrollmentsByStudentId(student.id);
     const activeEnrollments = (enrollments || []).filter(
-      (e) => e.status === "ENROLLED" || e.status === "PENDING_PAYMENT"
+      (e) => !paused(e) && e.status === "ENROLLED" || e.status === "PENDING_PAYMENT"
     );
     const activeEnrollment = requestedCourseId
       ? activeEnrollments.find((e) => e.courseId === requestedCourseId)
@@ -56,7 +57,7 @@ export async function GET(
     const [dbCourse, tutorVideos, courseProgress, assessments] = await Promise.all([
       dbManager.schools.getCourseById(courseId),
       dbManager.schools.getCourseVideos(courseId, activeEnrollment.cohortBatchId),
-      dbManager.commerce.getCourseProgressByStudent(student.id, courseId),
+      dbManager.commerce.getCourseProgressByStudent(student.id, courseId, activeEnrollment.id),
       dbManager.commerce.getAssessmentsByStudentId(student.id),
     ]);
 

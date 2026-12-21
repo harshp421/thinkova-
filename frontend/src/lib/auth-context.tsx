@@ -146,7 +146,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setUser(data.user);
       setStudents(data.students || []);
       setActiveStudentState(data.students?.[0] || null);
-      const home = data.user.role === "TUTOR" ? "/tutor" : data.user.role === "SUPER_ADMIN" ? "/admin/schools" : "/who-is-learning";
+      const home = data.user.role === "TUTOR" ? "/tutor" : data.user.role === "SUPER_ADMIN" ? "/admin" : "/who-is-learning";
       return { success: true, redirectTo: data.redirectTo || home };
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : "Network error";

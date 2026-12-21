@@ -18,6 +18,12 @@ const invites = (db: Db) =>
     hash: string;
     expiresAt: Date;
     issuedBy: string;
+    metadata?: {
+      city?: string;
+      tracks?: string[];
+      grades?: number[];
+      availabilityWindows?: { day: number; start: string; end: string }[];
+    };
   }>("tutor_invites");
 const identityFor = (email: string, phone: string) => ({
   $or: [{ email }, { phone: { $in: [phone, "91" + phone, "+91" + phone] } }],
@@ -33,6 +39,15 @@ export async function issueInvitation(actor: string, input: unknown) {
         .trim()
         .regex(/^[0-9]{10}$/),
       backgroundVerified: z.literal(true),
+      city: z.string().max(100).optional(),
+      tracks: z.array(z.string().max(100)).max(10).optional(),
+      grades: z.array(z.number().int().min(5).max(11)).optional(),
+      availabilityWindows: z
+        .array(z.object({ day: z.number().int().min(0).max(6), start: z.string(), end: z.string() }))
+        .max(28)
+        .optional(),
+      note: z.string().max(500).optional(),
+      whatsapp: z.boolean().optional(),
     })
     .strict()
     .parse(input);
@@ -42,7 +57,7 @@ export async function issueInvitation(actor: string, input: unknown) {
   }
   const schools = database("schools");
   const code = randomBytes(32).toString("base64url");
-  const expiresAt = new Date(Date.now() + 86400000);
+  const expiresAt = new Date(Date.now() + 7 * 86400000);
   const key = "application_" + digest(data.email);
   await schools.transaction(() =>
     schools.withDatabase(async (db, session) => {
@@ -71,10 +86,28 @@ export async function issueInvitation(actor: string, input: unknown) {
         status: "INACTIVE",
         backgroundVerified: true,
       });
-      await tutors.replaceOne({ _id: key }, { ...profile, invitePending: true }, { session, upsert: true });
+      const metadata = {
+        city: data.city,
+        tracks: data.tracks,
+        grades: data.grades,
+        availabilityWindows: data.availabilityWindows,
+      };
+      await tutors.replaceOne(
+        { _id: key },
+        { ...profile, ...metadata, invitePending: true },
+        { session, upsert: true },
+      );
       await invites(db).replaceOne(
         { _id: data.email },
-        { id, fullName: data.fullName, phone: data.phone, hash: digest(code), expiresAt, issuedBy: actor },
+        {
+          id,
+          fullName: data.fullName,
+          phone: data.phone,
+          hash: digest(code),
+          expiresAt,
+          issuedBy: actor,
+          metadata,
+        },
         { session, upsert: true },
       );
       await writeWorkflow(
@@ -184,6 +217,7 @@ export async function activateInvitation(input: unknown) {
       await db.collection<{ _id: string }>("users").insertOne({ ...account, _id: account.id }, { session });
       const profile = {
         ...tutor,
+        ...invite.metadata,
         _id: key,
         subject: data.subject,
         availability: data.availability,

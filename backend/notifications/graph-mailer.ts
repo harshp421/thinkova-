@@ -21,6 +21,7 @@ export type RecipientInput = string | EmailRecipient;
 export interface GraphSendMailOptions {
   to: RecipientInput | RecipientInput[];
   subject: string;
+  pdf?: { filename: string; content: Buffer };
   html?: string;
   text?: string;
   htmlContent?: string;
@@ -118,6 +119,7 @@ export function buildGraphMailPayload(options: GraphSendMailOptions) {
         content: string;
       };
       toRecipients: EmailRecipient[];
+      attachments?: Array<Record<string, string>>;
       ccRecipients?: EmailRecipient[];
       bccRecipients?: EmailRecipient[];
       replyTo?: EmailRecipient[];
@@ -137,6 +139,10 @@ export function buildGraphMailPayload(options: GraphSendMailOptions) {
   };
 
   if (ccRecipients.length > 0) payload.message.ccRecipients = ccRecipients;
+  if (options.pdf) payload.message.attachments = [{
+    "@odata.type": "#microsoft.graph.fileAttachment", name: options.pdf.filename,
+    contentType: "application/pdf", contentBytes: options.pdf.content.toString("base64"),
+  }];
   if (bccRecipients.length > 0) payload.message.bccRecipients = bccRecipients;
   if (replyTo.length > 0) payload.message.replyTo = replyTo;
 

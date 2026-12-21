@@ -3,7 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 export async function middleware(req: NextRequest) {
   const admin = req.nextUrl.pathname.split("/")[1] === "admin";
   const tutor = req.nextUrl.pathname.split("/")[1] === "tutor";
-  const login = new URL("/login", req.url);
+  const login = new URL(admin ? "/login-admin" : tutor ? "/login-tutor" : "/login", req.url);
   login.searchParams.set("redirect", req.nextUrl.pathname + req.nextUrl.search);
   if (admin) login.searchParams.set("role", "admin");
   if (tutor) login.searchParams.set("role", "tutor");
@@ -30,7 +30,7 @@ export async function middleware(req: NextRequest) {
       return NextResponse.redirect(login);
     }
     if (/^\/(tell-us-child|who-is-learning)(\/|$)/.test(req.nextUrl.pathname)) {
-      if (role === "SUPER_ADMIN") return NextResponse.redirect(new URL("/admin/schools", req.url));
+      if (role === "SUPER_ADMIN") return NextResponse.redirect(new URL("/admin", req.url));
       if (role === "TUTOR") return NextResponse.redirect(new URL("/tutor", req.url));
     }
     return NextResponse.next();

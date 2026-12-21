@@ -1,3 +1,4 @@
+import {allowsReplay} from "@backend/lib/enrolment-access";
 import { requireStudentAccess } from "@backend/lib/student-access";
 import { NextRequest, NextResponse } from "next/server";
 import { dbManager } from "@backend/database/client";
@@ -15,7 +16,7 @@ export async function GET(req: NextRequest) {
 
     const enrollments = await dbManager.commerce.getEnrollmentsByStudentId(studentId!);
     const enrolled = enrollments.find(
-      (e) => e.status === "ENROLLED" && (!requestedCourse || e.courseId === requestedCourse)
+      (e) => allowsReplay(e) && e.status === "ENROLLED" && (!requestedCourse || e.courseId === requestedCourse)
     );
     if (!enrolled) {
       return NextResponse.json({ error: "Enrollment required" }, { status: 403 });

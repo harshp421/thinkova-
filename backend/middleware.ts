@@ -84,7 +84,7 @@ export async function proxy(req: NextRequest) {
           { status: 401 }
         ), cors.origin);
       }
-      const loginUrl = new URL("/login", req.url);
+      const loginUrl = new URL("/login-tutor", req.url);
       loginUrl.searchParams.set("role", "tutor");
       loginUrl.searchParams.set("redirect", pathname + search);
       return NextResponse.redirect(loginUrl);

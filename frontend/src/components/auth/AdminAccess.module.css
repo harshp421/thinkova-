@@ -1,0 +1,132 @@
+.screen {
+  color: #15181d;
+  background: #f4f3ee;
+}
+.screen aside:after {
+  background: none;
+}
+.screen .photo {
+  object-fit: cover;
+  max-width: none;
+}
+.screen aside h2 {
+  font-family: var(--font-display), sans-serif;
+  letter-spacing: -0.015em;
+}
+.screen[data-step="invite"] .photo {
+  object-position: center bottom;
+}
+.screen[data-step="verify"] .photo {
+  width: 105.16% !important;
+  height: 103.78% !important;
+}
+.screen[data-step="verify"] aside:after {
+  background: rgba(11, 13, 15, 0.46);
+}
+.screen aside div {
+  left: 9.35%;
+  bottom: 16.89%;
+}
+.screen[data-step="invite"] aside div {
+  left: 11%;
+  bottom: 12.67%;
+}
+.screen[data-step="verify"] aside div {
+  left: 10.8%;
+  bottom: 13.9%;
+}
+.screen aside p {
+  line-height: 22px;
+  color: #ffffffb3;
+}
+.screen form {
+  gap: 22px;
+  line-height: 17px;
+  font-size: 14px;
+}
+.screen form nav {
+  height: 45px;
+  margin: 0;
+  gap: 4px;
+}
+.screen form nav button[aria-pressed] {
+  flex: 1;
+  line-height: 37px;
+  border-radius: 30px;
+  color: inherit;
+  font-size: 14px;
+  font-weight: 500;
+}
+.screen form nav button[aria-pressed="true"] {
+  background: white;
+  box-shadow: 0 6px 20px #0001;
+  font-weight: 600;
+}
+.screen form h1 {
+  line-height: 44px;
+  font-family: var(--font-display), sans-serif;
+  letter-spacing: -0.02em;
+}
+.screen form header p {
+  font-size: 15px;
+  line-height: 22px;
+  margin-top: 4px;
+}
+.screen form small {
+  display: block;
+  margin-bottom: 6px;
+  color: #ff6b2c;
+}
+.screen form label,
+.screen form footer {
+  line-height: 16px;
+}
+.screen form label span button[type] {
+  color: #595f6c;
+  font-weight: 500;
+  top: 16px;
+}
+.screen form a,
+.screen form strong,
+.screen form footer button[type] {
+  font-size: 14px;
+  font-weight: 600;
+  color: #ff6b2c;
+  justify-self: start;
+}
+.screen form footer {
+  text-align: left;
+  font-size: 14px;
+  line-height: 17px;
+}
+.screen[data-step="invite"] footer {
+  font-size: 12px;
+}
+.screen form > button {
+  font-size: 15px;
+  background: #ff6b2c;
+}
+.screen form > button[type="button"] {
+  height: 48px;
+  color: inherit;
+  background: white;
+  cursor: pointer;
+}
+.screen form > button:disabled {
+  cursor: not-allowed;
+}
+.screen form [role="status"] {
+  color: #973305;
+  line-height: 1.5;
+}
+.screen form > div {
+  line-height: 16px;
+}
+@media (max-width: 760px) {
+  .screen form h1 {
+    line-height: 1.15;
+  }
+  .screen .photo {
+    object-position: center 35%;
+  }
+}

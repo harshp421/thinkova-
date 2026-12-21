@@ -1,3 +1,4 @@
+import {activeSeat} from "@backend/lib/enrolment-access";
 import { generatedSchoolIds } from "@backend/lib/school-identity";
 import { randomUUID } from "node:crypto";
 import { getSessionFromRequest, type AuthSessionPayload } from "@backend/lib/auth-session";
@@ -22,7 +23,7 @@ async function scopes(user: AuthSessionPayload, studentId?: string, courseId?: s
     return db
       .collection("enrollments")
       .find(
-        { studentId, status: "ENROLLED", ...(courseId ? { courseId } : {}) },
+        { studentId, ...activeSeat(), status: "ENROLLED", ...(courseId ? { courseId } : {}) },
         { projection: { cohortBatchId: 1, courseId: 1 } },
       )
       .toArray();

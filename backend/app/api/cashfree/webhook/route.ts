@@ -1,4 +1,5 @@
 import { confirmCashfreePayment } from "@backend/payments/confirmation";
+import { recordCashfreeAttempt } from "@backend/payments/attempts";
 import { dbRouter } from "@backend/database/router/db-router";
 import { NextResponse } from "next/server";
 import { cashfreeClient } from "@backend/payments/cashfree";
@@ -175,7 +176,15 @@ export async function POST(request: Request) {
   const order = await dbManager.commerce.getOrderById(orderId).catch(() => undefined);
   if (order === undefined) return NextResponse.json({ error: "Database unavailable" }, { status: 503 });
   if (!order) return NextResponse.json({ error: "Unknown order" }, { status: 404 });
-  if (paymentStatus !== "SUCCESS") return NextResponse.json({ status: "acknowledged" });
+  if (paymentStatus !== "SUCCESS") {
+    try {
+      await recordCashfreeAttempt(order, { ...paymentData, order_id: orderId, payment_status: paymentStatus,
+        error_details: payload?.data?.error_details || paymentData.error_details });
+      return NextResponse.json({ status: "acknowledged" });
+    } catch {
+      return NextResponse.json({ error: "Payment attempt storage pending" }, { status: 503 });
+    }
+  }
   if (eventType !== "PAYMENT_SUCCESS_WEBHOOK" || !paymentId || amountPaidInPaise !== order.amountInPaise || paymentData.payment_currency !== "INR" || (orderData.order_currency && orderData.order_currency !== "INR")) {
     return NextResponse.json({ error: "Payment does not match order" }, { status: 422 });
   }
@@ -185,6 +194,7 @@ export async function POST(request: Request) {
       gatewayOrderId: String(orderData.cf_order_id || orderId),
       paymentMethod: paymentData.payment_group,
     });
+    await recordCashfreeAttempt(order, { ...paymentData, order_id: orderId });
   } catch {
     return NextResponse.json({ error: "Payment confirmation pending" }, { status: 503 });
   }

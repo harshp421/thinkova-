@@ -1,0 +1,252 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { NextRequest } from "next/server";
+import { hashPassword, verifyPassword } from "@backend/auth/crypto";
+import * as access from "@backend/admin/access";
+import { GET as dashboard } from "@backend/app/api/admin/home/route";
+import { dbManager, dbRouter } from "@backend/database/client";
+import { graphMailer } from "@backend/notifications/graph-mailer";
+import { POST as login } from "@backend/app/api/auth/login/route";
+import { POST as admin } from "@backend/app/api/auth/admin/route";
+import { POST as invite } from "@backend/app/api/admin/admin-invites/route";
+import { createSessionToken, verifySessionToken } from "@backend/lib/auth-session";
+
+const email = "owner@example.test";
+const password = "private-test-password";
+const user = {
+  id: "owner",
+  email,
+  username: "Owner",
+  role: "SUPER_ADMIN" as const,
+  isEmailVerified: true,
+  isPhoneVerified: false,
+  consentTimestamp: new Date(),
+  createdAt: new Date(),
+  passwordHash: hashPassword(password),
+};
+const origin = "https://app.example.test";
+function request(data: unknown, cookie = "", route = "auth/admin") {
+  return new NextRequest(origin + "/api/" + route, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", cookie, origin },
+    body: JSON.stringify(data),
+  });
+}
+const start = () => login(request({ email, password, portal: "admin" }, "", "auth/login"));
+const send = vi.fn();
+const code = () => String(send.mock.calls.at(-1)?.[0].html).match(/<strong>(\d{6})/)![1]!;
+const consume = (cookie: string, otp = code()) => admin(request({ action: "verify", code: otp }, cookie));
+
+// Simulate only the Redis REST boundary. Production Lua needs a Redis-backed integration run.
+const store = new Map<string, string>();
+let expires = 0;
+let tries = 0;
+let signed = "";
+function command([op, script, n, key, arg, proof, ttl]: string[]) {
+  if (op === "SET") {
+    if (key === "NX" && store.has(script!)) return null;
+    store.set(script!, n!);
+    return "OK";
+  }
+  if (op === "GET" || op === "DEL" || op === "TTL")
+    return op === "TTL" ? expires : op === "GET" ? (store.get(script!) ?? null) : store.delete(script!);
+  if (op === "HGET") return store.get(script!) ?? null;
+  if (op !== "EVAL") throw Error("Unexpected Redis command");
+  if (script!.includes("EXPIRE")) {
+    expires = Number(ttl);
+    signed = proof!;
+    tries = 0;
+    store.set(key!, arg!);
+    return 1;
+  }
+  const value = store.get(key!);
+  if (!value || !expires) return null;
+  if (script!.includes("HINCRBY")) {
+    if (signed !== arg) {
+      if (++tries >= 5) store.delete(key!);
+      return null;
+    }
+    store.delete(key!);
+    return value;
+  }
+  if (script!.includes("remaining")) {
+    signed = arg!;
+    return expires;
+  }
+  if (value === arg) {
+    store.delete(key!);
+    return 1;
+  }
+  return 0;
+}
+
+describe("Thinkova admin verification", () => {
+  beforeEach(async () => {
+    dbManager.memory.clearAll();
+    store.clear();
+    send.mockReset();
+    expires = 0;
+    vi.stubEnv("AUTH_SECRET", "a".repeat(40));
+    vi.stubEnv("DASHBOARD_ORIGIN", origin);
+    vi.stubEnv("UPSTASH_REDIS_REST_URL", "https://redis.example.test");
+    vi.stubEnv("UPSTASH_REDIS_REST_TOKEN", "test");
+    vi.stubEnv("MAIL_SENDER", "admin@thinkova.ai");
+    vi.stubEnv("THINKOVA_MANAGEMENT_EMAIL", "owner@thinkova.ai");
+    vi.stubEnv("AZURE_TENANT_ID", "test");
+    vi.stubEnv("AZURE_CLIENT_ID", "test");
+    vi.stubEnv("AZURE_CLIENT_SECRET", "test");
+    vi.spyOn(graphMailer, "sendEmail").mockImplementation(send);
+    vi.stubGlobal("fetch", async (_: unknown, init: RequestInit) =>
+      Response.json({ result: command(JSON.parse(String(init.body))) }),
+    );
+    await dbManager.commerce.upsertUser({ ...user });
+  });
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+    vi.unstubAllEnvs();
+  });
+  it("issues only a 300 second pending cookie, requires both factors and consumes once", async () => {
+    const r = await start();
+    expect(r.status).toBe(202);
+    const cookie = r.headers.get("set-cookie")!;
+    expect(cookie).toContain("HttpOnly");
+    expect(cookie).toContain("Max-Age=300");
+    expect(expires).toBe(300);
+    expect(cookie).not.toContain("thinkova_session=");
+    expect(send.mock.calls[0]![0]).toMatchObject({ to: email, saveToSentItems: false });
+    expect((await consume("")).status).toBe(401);
+    expect((await consume("thinkova_admin_challenge=" + "0".repeat(64))).status).toBe(401);
+    const responses = await Promise.all([consume(cookie), consume(cookie)]);
+    expect(responses.map((x) => x.status).sort()).toEqual([200, 401]);
+    const token = responses.find((x) => x.ok)!.cookies.get("thinkova_session")!.value;
+    expect((await verifySessionToken(token))?.role).toBe("SUPER_ADMIN");
+  });
+  it("allows only the dedicated development account to sign in without email verification", async () => {
+    const testEmail = "gunvanth-admin@gmail.com";
+    const testPassword = "testing-password";
+    await dbManager.commerce.upsertUser({
+      ...user, id: "admin_test_gunvanth", email: testEmail, username: testEmail,
+      passwordHash: hashPassword(testPassword),
+    });
+    const signIn = (password: string) => login(request({ email: testEmail, password, portal: "admin" }, "", "auth/login"));
+    vi.stubEnv("THINKOVA_ENABLE_TEST_ADMIN", "true");
+    expect((await signIn("wrong")).status).toBe(401);
+    const response = await signIn(testPassword);
+    expect(response.status).toBe(200);
+    const token = response.cookies.get("thinkova_session")!.value;
+    expect((await verifySessionToken(token))?.role).toBe("SUPER_ADMIN");
+    expect(send).not.toHaveBeenCalled();
+    expect((await start()).status).toBe(202);
+    vi.stubEnv("THINKOVA_ENABLE_TEST_ADMIN", "false");
+    expect((await signIn(testPassword)).status).toBe(403);
+    expect(await verifySessionToken(token)).toBeNull();
+    vi.stubEnv("THINKOVA_ENABLE_TEST_ADMIN", "true");
+    vi.stubEnv("NODE_ENV", "production");
+    expect((await signIn(testPassword)).status).toBe(403);
+    expect(await verifySessionToken(token)).toBeNull();
+  });
+  it("allows the development tutor only with a linked approved profile and disables existing sessions outside development", async () => {
+    const testEmail = "gunvanth-tutor@gmail.com";
+    const testId = "tutor_test_gunvanth";
+    const profileId = "profile_test_gunvanth";
+    await dbManager.commerce.upsertUser({ ...user, id: testId, email: testEmail, username: testEmail, role: "TUTOR" });
+    const signIn = (portal = "tutor", candidate = password) => login(request({ email: testEmail, password: candidate, portal }, "", "auth/login"));
+    vi.stubEnv("THINKOVA_ENABLE_TEST_TUTOR", "true");
+    expect((await signIn()).status).toBe(403);
+    await dbRouter.upsert("tutors", { id: profileId, userId: testId, status: "ACTIVE", backgroundVerified: true }, "schools");
+    expect((await signIn("tutor", "wrong")).status).toBe(401);
+    expect((await signIn("admin")).status).toBe(403);
+    const response = await signIn();
+    expect(response.status).toBe(200);
+    const token = response.cookies.get("thinkova_session")!.value;
+    expect(await verifySessionToken(token)).toMatchObject({ userId: testId, role: "TUTOR", tutorProfileId: profileId });
+    vi.stubEnv("THINKOVA_ENABLE_TEST_TUTOR", "false");
+    expect((await signIn()).status).toBe(403);
+    expect(await verifySessionToken(token)).toBeNull();
+    vi.stubEnv("THINKOVA_ENABLE_TEST_TUTOR", "true");
+    vi.stubEnv("NODE_ENV", "production");
+    expect((await signIn()).status).toBe(403);
+    expect(await verifySessionToken(token)).toBeNull();
+  });
+  it("blocks alternate portals and invalid credentials", async () => {
+    for (const portal of [undefined, "tutor", "student"])
+      expect((await login(request({ email, password, portal }))).status).toBe(403);
+    expect((await login(request({ email, password: "wrong", portal: "admin" }))).status).toBe(401);
+    expect(send).not.toHaveBeenCalled();
+  });
+  it("keeps the deadline on resend and rejects expired codes", async () => {
+    const cookie = (await start()).headers.get("set-cookie")!;
+    const resend = () => admin(request({ action: "resend" }, cookie));
+    expect((await resend()).status).toBe(429);
+    for (const k of store.keys()) if (k.startsWith("admin:limit:")) store.delete(k);
+    expires = 130;
+    expect((await (await resend()).json()).expiresIn).toBe(130);
+    expires = 0;
+    expect((await consume(cookie)).status).toBe(401);
+  });
+  it("locks after five wrong attempts", async () => {
+    const cookie = (await start()).headers.get("set-cookie")!;
+    for (let i = 0; i < 5; i++)
+      expect((await consume(cookie, code() === "111111" ? "222222" : "111111")).status).toBe(401);
+    expect((await consume(cookie)).status).toBe(401);
+  });
+  it("fails closed on delivery or Redis errors", async () => {
+    send.mockRejectedValueOnce(new Error("mail failed"));
+    expect((await start()).status).toBe(503);
+    expect([...store.keys()].some((k) => k.startsWith("admin:otp:"))).toBe(false);
+    vi.stubEnv("UPSTASH_REDIS_REST_TOKEN", "");
+    expect((await start()).status).toBe(503);
+  });
+  it("checks account again before granting access", async () => {
+    const cookie = (await start()).headers.get("set-cookie")!;
+    await dbManager.commerce.upsertUser({ ...user, role: "PARENT" });
+    expect((await consume(cookie)).status).toBe(403);
+  });
+  it("routes requests to management and restricts setup to the invited mailbox", async () => {
+    const target = "new@example.test";
+    expect((await admin(request({ action: "request", email: target }))).status).toBe(200);
+    expect(send.mock.calls[0]![0].to).toBe("owner@thinkova.ai");
+    expect((await invite(request({ email: target }))).status).toBe(401);
+    const session = await createSessionToken({
+      userId: user.id,
+      username: "Owner",
+      fullName: "Owner",
+      role: "SUPER_ADMIN",
+      email,
+    });
+    expect(
+      (await invite(request({ email: target }, "thinkova_session=" + session, "admin/admin-invites"))).status,
+    ).toBe(200);
+    const message = send.mock.calls.at(-1)![0];
+    expect(message.to).toBe(target);
+    const token = message.html.match(/invite=([a-f0-9]{64})/)[1];
+    const input = { action: "accept", fullName: "New Admin", password, token };
+    expect((await admin(request({ ...input, email: "other@example.test" }))).status).toBe(403);
+    const pending = await admin(request({ ...input, email: target }));
+    expect(pending.status).toBe(202);
+    expect(await dbManager.commerce.getUserByEmail(target)).toBeNull();
+    const storage = {
+      collection: () => ({
+        findOne: () => dbManager.commerce.getUserByEmail(target),
+        insertOne: (record: typeof user) => dbManager.commerce.upsertUser(record),
+      }),
+    };
+    vi.spyOn(access, "database").mockReturnValue({
+      withDatabase: (work: (db: typeof storage) => Promise<void>) => work(storage),
+    } as unknown as ReturnType<typeof access.database>);
+    const cookie = pending.headers.get("set-cookie")!;
+    const activated = await consume(cookie);
+    expect(activated.status).toBe(200);
+    const created = await dbManager.commerce.getUserByEmail(target);
+    expect(created?.role).toBe("SUPER_ADMIN");
+    expect(verifyPassword(password, created!.passwordHash!)).toBe(true);
+    expect((await consume(cookie)).status).toBe(401);
+    expect((await admin(request({ ...input, email: target }))).status).toBe(403);
+  });
+  it("rejects pending cookies at the dashboard", async () => {
+    const cookie = (await start()).headers.get("set-cookie")!;
+    expect(
+      (await dashboard(new NextRequest(origin + "/api/admin/home", { headers: { cookie } }))).status,
+    ).toBe(401);
+  });
+});

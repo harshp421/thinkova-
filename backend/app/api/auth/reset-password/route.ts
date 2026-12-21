@@ -4,6 +4,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { dbManager } from "@backend/database/client";
 import { notificationDispatcher } from "@backend/notifications/dispatcher";
 import { hashPassword } from "@backend/auth/crypto";
+import { isTestAdmin, isTestTutor } from "@backend/lib/test-admin";
 
 export async function POST(req: NextRequest) {
   try {
@@ -21,7 +22,7 @@ export async function POST(req: NextRequest) {
     }
 
     const user = await dbManager.commerce.getUserByEmail(email);
-    if (!user) {
+    if (!user || isTestAdmin(user) || isTestTutor(user)) {
       return NextResponse.json({ error: "Invalid password reset request." }, { status: 400 });
     }
 

@@ -1,5 +1,6 @@
 "use client";
 import { TutorAccess } from "./TutorAccess";
+import { AdminAccess } from "./AdminAccess";
 
 import { useState, Suspense } from "react";
 import Image from "next/image";
@@ -98,6 +99,7 @@ function LoginForm({ initialRole }: LoginViewProps) {
     ? "admin@thinkova.ai"
     : "priya.sharma@gmail.com";
 
+  if (isAdminRequested) return <AdminAccess redirect={redirectParam} />;
   if (isTutorRequested) return <TutorAccess redirect={redirectParam} />;
   return (
     <div className="relative flex min-h-screen w-full flex-col lg:flex-row bg-[#F8F7F4] text-[#0B0C0F]">

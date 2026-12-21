@@ -1,0 +1,244 @@
+.drawer {
+  position: fixed;
+  inset: 0 0 0 auto;
+  margin: 0;
+  width: min(480px, 100%);
+  height: 100dvh;
+  max-width: 100%;
+  max-height: 100dvh;
+  background: #fff;
+  border: none;
+  padding: 28px;
+  color: #0b0c0f;
+  font-size: 13px;
+  line-height: 1.4;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  overflow-wrap: anywhere;
+}
+.drawer::backdrop {
+  background: #10111477;
+}
+.heading,
+.choice,
+.option,
+.payment,
+.pair,
+.buttons,
+.types,
+.types button,
+.check,
+.good {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.heading {
+  justify-content: space-between;
+  color: var(--muted);
+  margin-bottom: 16px;
+  font-size: 12px;
+}
+.heading button {
+  color: black;
+}
+.drawer h2 {
+  font:
+    500 22px/1.25 var(--font-display),
+    sans-serif;
+  color: #0b0c0f;
+  letter-spacing: -0.02em;
+  margin: 0 0 3px;
+}
+.drawer b {
+  display: block;
+  color: #0b0c0f;
+  font-size: 13px;
+  font-weight: 600;
+}
+.choice,
+.option,
+.payment {
+  border: 1px solid #e5ded4;
+  border-radius: 15px;
+  width: 100%;
+  min-height: 58px;
+  padding: 10px 14px;
+  text-align: left;
+  font-size: 12px;
+  color: var(--muted);
+  margin: 0 0 10px;
+  cursor: pointer;
+}
+.choice {
+  min-height: 62px;
+  padding: 11px 16px;
+  gap: 14px;
+}
+.choice b,
+.payment > b {
+  font-size: 14px;
+}
+.choice > span {
+  width: 36px;
+  height: 36px;
+  display: grid;
+  place-items: center;
+  background: #ffe4d5;
+  border-radius: 10px;
+  color: var(--accent);
+}
+.choice[aria-pressed="true"],
+.payment:has(:checked) {
+  background: #ffe4d5;
+  color: #111;
+  border-color: var(--accent);
+}
+.choice[aria-pressed="true"] > span {
+  background: var(--accent);
+  color: white;
+}
+.option:has(:checked) {
+  border-color: var(--accent);
+}
+.drawer form {
+  margin-top: 16px;
+}
+.drawer strong {
+  color: #ed5c20;
+  font-size: 11px;
+  font-weight: 500;
+}
+.drawer form p {
+  margin: 4px 0 16px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.note,
+.warn,
+.good {
+  background: #f3f1ec;
+  padding: 11px 14px;
+  border-radius: 12px;
+  margin: 12px 0;
+  color: var(--muted);
+  font-size: 12px;
+}
+.note div {
+  color: #111;
+  font-size: 13px;
+  font-weight: 500;
+}
+.note small {
+  margin: 0;
+}
+.warn {
+  background: #ffe4d5;
+  color: #171717;
+}
+.good {
+  background: #e3f5e9;
+  color: #11783f;
+  padding: 8px 14px;
+}
+.drawer label:not(.check, .option, .payment),
+.caption {
+  display: block;
+  min-width: 0;
+  flex: 1;
+  font-size: 12px;
+  font-weight: 500;
+  margin: 14px 0 7px;
+}
+.drawer :is(input:not([type="checkbox"], [type="radio"]), select) {
+  display: block;
+  background: white;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  margin-top: 5px;
+  border: 1px solid #e5ded4;
+  border-radius: 12px;
+  min-height: 40px;
+  font-size: 13px;
+  padding: 8px 13px;
+  font-weight: 400;
+}
+.drawer :is([type="checkbox"], [type="radio"]) {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+.check {
+  margin: 15px 0;
+  gap: 10px;
+}
+.payment span {
+  flex: 1;
+}
+.types {
+  gap: 8px;
+}
+.types button,
+.buttons button {
+  border: 1px solid #e5ded4;
+  padding: 8px 15px;
+  border-radius: 30px;
+  font-size: 12px;
+  font-weight: 500;
+  justify-content: center;
+  gap: 6px;
+}
+.types button[aria-pressed="true"] {
+  background: #0b0c0f;
+  border-color: #0b0c0f;
+  color: white;
+}
+.buttons {
+  justify-content: flex-end;
+  margin: 22px 0 0;
+  gap: 10px;
+}
+.buttons button {
+  min-height: 39px;
+  padding: 8px 19px;
+  font-size: 13px;
+}
+.buttons button:last-child {
+  color: white;
+  background: var(--accent);
+  border-color: var(--accent);
+  font-weight: 600;
+}
+.drawer:has(.choice:first-of-type[aria-pressed="true"]) form {
+  display: flex;
+  flex-direction: column;
+  min-height: calc(100dvh - 407px);
+}
+.drawer:has(.choice:first-of-type[aria-pressed="true"]) .buttons {
+  margin-top: auto;
+  padding-top: 22px;
+}
+.drawer:has(.choice:first-of-type[aria-pressed="true"]) .buttons button {
+  flex: 1;
+}
+.drawer :disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+@media (max-width: 500px) {
+  .drawer {
+    padding: 18px;
+  }
+  .buttons button {
+    padding: 8px 12px;
+  }
+  .pair {
+    flex-wrap: wrap;
+  }
+  .drawer .pair label {
+    min-width: 135px;
+  }
+}

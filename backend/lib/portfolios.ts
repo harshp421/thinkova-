@@ -1,3 +1,4 @@
+import {activeSeat} from "@backend/lib/enrolment-access";
 import { database, DashboardError } from "@backend/admin/access";
 import { NextResponse } from "next/server";
 import { TASK_DEFINITIONS, type BuildSubmissionRecord } from "@shared/data/learning-tasks";
@@ -118,7 +119,7 @@ export async function roster(filter: {
       .collection("enrollments")
       .find(
         {
-          status: "ENROLLED",
+          status: "ENROLLED", ...activeSeat(),
           ...(filter.studentId ? { studentId: filter.studentId } : {}),
           ...(filter.termId ? { id: filter.termId } : {}),
           cohortBatchId: { $in: groups.batches.map((b) => b.id) },

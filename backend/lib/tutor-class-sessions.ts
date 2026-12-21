@@ -1,8 +1,12 @@
+import { availableClassSlot, lockClassSchedule } from "@backend/admin/batch-schedule";
+import { isDashboardOrigin } from "@backend/lib/dashboard-origin";
+import {allowsLive,allowsReplay} from "@backend/lib/enrolment-access";
 import { publications } from "@backend/recordings/library";
 import { writeWorkflow } from "@backend/database/admin-dashboard";
 import { generatedSchool, generatedSchoolIds } from "./school-identity";
 import { enqueueRecording, type RecordingEvent, type StoredRecording } from "@backend/recordings/store";
 import { tutorDashboardDb as dashboard } from "@backend/database/tutor-dashboard";
+import { addDays, indiaSlot, timeLabel } from "@shared/lib/admin-batches";
 import { randomUUID } from "node:crypto";
 import { dbManager } from "@backend/database/client";
 import type { ClientSession, Db, Filter } from "mongodb";
@@ -20,6 +24,7 @@ import type { z } from "zod";
 
 type StoredClass = Omit<TutorClassSession, "startsAt" | "endsAt"> & {
   hostUserId?:string;
+  isSubstitution?:boolean;
   _id: string;
   startsAt: Date;
   endsAt: Date;
@@ -57,7 +62,7 @@ export async function tutorClassRequest(
 ) {
   try {
     const origin = req.headers.get("origin");
-    if (req.method !== "GET" && origin && origin !== new URL(req.url).origin && origin !== process.env.DASHBOARD_ORIGIN) {
+    if (req.method !== "GET" && origin && !isDashboardOrigin(req)) {
       throw new ClassError(403, "Open the tutor dashboard to make this change.");
     }
     const account = await getSessionFromRequest(req);
@@ -109,7 +114,7 @@ async function tutorForAccount(db: Db, account: AuthSessionPayload, session?: Cl
 async function assignedBatch(db: Db, account: AuthSessionPayload, batchId: string, courseId: string, session?: ClientSession) {
   const tutor = await tutorForAccount(db, account, session);
   const batch = await db.collection<CohortBatchEntity>("batches").findOne({ id: batchId, schoolId: { $nin: await generatedSchoolIds(db, session) } }, { session });
-  if (!batch || (tutor && batch.tutorId !== tutor.id)) throw new ClassError(404, "Assigned class scope unavailable.");
+  if (!batch || (tutor && batch.tutorId !== tutor.id && !await dashboard(db).collection("class_sessions").findOne({batchId,courseId,tutorId:tutor.id,isSubstitution:true},{session,projection:{_id:1}}))) throw new ClassError(404, "Assigned class scope unavailable.");
   const assignment = await db.collection("batch_course_assignments").findOne({ batchId, courseId, status: "ACTIVE" }, { session });
   const course = await db.collection<CourseEntity>("courses").findOne({ id: courseId, status: "ACTIVE" }, { session });
   if (!assignment || !course) throw new ClassError(404, "Assigned class scope unavailable.");
@@ -163,8 +168,9 @@ export function listTutorClasses(req: NextRequest) {
     if ((batchId && !classId.safeParse(batchId).success) || (courseId && !classId.safeParse(courseId).success)) {
       throw new ClassError(400, "Invalid class filters.");
     }
+    const substitutes = tutor ? await dashboard(db).collection("class_sessions").find({tutorId:tutor.id,isSubstitution:true},{projection:{batchId:1,courseId:1}}).toArray() : [];
     const batches = await db.collection<CohortBatchEntity>("batches")
-      .find({ schoolId: { $nin: await generatedSchoolIds(db) }, ...(tutor ? { tutorId: tutor.id } : {}), ...(batchId ? { id: batchId } : {}) })
+      .find({ schoolId: { $nin: await generatedSchoolIds(db) }, ...(tutor ? { $or:[{tutorId:tutor.id},{id:{$in:substitutes.map(row=>row.batchId)}}] } : {}), ...(batchId ? { id: batchId } : {}) })
       .project<Pick<CohortBatchEntity, "id" | "batchCode" | "tutorId">>({ id: 1, batchCode: 1, tutorId: 1 })
       .sort({ id: 1 }).limit(200).toArray();
     const byBatch = new Map(batches.map((batch) => [batch.id, batch]));
@@ -182,8 +188,8 @@ export function listTutorClasses(req: NextRequest) {
     });
     const offset = Number(query.get("offset") || 0);
     if (!Number.isSafeInteger(offset) || offset < 0 || offset > 10000) throw new ClassError(400, "Invalid class page.");
-    const scope: Filter<StoredClass>[] = assignments.map((item) => ({
-      batchId: item.batchId, courseId: item.courseId, tutorId: byBatch.get(item.batchId)!.tutorId,
+    const scope: Filter<StoredClass>[] = assignments.filter(item=>!tutor || byBatch.get(item.batchId)?.tutorId===tutor.id || substitutes.some(row=>row.batchId===item.batchId && row.courseId===item.courseId)).map((item) => ({
+      batchId: item.batchId, courseId: item.courseId, ...(tutor ? {tutorId:tutor.id} : {}),
     }));
     const upcoming = query.get("view") === "upcoming";
     const rows = scope.length ? await dashboard(db).collection<StoredClass>("class_sessions").find({
@@ -211,7 +217,10 @@ export function createTutorClass(req: NextRequest) {
     const fields = schedule(parsed.data);
     const id = randomUUID();
     const row = await driver.transaction(() => driver.withDatabase(async (db, session) => {
+      await lockClassSchedule(db,session);
       const batch = await assignedBatch(db, account, batchId, courseId, session);
+      if(!await availableClassSlot(db,batch,{id},batch.tutorId,fields,session))
+        throw new ClassError(409,"The tutor or batch is busy at that time.");
       const now = new Date();
       // Serialize schedule creation against a simultaneous batch transfer.
       const locked = await db.collection("batches").updateOne({ id: batchId, tutorId: batch.tutorId },
@@ -234,7 +243,8 @@ async function getAssignedClass(db: Db, account: AuthSessionPayload, id: string,
   const row = await dashboard(db).collection<StoredClass>("class_sessions").findOne({ _id: id }, { session });
   if (!row) throw new ClassError(404, "Class unavailable.");
   const batch = await assignedBatch(db, account, row.batchId, row.courseId, session);
-  if (batch.tutorId !== row.tutorId) throw new ClassError(404, "Class unavailable after tutor reassignment.");
+  const tutor = await tutorForAccount(db, account, session);
+  if (tutor && tutor.id !== row.tutorId || batch.tutorId !== row.tutorId && !row.isSubstitution) throw new ClassError(404, "Class unavailable after tutor reassignment.");
   return row;
 }
 
@@ -245,6 +255,7 @@ export function updateTutorClass(req: NextRequest, id: string) {
     if (!parsed.success) throw new ClassError(400, "Check the class details and revision.");
     const input = parsed.data;
     const row = await driver.transaction(() => driver.withDatabase(async (db, session) => {
+      await lockClassSchedule(db,session);
       const current = await getAssignedClass(db, account, id, session);
       if (current.revision !== input.expectedRevision) throw new ClassError(409, "This class changed. Refresh and try again.");
       if (input.action === "status" && !stateTransitions[current.status].includes(input.status)) {
@@ -253,11 +264,17 @@ export function updateTutorClass(req: NextRequest, id: string) {
       if (input.action === "edit" && current.status !== "SCHEDULED") {
         throw new ClassError(409, "Only a scheduled class can be edited.");
       }
+      if(input.action==="status" && input.status==="ONGOING" && !meetingLink(current.meetingUrl,process.env.CLASS_MEETING_ALLOWED_HOSTS)) throw new ClassError(409,"Add the meeting link before starting.");
       if(input.action==="status"&&input.status==="ONGOING"&&Date.now()<current.startsAt.getTime()-600000)throw new ClassError(409,"Open this class within ten minutes of its scheduled start.");
       if(input.action==="status" && input.status==="ONGOING" && new Date()>=current.endsAt) throw new ClassError(409,"Reschedule this expired class before starting.");
       const changes = input.action === "edit" ? schedule(input) : { status: input.status,
         ...(input.status==="ONGOING"?{hostUserId:account.userId,hostName:account.fullName||account.username,startedAt:new Date().toISOString()}:
         input.status==="COMPLETED"?{completedAt:new Date().toISOString()}:{}) };
+      if(input.action==="edit"){
+        const batch=await assignedBatch(db,account,current.batchId,current.courseId,session);
+        if(!await availableClassSlot(db,batch,current,current.tutorId,changes,session))
+          throw new ClassError(409,"The tutor or batch is busy at that time.");
+      }
       const updated = await dashboard(db).collection<StoredClass>("class_sessions").findOneAndUpdate(
         { _id: id, revision: input.expectedRevision },
         { $set: { ...changes, updatedAt: new Date() }, $inc: { revision: 1 } },
@@ -297,7 +314,7 @@ export function tutorAttendance(req: NextRequest, id: string) {
     const enrollments = await dbRouter.find<EnrollmentEntity>("enrollments", {
       cohortBatchId: row.batchId, courseId: row.courseId, status: "ENROLLED",
     }, undefined, "commerce");
-    const studentIds = [...new Set(enrollments.map(item => item.studentId))];
+    const studentIds = [...new Set(enrollments.filter(allowsLive).map(item => item.studentId))];
     if (req.method === "PATCH") {
       const body = await readJson(req) as { studentId?: unknown; status?: unknown } | null;
       if (typeof body?.studentId !== "string" || !studentIds.includes(body.studentId)) throw new ClassError(404, "Enrolled student unavailable.");
@@ -332,7 +349,7 @@ export async function studentLiveClasses(req: NextRequest) {
     const account = await getSessionFromRequest(req);
     if (!account) throw new ClassError(401, "Sign in to see your live classes.");
     const origin = req.headers.get("origin");
-    if (req.method === "POST" && origin && origin !== req.nextUrl.origin && origin !== process.env.DASHBOARD_ORIGIN) throw new ClassError(403, "Open the learning dashboard to join.");
+    if (req.method === "POST" && origin && !isDashboardOrigin(req)) throw new ClassError(403, "Open the learning dashboard to join.");
     const body = req.method === "POST" ? await readJson(req) as { studentId?: unknown; classId?: unknown } | null : null;
     const studentId = body?.studentId ?? req.nextUrl.searchParams.get("studentId");
     if (typeof studentId !== "string" || !classId.safeParse(studentId).success) throw new ClassError(400, "Choose a student.");
@@ -344,7 +361,8 @@ export async function studentLiveClasses(req: NextRequest) {
     return await driver.withDatabase(async db => {
       const now = new Date();
       const classes = dashboard(db).collection<StoredClass>("class_sessions");
-      const scope = enrollments.map(item => ({ batchId: item.cohortBatchId, courseId: item.courseId! }));
+      const replayScope=enrollments.filter(allowsReplay).map(item=>({batchId:item.cohortBatchId,courseId:item.courseId!}));
+      const scope = enrollments.filter(allowsLive).map(item => ({ batchId: item.cohortBatchId, courseId: item.courseId! }));
       if (req.method === "GET") {
         const rows = scope.length ? await classes.find({
           $or: scope, status: { $in: ["SCHEDULED", "ONGOING"] }, endsAt: { $gte: now },
@@ -362,7 +380,7 @@ export async function studentLiveClasses(req: NextRequest) {
           }));
           return response({success:true,studentId,isEnrolled:!!scope.length,nextLiveClass:upcomingSchedule[0]??null,upcomingSchedule});
         }
-        const replays=scope.length?await publications(db).find({unpublishedAt:{$exists:false},$or:scope.flatMap(e=>[
+        const replays=replayScope.length?await publications(db).find({unpublishedAt:{$exists:false},$or:replayScope.flatMap(e=>[
           ...(e.batchId?[{courseId:e.courseId,batchId:e.batchId}]:[]),{courseId:e.courseId,batchId:{$exists:false}}
         ])},{projection:{title:1,videoUrl:1,courseTitle:1,weekNumber:1}}).sort({publishedAt:-1}).limit(50).toArray():[];
         return response({ success: true, classes: sessions,replays });
@@ -391,7 +409,7 @@ export async function studentLiveClasses(req: NextRequest) {
 
 async function hasActiveClassAssignment(db: Db, row: StoredClass) {
   const [batch, tutor, course, assignment] = await Promise.all([
-    db.collection("batches").findOne({ id: row.batchId, tutorId: row.tutorId }),
+    db.collection("batches").findOne({ id: row.batchId, ...(row.isSubstitution ? {} : { tutorId: row.tutorId }) }),
     db.collection("tutors").findOne({ id: row.tutorId, status: "ACTIVE" }),
     db.collection("courses").findOne({ id: row.courseId, status: "ACTIVE" }),
     db.collection("batch_course_assignments").findOne({ batchId: row.batchId, courseId: row.courseId, status: "ACTIVE" }),
@@ -400,6 +418,20 @@ async function hasActiveClassAssignment(db: Db, row: StoredClass) {
   if (!batch.schoolId) return true;
   const school = await db.collection("schools").findOne({ id: batch.schoolId });
   return !school || (school.status === "ACTIVE" && !generatedSchool(school));
+}
+
+export async function scheduledClassReminder(batchId:string,courseId:string,day:string) {
+  const driver=dbRouter.getDriverForDomain("schools");
+  if(!supportsClassStorage(driver)) return null;
+  return driver.withDatabase(async db=>{
+    const row=await dashboard(db).collection<StoredClass>("class_sessions").findOne({
+      batchId,courseId,status:{$in:["SCHEDULED","ONGOING"]},startsAt:{$gte:indiaSlot(day),$lt:indiaSlot(addDays(day,1))},
+      endsAt:{$gt:new Date()},
+    },{sort:{startsAt:1}});
+    if(!row||!await hasActiveClassAssignment(db,row)) return null;
+    return {id:row.id,title:row.title,tutorId:row.tutorId,weekNumber:row.weekNumber,
+      time:timeLabel(row.startsAt)+" – "+timeLabel(row.endsAt)+" IST"};
+  });
 }
 
 export async function nextAssignedSession(batchId: string, courseId: string) {

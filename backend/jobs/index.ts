@@ -1,3 +1,5 @@
+import {learnerResume} from './learner-resume';
+import {paymentReconciliation} from "./payment-reconciliation";
 import type { CronEngine } from "../cron/engine";
 import type { JobDefinition } from "../cron/types";
 import { abandonedCartJob } from "./abandoned-cart-job";
@@ -11,6 +13,8 @@ import { classReminderJob } from "./class-reminder-job";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export const allJobs: JobDefinition<any>[] = [
+  learnerResume,
+  paymentReconciliation,
   abandonedCartJob,
   installmentDueJob,
   enrollmentSuccessJob,

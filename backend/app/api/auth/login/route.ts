@@ -1,14 +1,22 @@
 import { authFailure } from "@backend/lib/auth-failure";
+import { isTestAdmin, testAdminEnabled, TEST_ADMIN_ID, TEST_ADMIN_EMAIL, isTestTutor, testTutorEnabled, TEST_TUTOR_ID, TEST_TUTOR_EMAIL, TEST_TUTOR_PROFILE_ID } from "@backend/lib/test-admin";
 import { NextRequest, NextResponse } from "next/server";
 import { dbManager, dbRouter } from "@backend/database/client";
 import { createSessionToken, setSessionCookie } from "@backend/lib/auth-session";
 import { verifyPassword } from "@backend/auth/crypto";
+import { challenge, digest, verificationError } from "@backend/lib/admin-challenge";
 
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
     const identifier = String(body.identifier || body.email || body.phone || "").trim();
     const password = String(body.password || "").trim();
+    if (identifier.toLowerCase() === TEST_ADMIN_EMAIL && !testAdminEnabled()) {
+      return NextResponse.json({ error: "Test administrator is available only in development." }, { status: 403 });
+    }
+    if (identifier.toLowerCase() === TEST_TUTOR_EMAIL && !testTutorEnabled()) {
+      return NextResponse.json({ error: "Test tutor is available only in development." }, { status: 403 });
+    }
 
     if (!identifier) {
       return NextResponse.json({ error: "Please enter your email or mobile number." }, { status: 400 });
@@ -69,12 +77,42 @@ export async function POST(req: NextRequest) {
     }
 
     const portal = body.portal;
+    if (isTestTutor(user) && (!testTutorEnabled() || user.id !== TEST_TUTOR_ID ||
+        user.email !== TEST_TUTOR_EMAIL || user.role !== "TUTOR" || portal !== "tutor")) {
+      return NextResponse.json({ error: "Test tutor is available only in development." }, { status: 403 });
+    }
     if (portal !== undefined && !(
       (portal === "student" && user.role === "PARENT") ||
-      (portal === "tutor" && ["TUTOR", "SUPER_ADMIN"].includes(user.role)) ||
+      (portal === "tutor" && user.role === "TUTOR") ||
       (portal === "admin" && user.role === "SUPER_ADMIN")
     )) {
       return NextResponse.json({ error: "This account does not have access to the selected portal.", code: "PORTAL_MISMATCH" }, { status: 403 });
+    }
+    if (isTestAdmin(user)) {
+      if (!testAdminEnabled() || user.id !== TEST_ADMIN_ID || user.email !== TEST_ADMIN_EMAIL ||
+          user.role !== "SUPER_ADMIN" || portal !== "admin") {
+        return NextResponse.json({error:"Test administrator is available only in development."},{status:403});
+      }
+      if (req.headers.get("content-type")?.split(";")[0] !== "application/json") {
+        return NextResponse.json({error:"Use the admin login page."},{status:403});
+      }
+      const token = await createSessionToken({
+        userId: user.id, email: user.email, username: user.username,
+        fullName: user.fullName || "Test Admin", role: "SUPER_ADMIN",
+      }, req.headers.get("user-agent"));
+      const response = NextResponse.json({ success: true, redirectTo: "/admin" }, {
+        headers: { "Cache-Control": "no-store" },
+      });
+      setSessionCookie(response, token);
+      return response;
+    }
+    if (user.role === "SUPER_ADMIN") {
+      if (portal !== "admin" || !user.email || req.headers.get("content-type")?.split(";")[0] !== "application/json") {
+        return NextResponse.json({error:"Use the admin login page for email verification."},{status:403});
+      }
+      try {
+        return await challenge({kind:"login",email:user.email,id:user.id,credential:digest(user.passwordHash)},req);
+      } catch (error) { return verificationError(error); }
     }
     let tutorProfileId: string | undefined;
     if (user.role === "TUTOR") {
@@ -82,6 +120,7 @@ export async function POST(req: NextRequest) {
         userId: user.id, status: "ACTIVE", backgroundVerified: true,
       }, { limit: 1 }, "schools");
       tutorProfileId = active?.id;
+      if (isTestTutor(user) && tutorProfileId !== TEST_TUTOR_PROFILE_ID) tutorProfileId = undefined;
       if (!tutorProfileId) {
         return NextResponse.json({ error: "Your tutor profile needs administrator approval before sign-in.", code: "TUTOR_INACTIVE" }, { status: 403 });
       }
@@ -90,8 +129,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "No dashboard is assigned to this account." }, { status: 403 });
     }
     const students = user.role === "PARENT" ? await dbManager.commerce.getStudentsByParentId(user.id) : [];
-    const redirectTo = user.role === "SUPER_ADMIN" && portal !== "tutor" ? "/admin/schools"
-      : user.role !== "PARENT" ? "/tutor" : students.length ? "/who-is-learning" : "/tell-us-child";
+    const redirectTo = user.role !== "PARENT" ? "/tutor" : students.length ? "/who-is-learning" : "/tell-us-child";
 
     const token = await createSessionToken({
       userId: user.id,

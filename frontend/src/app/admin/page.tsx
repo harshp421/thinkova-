@@ -1,5 +1,5 @@
-import { redirect } from "next/navigation";
+import { AdminDashboard } from "./AdminDashboard";
 
 export default function AdminPage() {
-  redirect("/admin/schools");
+  return <AdminDashboard />;
 }

@@ -1,3 +1,4 @@
+import {allowsReplay} from "@backend/lib/enrolment-access";
 import { mediaPlaylist, trackBlob } from "@backend/recordings/adaptive";
 import { NextRequest, NextResponse } from "next/server";
 import { dbManager } from "@backend/database/client";
@@ -71,7 +72,7 @@ async function handlePlayback(req: NextRequest, { params }: { params: Promise<{ 
       for (const student of scopedStudents) {
         const enrollments = await dbManager.commerce.getEnrollmentsByStudentId(student.id);
         for (const enrollment of enrollments) {
-          if (enrollment.status !== "ENROLLED" || enrollment.courseId !== upload.courseId) continue;
+          if (!allowsReplay(enrollment) || enrollment.status !== "ENROLLED" || enrollment.courseId !== upload.courseId) continue;
           if (upload.batchId && upload.batchId !== enrollment.cohortBatchId) continue;
           if (
             publication?.videoUrl === videoUploadUrl(uploadId) &&

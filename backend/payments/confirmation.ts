@@ -1,6 +1,8 @@
 import { dbManager, dbRouter } from "@backend/database/client";
 import type { OrderEntity } from "@backend/database/types";
 import { cashfreeClient } from "./cashfree";
+import { recordCashfreeAttempt } from "./attempts";
+import { createHash } from "node:crypto";
 
 export async function confirmCashfreePayment(input: {
   orderId: string;
@@ -13,6 +15,13 @@ export async function confirmCashfreePayment(input: {
     const current = await dbManager.commerce.getOrderById(input.orderId);
     if (!current || current.amountInPaise !== input.amountInPaise)
       throw Error("Payment does not match order.");
+    const lock = createHash("sha256").update("CASHFREE:"+input.paymentId).digest("hex");
+    await dbRouter.upsert("payment_reference_locks",{id:lock,revision:crypto.randomUUID()},"commerce");
+    const duplicates = await dbRouter.find<{orderId:string}>("payments", {
+      gateway: "CASHFREE", gatewayPaymentId: input.paymentId,
+    }, undefined, "commerce");
+    if (duplicates.some(payment => payment.orderId !== input.orderId))
+      throw Error("Cashfree payment reference belongs to another order.");
     if (current.status !== "PAID") await dbManager.commerce.confirmOrderAndEnrollment(input);
   });
 }
@@ -34,6 +43,7 @@ export async function reconcileCashfreeOrder(order: OrderEntity) {
 
 async function checkGatewayPayments(order: OrderEntity): Promise<OrderEntity["status"]> {
   const payments = await cashfreeClient.getPayments(order.id);
+  for (const attempt of payments) await recordCashfreeAttempt(order, attempt);
   const payment = payments.find(
     (item) =>
       item.order_id === order.id &&

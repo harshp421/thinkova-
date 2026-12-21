@@ -66,6 +66,7 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "Order unavailable" }, { status: 404 });
     }
 
+    if(process.env.THINKOVA_OWNER_USER_ID?.trim()&&session.userId!==process.env.THINKOVA_OWNER_USER_ID.trim())return NextResponse.json({error:"Owner approval required."},{status:403})
     if (!isAdmin) return NextResponse.json({ error: "ThinkOva must review and approve refunds. Contact support to request one." }, { status: 403 });
 
     if (order.status !== "PAID") {
@@ -127,6 +128,8 @@ export async function POST(request: Request) {
     // Atomically guard against concurrent double-refunds before calling Cashfree
     const claimed = await dbRouter.commerceTransaction(async () => {
       await dbRouter.update("enrollments", enrollment.id, { refundClaimId: refundId }, "commerce");
+      const pending=await dbRouter.find<{id:string;status:string}>("learner_refund_requests",{paymentId:payment.id,status:"PENDING_APPROVAL"},undefined,"commerce");
+      if(pending.length)return {conflict:pending[0]!};
       const existingRefunds = await dbManager.commerce.getRefundsByEnrollmentId(enrollment.id);
       const activeRefund = existingRefunds.find(
         (r) => r.paymentId === payment.id && r.status !== "FAILED"

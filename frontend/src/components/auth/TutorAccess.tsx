@@ -40,6 +40,7 @@ export function TutorAccess({ invite = false, redirect }: { invite?: boolean; re
     if (busy) return;
     setError("");
     if (invite && step === 1) {
+      if (!/^[A-Za-z0-9_-]{43}$/.test(code)) return setError("Enter the invitation code supplied by management.");
       if (password !== password.trim()) return setError("Remove spaces at the start or end of the password.");
       setStep(2);
       return;

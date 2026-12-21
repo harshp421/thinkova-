@@ -38,6 +38,7 @@ export class NotificationDispatcher {
    * Dispatches an email and stores it in the outbox ledger
    */
   public async sendEmail(payload: {
+    pdf?: { filename: string; content: Buffer };
     to: string;
     subject: string;
     html: string;
@@ -60,6 +61,7 @@ export class NotificationDispatcher {
     if (useGraph) {
       try {
         const info = await graphMailer.sendEmail({
+          pdf: payload.pdf,
           to: payload.to,
           subject: payload.subject,
           html: payload.html,
@@ -94,6 +96,7 @@ export class NotificationDispatcher {
       // 2. SMTP Transport (Zoho / Custom SMTP client)
       try {
         const info = await smtpMailer.sendMail({
+          pdf: payload.pdf,
           to: payload.to,
           subject: payload.subject,
           html: payload.html,
@@ -129,6 +132,7 @@ export class NotificationDispatcher {
             subject: payload.subject,
             html: payload.html,
             text: payload.text,
+            attachments: payload.pdf ? [{ filename: payload.pdf.filename, content: payload.pdf.content.toString("base64") }] : undefined,
           }),
         });
 

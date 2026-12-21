@@ -16,6 +16,7 @@
     "verify": "npm run lint && npm run typecheck && npm run test && npm run build",
     "dev:frontend": "npm run dev --workspace @thinkova/frontend",
     "dev:backend": "npm run dev --workspace @thinkova/backend",
+    "seed:dev-accounts": "node scripts/provision-dev-accounts.mjs",
     "build:backend": "npm run build --workspace @thinkova/backend",
     "start:backend": "npm run start --workspace @thinkova/backend",
     "build:frontend": "npm run build --workspace @thinkova/frontend",

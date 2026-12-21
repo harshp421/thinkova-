@@ -4,6 +4,7 @@ import { z } from "zod";
 import { dbRouter } from "@backend/database/client";
 import type { MongoDatabaseDriver } from "@backend/database/drivers/mongo-driver";
 import { getSessionFromRequest } from "@backend/lib/auth-session";
+import { isDashboardOrigin } from "@backend/lib/dashboard-origin";
 
 export class DashboardError extends Error {
   constructor(public status: number, message: string) { super(message); }
@@ -52,14 +53,19 @@ export async function dashboardRequest(req: NextRequest, role: "SUPER_ADMIN" | "
     if (!session || session.role !== role) throw new DashboardError(session ? 403 : 401, "Access denied.");
     if (req.method !== "GET") {
       const origin = req.headers.get("origin");
-      if (origin && origin !== req.nextUrl.origin && origin !== process.env.DASHBOARD_ORIGIN) {
+      if (origin && !isDashboardOrigin(req)) {
         throw new DashboardError(403, "Origin denied.");
       }
       if (!origin && !req.headers.get("authorization")?.startsWith("Bearer ")) {
         throw new DashboardError(403, "Origin required.");
       }
     }
-    return respond(await action(session.userId), { headers });
+    const result = await action(session.userId);
+    if (result instanceof NextResponse) {
+      result.headers.set("Cache-Control", headers["Cache-Control"]);
+      return result;
+    }
+    return respond(result, { headers });
   } catch (error) {
     if (error instanceof z.ZodError) {
       if (schoolRegistration) {

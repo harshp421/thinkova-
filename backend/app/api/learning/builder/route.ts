@@ -1,3 +1,5 @@
+import {paused} from "@backend/lib/enrolment-access";
+import { isDashboardOrigin } from "@backend/lib/dashboard-origin";
 import { NextRequest, NextResponse } from "next/server";
 import { getSessionFromRequest } from "@backend/lib/auth-session";
 import { dbManager } from "@backend/database/client";
@@ -31,7 +33,7 @@ async function handle(req: NextRequest) {
         if (!(await dbManager.commerce.getStudentsByParentId(actor.userId)).some((s) => s.id === child))
           return json({}, 403);
         const enrollment = (await dbManager.commerce.getEnrollmentsByStudentId(child)).find(
-          (e) => e.courseId === course && e.status === "ENROLLED",
+          (e) => e.courseId === course && e.status === "ENROLLED" && !paused(e),
         );
         if (!enrollment) return json({}, 403);
         row = await published(db).findOne({ _id: course });
@@ -40,10 +42,7 @@ async function handle(req: NextRequest) {
       }
       if (!row) return json({}, 404);
       if (upload && actor.role === "PARENT") {
-        if (
-          req.headers.get("origin") !== req.nextUrl.origin &&
-          (!req.headers.get("origin") || req.headers.get("origin") !== process.env.DASHBOARD_ORIGIN)
-        )
+        if (!isDashboardOrigin(req))
           return json({}, 403);
         const { index, lesson, answers } = (await readBody(req)) as {
           index: number;
@@ -93,9 +92,7 @@ async function handle(req: NextRequest) {
           actor.role !== "TUTOR" ||
           row.status === "Pending" ||
           !req.body ||
-          !req.headers.get("origin") ||
-          (req.headers.get("origin") !== req.nextUrl.origin &&
-            req.headers.get("origin") !== process.env.DASHBOARD_ORIGIN)
+          !isDashboardOrigin(req)
         )
           return json({}, 403);
         const name = (q.get("name") || "").slice(0, 140);

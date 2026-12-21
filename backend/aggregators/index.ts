@@ -1,3 +1,6 @@
+import { scheduledClassReminder } from "../lib/tutor-class-sessions";
+import { indiaDay } from "@shared/lib/admin-learners";
+import { allowsLive } from "../lib/enrolment-access";
 import type { PreAggregatorResult } from "../cron/types";
 import type {
   AbandonedCartRecord,
@@ -281,6 +284,7 @@ export const preAggregators: PreAggregatorCollection = {
 
     for (const learner of activeLearners) {
       const { enrollment, student, user, progress } = learner;
+      if (!allowsLive(enrollment)) continue;
 
       // 1. Resolve student's batch schedule
       const batch = enrollment.cohortBatchId
@@ -303,31 +307,36 @@ export const preAggregators: PreAggregatorCollection = {
             (student.fullName && student.fullName.toLowerCase().includes(filter))
           );
 
-      if (!isDayMatch && batch) {
+      if (!isDayMatch && batch && !batch.scheduleManaged) {
         continue;
       }
 
       // 3. Resolve student's course and curriculum level in progress
       const courseId = enrollment.courseId || "robotics-starter";
       const course = await dbManager.schools.getCourseById(courseId);
-      const currentLevel = progress?.currentWeek || enrollment.currentLevel || 1;
+      const scheduled = batch?.scheduleManaged ?
+        await scheduledClassReminder(batch.id, courseId, /^\d{4}-\d{2}-\d{2}$/.test(filter||"")?filter!:indiaDay(now)) : null;
+      if(batch?.scheduleManaged&&!scheduled) continue;
+      const currentLevel = scheduled?.weekNumber || progress?.currentWeek || enrollment.currentLevel || 1;
 
       const planItem = course?.weeklyPlan?.find((w) => w.week === currentLevel);
-      const className = planItem?.title
+      const className = scheduled?.title || (planItem?.title
         ? `Level ${currentLevel}: ${planItem.title}`
-        : `${course?.title || "STEM & Robotics Program"} - Level ${currentLevel}: Hands-on Lab`;
+        : `${course?.title || "STEM & Robotics Program"} - Level ${currentLevel}: Hands-on Lab`);
 
-      const tutor = batch ? await dbManager.schools.getTutor(batch.tutorId) : null;
-      const classTime = batch?.startTime && batch?.endTime
+      const tutor = batch ? await dbManager.schools.getTutor(scheduled?.tutorId || batch.tutorId) : null;
+      const classTime = scheduled ? scheduled.time : batch?.startTime && batch?.endTime
         ? `${batch.startTime} – ${batch.endTime} IST`
         : "5:00 PM – 6:30 PM IST";
 
       const prepItem = planItem?.subtitle || "Bring your project kit and charged laptop";
-      const joinUrl = `${siteUrl}/learning/lab-session?studentId=${student.id}&courseId=${courseId}&level=${currentLevel}`;
+      const joinUrl = scheduled
+        ? `${siteUrl}/learning/${encodeURIComponent(student.id)}/live`
+        : `${siteUrl}/learning/lab-session?studentId=${student.id}&courseId=${courseId}&level=${currentLevel}`;
 
       records.push({
         studentId: student.id,
-        sessionId: `session_${enrollment.cohortBatchId || "batch"}_lvl_${currentLevel}`,
+        sessionId: scheduled?.id || `session_${enrollment.cohortBatchId || "batch"}_lvl_${currentLevel}`,
         parentPhone: user.phone!,
         parentName: user.fullName || user.username || "Parent",
         parentEmail: user.email,

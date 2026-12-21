@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
+import { isDashboardOrigin } from "@backend/lib/dashboard-origin";
 
 const ALLOWED_HEADERS = ["authorization", "content-type", "range", "x-chunk-sha256"];
 const EXPOSED_HEADERS = ["Retry-After", "X-RateLimit-Limit", "X-RateLimit-Remaining", "X-RateLimit-Reset", "Content-Range", "Accept-Ranges"];
@@ -34,7 +35,7 @@ export function checkVideoApiCors(req: NextRequest): { origin?: string; response
   if (!tutorVideos && !learningVideos) return {};
 
   const origin = req.headers.get("Origin") || undefined;
-  if (origin && origin !== req.nextUrl.origin && origin !== process.env.DASHBOARD_ORIGIN && !configuredOrigins().includes(origin)) {
+  if (origin && !isDashboardOrigin(req) && !configuredOrigins().includes(origin)) {
     return { response: NextResponse.json({ error: "Origin is not allowed for video APIs." }, { status: 403, headers: { "Cache-Control": "no-store", Vary: "Origin" } }) };
   }
   if (req.method !== "OPTIONS") return { origin };

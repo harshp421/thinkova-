@@ -1,3 +1,4 @@
+import {activeSeat} from "@backend/lib/enrolment-access";
 import { createHash } from "node:crypto";
 import { reconcileCashfreeOrder } from "@backend/payments/confirmation";
 import { registrationResponse } from "@backend/lib/registration-response";
@@ -172,6 +173,8 @@ export async function POST(request: Request) {
       {
         schoolId: school.id,
         gradeLevels: grade,
+        parentVisible: { $ne: false },
+        $or: [{scheduleManaged:{$ne:true}},{endsAt:{$gt:new Date()}}],
         status: { $in: ["UPCOMING", "RUNNING"] },
       },
       { sort: { startDate: "asc", id: "asc" } },
@@ -262,7 +265,7 @@ export async function POST(request: Request) {
             enrollment.schoolUid === schoolUid && eligible.has(enrollment.cohortBatchId) } : { kind: "pending" as const };
         }
         for (const batch of eligibleBatches) {
-          const seats = { cohortBatchId: batch.id, status: { $in: ["ENROLLED", "PENDING_PAYMENT"] } };
+          const seats = { ...activeSeat(), cohortBatchId: batch.id, status: { $in: ["ENROLLED", "PENDING_PAYMENT"] } };
           if ((await dbRouter.count("enrollments", seats, "commerce")) >= batch.maxCapacity) continue;
           await dbRouter.upsert("seat_reservation_locks", { id: batch.id, orderId }, "commerce");
           await dbManager.commerce.upsertStudent(enrolledStudent);

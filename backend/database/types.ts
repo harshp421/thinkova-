@@ -50,6 +50,8 @@ export interface TutorEntity {
 }
 
 export interface CohortBatchEntity {
+  scheduleManaged?: boolean;
+  parentVisible?: boolean;
   id: string;
   schoolId: string;
   tutorId: string;
@@ -63,7 +65,7 @@ export interface CohortBatchEntity {
   startDate: Date;
   level5Date: Date;
   demoDayDate: Date;
-  status: "UPCOMING" | "RUNNING" | "COMPLETED";
+  status: "DRAFT" | "UPCOMING" | "RUNNING" | "COMPLETED";
   createdAt: Date;
 }
 
@@ -232,6 +234,8 @@ export interface StudentEntity {
 }
 
 export interface EnrollmentEntity {
+  accessSource?: "PILOT_GRANT" | "ADMIN_ASSIGNMENT";
+  pause?: import("@shared/lib/admin-learners").Pause;
   id: string;
   studentId: string;
   cohortBatchId: string;
@@ -269,13 +273,16 @@ export interface PaymentEntity {
   gateway: "RAZORPAY" | "CASHFREE";
   gatewayOrderId: string;
   gatewayPaymentId: string;
-  paymentMethod: "UPI" | "CARD" | "NETBANKING";
+  paymentMethod: "UPI" | "CARD" | "NETBANKING" | "UNKNOWN";
   amountInPaise: number;
   status: "SUCCESS" | "FAILED" | "REFUNDED";
   paidAt: Date;
 }
 
 export interface RefundEntity {
+  removeAccess?: boolean;
+  approvedBy?:string;
+  requestId?:string;
   id: string;
   paymentId: string;
   enrollmentId: string;

@@ -4,6 +4,17 @@
  */
 export async function register() {
   if (process.env.NEXT_RUNTIME === "nodejs") {
+    if (process.env.NODE_ENV === "development") {
+      const { provisionDevAccounts } = await import("./lib/provision-dev-accounts.mjs");
+      try {
+        const accounts = await provisionDevAccounts();
+        if (accounts.length) console.info("[Development accounts] Ready:", accounts.join(", "));
+      } catch (error) {
+        // Do not prevent unrelated local development when MongoDB has not been configured yet.
+        console.warn("[Development accounts] Provisioning unavailable. Check the development database configuration and restart.",
+          error instanceof Error ? error.name : "UnknownError");
+      }
+    }
     if (process.env.ENABLE_RECORDING_WORKER !== "false") {
       const { startRecordingWorker } = await import("./recordings/source-worker");
       startRecordingWorker();

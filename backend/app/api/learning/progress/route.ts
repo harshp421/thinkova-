@@ -1,3 +1,4 @@
+import {paused} from "@backend/lib/enrolment-access";
 import { requireStudentAccess } from "@backend/lib/student-access";
 import { NextRequest, NextResponse } from "next/server";
 import { dbManager } from "@backend/database/client";
@@ -24,7 +25,7 @@ export async function GET(req: NextRequest) {
     const activeEnrollments = (enrollments || []).filter(
       (e) => e.status === "ENROLLED" || e.status === "PENDING_PAYMENT"
     );
-    const isEnrolled = activeEnrollments.some((e) => e.status === "ENROLLED");
+    const isEnrolled = activeEnrollments.some(e=>e.status==="ENROLLED"&&e.courseId===courseId&&!paused(e));
 
     const studentName = student?.fullName || "Learner";
     const completedLevels = progress
@@ -60,11 +61,13 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Missing required studentId parameter." }, { status: 400 });
     }
 
-    const currentProgress = await dbManager.commerce.getCourseProgressByStudent(studentId);
+    const currentProgress = await dbManager.commerce.getCourseProgressByStudent(studentId,typeof body.courseId==="string"?body.courseId:undefined);
     if (!currentProgress) {
       return NextResponse.json({ error: "No active progress found for this student." }, { status: 404 });
     }
 
+    const terms = await dbManager.commerce.getEnrollmentsByStudentId(studentId);
+    if(!terms.some(e=>e.id===currentProgress.enrollmentId && e.status==="ENROLLED" && !paused(e)))return NextResponse.json({error:"Course unavailable."},{status:403});
     // Toggle milestone or mark completed
     const updatedMilestones = currentProgress.milestones.map((m) => {
       if (m.id === milestoneId) {

@@ -1,0 +1,57 @@
+import type { Entry } from "./admin-learners";
+export type PaymentRow = Entry & {
+  studentId: string;
+  name: string;
+  parentId: string;
+  parent: string;
+  grade?: number;
+  key: string;
+  attempts?: Attempt[];
+  availableChannels?: string[];
+};
+export type Attempt = {
+  id: string;
+  reference: string;
+  status: string;
+  method?: string;
+  date?: string;
+  reason?: string;
+  code?: string;
+};
+export type RefundRow = {
+  id: string;
+  studentId: string;
+  name: string;
+  parent: string;
+  course: string;
+  amount: number;
+  paid: number;
+  method?: string;
+  reference?: string;
+  requested?: string;
+  paidDate?: string;
+  reason: string;
+  status: string;
+  decision: string;
+  actor?: string;
+  reviewedBy?: string;
+  note?: string;
+  canReview: boolean;
+  paymentId: string;
+};
+export type PaymentDirectory = {
+  rows: PaymentRow[];
+  refunds: RefundRow[];
+  collected: number;
+  refunded: number;
+  pending: number;
+  pendingLearners: number;
+  failed: number;
+  awaiting: number;
+  unlinked: number;
+  checkedAt: string;
+  gatewayConfigured: boolean;
+};
+export const pendingPayment = (row: Entry) => ["Pending", "Due"].includes(row.status);
+export const failedPayment = (row: Entry) => ["Failed", "Expired"].includes(row.status);
+export const paidPayment = (row: Entry) => ["Paid", "Refunded", "Part refunded"].includes(row.status);

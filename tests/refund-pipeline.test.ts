@@ -490,7 +490,7 @@ describe("End-to-End Payment + Cashfree Refund Pipeline, Dispatcher & DB Load", 
   });
 
   it("5. Blocks enrollment_deliveries and refund_deliveries when payment/enrollment is unregistered or Cashfree throws", async () => {
-    // A. Gateway failure leaves an audit record but releases the seat.
+    // A. A 502 on creation and reconciliation leaves the reservation pending until the gateway confirms closure.
     vi.stubGlobal(
       "fetch",
       vi.fn().mockResolvedValue(new Response("Cashfree Gateway Error", { status: 502 }))
@@ -520,9 +520,12 @@ describe("End-to-End Payment + Cashfree Refund Pipeline, Dispatcher & DB Load", 
     expect(failedOrderRes.status).toBe(500);
 
     expect((await dbRouter.find("enrollments", undefined, undefined, "commerce")).length).toBe(beforeEnrollments + 1);
-    expect(await dbRouter.find("enrollments", { status: "DROPPED" }, undefined, "commerce")).toHaveLength(1);
+    const reservations = await dbRouter.find<{id:string; enrollmentId:string; status:string}>("orders", {userId:"usr_throw_guard"}, undefined, "commerce");
+    expect(reservations).toHaveLength(1);
+    expect(await dbRouter.get("enrollments",reservations[0]!.enrollmentId,"commerce")).toMatchObject({status:"PENDING_PAYMENT"});
     expect((await dbRouter.find("orders", undefined, undefined, "commerce")).length).toBe(beforeOrders + 1);
-    expect(await dbRouter.find("orders", { status: "FAILED" }, undefined, "commerce")).toHaveLength(1);
+    expect(reservations[0]?.status).toBe("AWAITING_PAYMENT");
+    expect(await dbRouter.find("payments",{orderId:reservations[0]!.id},undefined,"commerce")).toHaveLength(0);
 
     // B. Unregistered (PENDING_PAYMENT) / REFUNDED enrollment & missing payment -> 0 enrollment_deliveries written
     // Mark seeded ord_paid_202 as already sent so we isolate only our invalid records

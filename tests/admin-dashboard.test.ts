@@ -28,6 +28,7 @@ import { GET as own, POST as submit } from "../backend/app/api/tutor/requests/ro
 import { dbRouter } from "../backend/database/client";
 import { MongoDatabaseDriver } from "../backend/database/drivers/mongo-driver";
 import { createTestSession } from "./fixtures";
+import { GET as adminHome } from "../backend/app/api/admin/home/route";
 
 function request(token: string, method = "GET", body?: object, query = "") {
   return new NextRequest("https://example.test/api/admin/dashboard" + query, { method,
@@ -78,7 +79,7 @@ it.skipIf(!uri)("onboards a tutor, reviews requests once and reconciles payments
     expect((await write("schools", { ...registration, city: "Delhi" })).status).toBe(409);
     expect((await write("schools", { ...registration, labCapacity: 22 })).status).toBe(409);
     expect((await write("schools", { ...registration, registrationKey: "x".repeat(101) })).status).toBe(400);
-    await driver.upsert("payments", { id: "p2", amountInPaise: 900, status: "SUCCESS" });
+    await driver.upsert("payments", { id: "p2", amountInPaise: 900, status: "SUCCESS", paidAt: new Date() });
     await driver.upsert("refunds", { id: "r2", amountInPaise: 500, status: "PROCESSING" });
     const finance = await read("finance");
     expect(finance.netCollectedPaise).toBe(40900);
@@ -123,6 +124,13 @@ it.skipIf(!uri)("onboards a tutor, reviews requests once and reconciles payments
       await db.collection("students").insertOne({ id: "child", parentUserId: "family", fullName: "Learner" });
       await db.collection("enrollments").insertOne({ id: "e1", cohortBatchId: batch.id, courseId: "rover", status: "ENROLLED", studentId: "child" });
     });
+    expect((await adminHome(request(tutor))).status).toBe(403);
+    const home = await adminHome(request(admin));
+    expect(home.status).toBe(200);
+    expect(await home.json()).toMatchObject({ active: 1, revenue: 900, alerts: { refundsDue: 1 },
+      enrollments: [{ name: "Learner", course: "Rover", batch: "B1" }] });
+    expect(await (await adminHome(request(admin,"GET",undefined,"?q=learner"))).json())
+      .toEqual({ results: [{ id: "child", label: "Learner", module: "students" }] });
     const overview = await batches(request(tutor,"GET",undefined,"?view=overview"));
     expect(overview.status).toBe(200);
     const data = await overview.json();
@@ -471,7 +479,8 @@ it.skipIf(!uri)("restricts tutor provisioning to verified one-time management in
     expect((await enter("tutor")).status).toBe(403);
     await commerce.update("users", "registrar", { passwordHash: hashPassword(payload.password) });
     const adminLogin = await signIn(request("", "POST", { identifier: "registrar@example.test", password: payload.password }));
-    expect((await adminLogin.json()).redirectTo).toBe("/admin/schools");
+    expect(adminLogin.status).toBe(403);
+    expect(adminLogin.headers.get("set-cookie")).toBeNull();
     const approve = (token: string) => PATCH(request(token, "PATCH", { id: profile?.id, expectedStatus: "INACTIVE",
       status: "ACTIVE", backgroundVerified: true }), context("tutors"));
     expect((await approve(await login("family", "PARENT"))).status).toBe(403);

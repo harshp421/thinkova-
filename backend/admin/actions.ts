@@ -1,3 +1,4 @@
+import { lockClassSchedule } from "./batch-schedule";
 import {queue,decide} from "./builder";
 import { adminDashboardDb, writeWorkflow } from "@backend/database/admin-dashboard";
 import { generatedSchoolIds, visibleSchool } from "@backend/lib/school-identity";
@@ -170,6 +171,7 @@ export async function updateResource(name: string, actor: string, body: unknown)
     return change(actor, "ASSIGNMENT_" + input.status, async (db, session) => {
       const group = await db.collection("batches").findOne({ id: input.batchId }, { session });
       if (!group) throw new DashboardError(404, "Batch unavailable.");
+      if (group.scheduleManaged) throw new DashboardError(409, "Manage this course link through Batches and schedule.");
       if (input.status === "ACTIVE") {
         if ((await generatedSchoolIds(db, session)).includes(group.schoolId)) {
           throw new DashboardError(409, "Select a verified school batch.");
@@ -197,9 +199,10 @@ export async function updateResource(name: string, actor: string, body: unknown)
   if (name === "batches") {
     const input = z.object({ id, tutorId: id, expectedTutorId: id }).strict().parse(body);
     return change(actor, "BATCH_REASSIGNED", async (db, session) => {
+      await lockClassSchedule(db,session);
       await requireTutor(db, session, input.tutorId);
       const result = await db.collection("batches").updateOne({ id: input.id, tutorId: input.expectedTutorId,
-        schoolId: { $nin: await generatedSchoolIds(db, session) }, status: { $ne: "COMPLETED" } }, { $set: { tutorId: input.tutorId } }, { session });
+        schoolId: { $nin: await generatedSchoolIds(db, session) }, scheduleManaged:{$ne:true}, status: { $ne: "COMPLETED" } }, { $set: { tutorId: input.tutorId } }, { session });
       if (!result.matchedCount) throw new DashboardError(409, "Batch changed or unavailable.");
       const classes = tutorDashboardDb(db).collection("class_sessions");
       const scope = { batchId: input.id, tutorId: input.expectedTutorId };
@@ -231,6 +234,12 @@ export async function updateResource(name: string, actor: string, body: unknown)
       ? { status: input.status, backgroundVerified: input.backgroundVerified }
       : { status: input.status };
     return change(actor, name.toUpperCase() + "_" + input.status, async (db, session) => {
+      if(name==="tutors" && input.status==="INACTIVE"){
+        await lockClassSchedule(db,session);
+        const assigned=await db.collection("batches").findOne({tutorId:input.id,status:{$in:["UPCOMING","RUNNING"]}},{session});
+        const upcoming=await tutorDashboardDb(db).collection("class_sessions").findOne({tutorId:input.id,status:{$in:["SCHEDULED","ONGOING"]},endsAt:{$gt:new Date()}},{session});
+        if(assigned||upcoming)throw new DashboardError(409,"Reassign the tutor's batches and classes before deactivation.");
+      }
       const result = await db.collection(name).updateOne({
         id: target, ...(name === "schools" ? visibleSchool : {}), ...(expected ? { status: expected } : {}),
       }, { $set: fields }, { session });

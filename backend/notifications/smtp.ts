@@ -130,6 +130,7 @@ export class SmtpMailer {
    * Dispatches an email through SMTP
    */
   public async sendMail(options: {
+    pdf?: { filename: string; content: Buffer };
     to: string;
     subject: string;
     html: string;
@@ -147,6 +148,7 @@ export class SmtpMailer {
       from: options.from || cfg.from,
       to: options.to,
       subject: options.subject,
+      attachments: options.pdf ? [options.pdf] : undefined,
       html: options.html,
       text: options.text || options.html.replace(/<[^>]+>/g, " ").trim(),
       replyTo: options.replyTo || cfg.replyTo,

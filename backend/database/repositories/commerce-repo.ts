@@ -96,7 +96,7 @@ export interface ICommerceRepository {
   upsertPayment(payment: PaymentEntity): Promise<void>;
   updateOrderStatus(orderId: string, status: OrderEntity["status"], failureReason?: string): Promise<void>;
   updateEnrollmentStatus(enrollmentId: string, status: EnrollmentEntity["status"]): Promise<void>;
-  getCourseProgressByStudent(studentId: string, courseId?: string): Promise<CourseProgressEntity | null>;
+  getCourseProgressByStudent(studentId: string, courseId?: string, enrollmentId?: string): Promise<CourseProgressEntity | null>;
   upsertCourseProgress(progress: Partial<CourseProgressEntity>): Promise<CourseProgressEntity>;
   getLearningAnalysis(studentId: string): Promise<LearningStateAnalysisEntity | null>;
   saveLearningAnalysis(analysis: Partial<LearningStateAnalysisEntity>): Promise<LearningStateAnalysisEntity>;
@@ -452,7 +452,7 @@ export class PreSchemaCommerceRepository implements ICommerceRepository {
       const paid = orders.reduce((total, order) => total + order.amountInPaise, 0);
       const refunds = await this.getRefundsByEnrollmentId(existing.enrollmentId);
       const refunded = refunds.filter(refund => refund.status === "COMPLETED").reduce((total, refund) => total + refund.amountInPaise, 0);
-      if (paid > 0 && refunded >= paid) await this.updateEnrollmentStatus(existing.enrollmentId, "REFUNDED");
+      if (existing.removeAccess === true || (existing.removeAccess !== false && paid > 0 && refunded >= paid)) await this.updateEnrollmentStatus(existing.enrollmentId, "REFUNDED");
     }
 
     return await this.getRefundById(existing.id);
@@ -517,7 +517,7 @@ export class PreSchemaCommerceRepository implements ICommerceRepository {
     const paidEnrollmentIds = new Set(paidOrders.map((o) => o.enrollmentId));
 
     const activeList = allEnrollments.filter((e) => {
-      if (e.status === "DROPPED") return false;
+      if (e.status === "DROPPED" || e.status === "REFUNDED") return false;
       return e.status === "ENROLLED" || paidEnrollmentIds.has(e.id);
     });
 
@@ -578,9 +578,10 @@ export class PreSchemaCommerceRepository implements ICommerceRepository {
     await this.router.update<EnrollmentEntity>("enrollments", enrollmentId, { status }, "commerce");
   }
 
-  async getCourseProgressByStudent(studentId: string, courseId?: string): Promise<CourseProgressEntity | null> {
+  async getCourseProgressByStudent(studentId: string, courseId?: string, enrollmentId?: string): Promise<CourseProgressEntity | null> {
     const filter: Record<string, unknown> = { studentId };
     if (courseId) filter.courseId = courseId;
+    if (enrollmentId) filter.enrollmentId = enrollmentId;
     const list = await this.router.find<CourseProgressEntity>("course_progress", filter, undefined, "commerce");
     return list.length > 0 && list[0] ? list[0] : null;
   }
@@ -659,7 +660,8 @@ export class PreSchemaCommerceRepository implements ICommerceRepository {
     }
 
     // 2. Persist Payment Transaction in thinkova_commerce.payments
-    const existingPayment = await this.getPaymentByOrderId(params.orderId);
+    const existingPayment = (await this.router.find<PaymentEntity>("payments",
+      {orderId:params.orderId,status:{$in:["SUCCESS","REFUNDED"]}}, {limit:1}, "commerce"))[0];
     if (!existingPayment) {
       const paymentDoc: PaymentEntity = {
         id: `pay_${params.orderId}`,
@@ -667,7 +669,7 @@ export class PreSchemaCommerceRepository implements ICommerceRepository {
         gateway: "CASHFREE",
         gatewayOrderId: params.gatewayOrderId || params.orderId,
         gatewayPaymentId: params.paymentId || `cf_${Date.now()}`,
-        paymentMethod: (params.paymentMethod as PaymentEntity["paymentMethod"]) || "UPI",
+        paymentMethod: (params.paymentMethod as PaymentEntity["paymentMethod"]) || "UNKNOWN",
         amountInPaise: params.amountInPaise || order.amountInPaise,
         status: "SUCCESS",
         paidAt: new Date(),
