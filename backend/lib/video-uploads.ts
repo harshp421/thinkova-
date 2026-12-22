@@ -7,6 +7,10 @@ export function videoUploadUrl(id: string) {
   return `/api/learning/videos/blob/${id}`;
 }
 
+export function azureRecordingUrl(config: NonNullable<ReturnType<typeof getAzureBlobConfig>>, blobName: string) {
+  return `https://${config.accountName}.blob.${config.endpointSuffix}/${encodeURIComponent(config.containerName)}/${blobName.split("/").map(encodeURIComponent).join("/")}`;
+}
+
 export const recordingUuid=/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
 export function videoUploadId(url: string) {
   const id=/^\/api\/learning\/videos\/blob\/([^/]+)$/.exec(url)?.[1];
@@ -28,6 +32,10 @@ export async function createVideoUpload(input: {
   batchId?: string;
   weekNumber: number;
   originalFileName: string;
+  title?: string;
+  description?: string;
+  approvalRequired?: boolean;
+  replacesId?: string;
   contentType: string;
   sizeBytes: number;
   ext: string;
@@ -61,6 +69,10 @@ export async function createVideoUpload(input: {
     storageAccount: config?.accountName ?? "",
     containerName: config?.containerName ?? "",
     originalFileName: input.originalFileName,
+    ...(input.title ? { title: input.title } : {}),
+    ...(input.description ? { description: input.description } : {}),
+    ...(input.approvalRequired ? { approvalRequired: true } : {}),
+    ...(input.replacesId ? { replacesId: input.replacesId } : {}),
     contentType: input.contentType,
     sizeBytes: input.sizeBytes,
     ...(input.chunkSize ? { chunkSize: input.chunkSize, sourceIdentity: input.sourceIdentity, chunks: {} } : {}),
@@ -92,6 +104,9 @@ export async function verifyVideoUpload(upload: VideoUploadEntity): Promise<Vide
     ...upload,
     status: "READY",
     etag: properties.etag,
+    blobUrl: azureRecordingUrl(config, upload.blobName),
+    videoUrl: videoUploadUrl(upload.id),
+    uploadedAt: new Date(),
     completedAt: new Date(),
   };
   await dbManager.schools.upsertVideoUpload(ready);

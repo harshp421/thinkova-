@@ -6,13 +6,13 @@ import { useEnrollmentPricing } from "./use-enrollment-pricing";
 import { readEnrollmentPlan, type EnrollmentPlan } from "./enrollment-plan";
 
 function useSelection() {
-  const [plan, setPlan] = useState<EnrollmentPlan>("full");
+  const [plan, setPlan] = useState<EnrollmentPlan>("monthly");
   const [courseId, setCourseId] = useState("robotics-starter");
   const course = allCourses.find(item => item.id === courseId);
   const quote = useEnrollmentPricing(courseId);
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
-    setPlan(readEnrollmentPlan(params) ?? "full");
+    setPlan(readEnrollmentPlan(params) ?? "monthly");
   }, []);
   return { ...quote, plan, setPlan, courseId, setCourseId, course };
 }

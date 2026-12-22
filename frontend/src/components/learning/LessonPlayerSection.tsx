@@ -154,35 +154,54 @@ export function LessonPlayerSection({
   }>>([]);
   const [isVideoLoading, setIsVideoLoading] = useState(false);
 
-  const fetchTutorVideo = useCallback(async () => {
-    setIsVideoLoading(true);
+  const videoRequest = useRef<AbortController | null>(null);
+  const fetchTutorVideo = useCallback(async (background = false) => {
+    if (videoRequest.current) return;
+    const controller = new AbortController();
+    videoRequest.current = controller;
+    if (!background) setIsVideoLoading(true);
     try {
       const qs = new URLSearchParams({
         studentId,
         weekNumber: String(weekNumber),
       });
       if (courseId) qs.set("courseId", courseId);
-      const res = await fetch(`/api/learning/videos?${qs.toString()}`);
+      const res = await fetch(`/api/learning/videos?${qs.toString()}`, { cache: "no-store", signal: controller.signal });
       if (res.ok) {
         const data = await res.json();
+        if (controller.signal.aborted) return;
         if (data?.courseTitle) setResolvedCourseTitle(data.courseTitle);
         if (Array.isArray(data?.weeklyPlan)) setWeeklyPlan(data.weeklyPlan);
         setAvailableRecordings(Array.isArray(data.recordings) ? data.recordings : []);
-        if (data?.video?.videoUrl) {
-          setTutorVideo(data.video);
-        } else {
-          setTutorVideo(null);
-        }
+        setTutorVideo(previous => {
+          const stillAvailable = previous && (data.video?.videoUrl === previous.videoUrl ||
+            data.recordings?.some((recording: { videoUrl: string }) => recording.videoUrl === previous.videoUrl));
+          return stillAvailable ? previous : data.video?.videoUrl ? data.video : null;
+        });
       }
     } catch {
       // Non-fatal
     } finally {
-      setIsVideoLoading(false);
+      if (videoRequest.current === controller) {
+        videoRequest.current = null;
+        if (!controller.signal.aborted) setIsVideoLoading(false);
+      }
     }
   }, [studentId, weekNumber, courseId]);
 
   useEffect(() => {
-    fetchTutorVideo();
+    void fetchTutorVideo();
+    function poll() { if (!document.hidden && navigator.onLine) void fetchTutorVideo(true); }
+    const timer = setInterval(poll, 5000);
+    document.addEventListener("visibilitychange", poll);
+    window.addEventListener("online", poll);
+    return () => {
+      videoRequest.current?.abort();
+      videoRequest.current = null;
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", poll);
+      window.removeEventListener("online", poll);
+    };
   }, [fetchTutorVideo]);
 
   useEffect(() => {
@@ -538,7 +557,7 @@ export function LessonPlayerSection({
                 <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
                   <button
                     type="button"
-                    onClick={fetchTutorVideo}
+                    onClick={() => void fetchTutorVideo()}
                     disabled={isVideoLoading}
                     className="inline-flex items-center gap-2 rounded-full bg-[#FF6026] hover:bg-[#E8531C] px-5 py-2.5 text-xs sm:text-sm font-semibold text-white shadow-md transition active:scale-95 cursor-pointer"
                   >

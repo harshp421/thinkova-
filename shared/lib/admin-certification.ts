@@ -1,0 +1,30 @@
+export const certificationStatuses = ["Ready to issue", "Waiting for teacher", "In progress", "Issued", "Revoked"] as const;
+export type CertificationStatus = typeof certificationStatuses[number];
+export type CertificateDetails = { title: string; showOnProfile: boolean };
+export type CertificationRow = {
+  id: string;
+  studentId: string;
+  name: string;
+  grade?: number;
+  courseId: string;
+  course: string;
+  batch?: string;
+  tutor?: string;
+  enrolledAt?: string;
+  modules: { done: number; total: number; passed: boolean };
+  portfolio: { state: "Approved" | "Under review" | "Revision requested" | "Not submitted"; title?: string;
+    submittedAt?: string; reviewedAt?: string; reviewer?: string; feedback?: string; version?: number };
+  attendance: { percent: number | null; minimum?: number; passed: boolean };
+  fees: { label: string; passed: boolean };
+  status: CertificationStatus;
+  draft?: CertificateDetails;
+  certificate?: CertificateDetails & { id: string; issuedAt: string; issuedBy?: string; revokedAt?: string };
+  activity: { label: string; at: string }[];
+};
+export type CertificationDirectory = {
+  rows: CertificationRow[];
+  courses: { id: string; title: string }[];
+  counts: Record<CertificationStatus, number>;
+  issuedThisMonth: number;
+  total: number;
+};

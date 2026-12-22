@@ -1,3 +1,4 @@
+import { subscriptionPriceSummary, subscriptionPriceLabels, subscriptionGstLabel } from "@shared/lib/subscription-pricing";
 import { Bot, BookOpen, FolderOpen, Landmark, LaptopMinimal, Lock, Mic, ListChecks, MonitorPlay, ShieldCheck, Award, UsersRound, Footprints, MessageSquareText, Check } from "lucide-react";
 
 export const facts = [
@@ -10,7 +11,7 @@ export const facts = [
 export const heroMeta = [
   { label: "Next batch", value: "Upcoming Batch" },
   { label: "Class", value: "90 min, once a week" },
-  { label: "Fee", value: "₹4,999 all-in" },
+  { label: "Subscription", value: subscriptionPriceSummary },
 ] as const;
 
 export const solutionCards = [
@@ -51,18 +52,14 @@ export const safetyCommitments = [
 export const joiningSteps = [
   { title: "Get your school code", body: "It is in your school’s circular or WhatsApp message.", icon: Landmark },
   { title: "Enrol online", body: "Two minutes: your child’s name, grade and your WhatsApp number.", icon: LaptopMinimal },
-  { title: "Pay ₹2,500 to join", body: "UPI, card or net banking. Paid to ThinkOva, not to the school.", icon: Award },
+  { title: "Choose a subscription", body: `${subscriptionPriceSummary}. ${subscriptionGstLabel}.`, icon: Award },
   { title: "Meet us online", body: "A 30-minute parent session before level 1. Ask us anything.", icon: UsersRound },
-  { title: "Level up each week", body: "Updates after levels 2, 4 and 6. Second payment before level 5.", icon: Footprints },
+  { title: "Level up each week", body: "Updates after levels 2, 4 and 6.", icon: Footprints },
   { title: "Demo day", body: "Your child presents their AI helper to you, at school.", icon: MonitorPlay },
 ] as const;
 
 export const pricing = {
-  total: "₹4,999",
-  installments: [
-    { amount: "₹2,500", label: "to join" },
-    { amount: "₹2,499", label: "before level 5" },
-  ],
+  plans: subscriptionPriceLabels,
   inclusions: [
     "8 tutor-led classes at school (12 hours)",
     "All materials and AI tool access, nothing to buy",

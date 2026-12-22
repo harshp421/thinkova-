@@ -1,4 +1,5 @@
 import { availableClassSlot, lockClassSchedule } from "@backend/admin/batch-schedule";
+import { closeEndedClasses } from "./class-completion";
 import { isDashboardOrigin } from "@backend/lib/dashboard-origin";
 import {allowsLive,allowsReplay} from "@backend/lib/enrolment-access";
 import { publications } from "@backend/recordings/library";
@@ -9,7 +10,7 @@ import { tutorDashboardDb as dashboard } from "@backend/database/tutor-dashboard
 import { addDays, indiaSlot, timeLabel } from "@shared/lib/admin-batches";
 import { randomUUID } from "node:crypto";
 import { dbManager } from "@backend/database/client";
-import type { ClientSession, Db, Filter } from "mongodb";
+import type { ClientSession, Db } from "mongodb";
 import { NextRequest, NextResponse } from "next/server";
 import type { MongoDatabaseDriver } from "@backend/database/drivers/mongo-driver";
 import type { IDatabaseDriver } from "@backend/database/drivers/interface";
@@ -188,12 +189,14 @@ export function listTutorClasses(req: NextRequest) {
     });
     const offset = Number(query.get("offset") || 0);
     if (!Number.isSafeInteger(offset) || offset < 0 || offset > 10000) throw new ClassError(400, "Invalid class page.");
-    const scope: Filter<StoredClass>[] = assignments.filter(item=>!tutor || byBatch.get(item.batchId)?.tutorId===tutor.id || substitutes.some(row=>row.batchId===item.batchId && row.courseId===item.courseId)).map((item) => ({
+    const scope = assignments.filter(item=>!tutor || byBatch.get(item.batchId)?.tutorId===tutor.id || substitutes.some(row=>row.batchId===item.batchId && row.courseId===item.courseId)).map((item) => ({
       batchId: item.batchId, courseId: item.courseId, ...(tutor ? {tutorId:tutor.id} : {}),
     }));
     const upcoming = query.get("view") === "upcoming";
+    const completed = query.get("view") === "completed";
+    if (scope.length) await closeEndedClasses(db, { $or: scope });
     const rows = scope.length ? await dashboard(db).collection<StoredClass>("class_sessions").find({
-      $or: scope, ...(upcoming ? { status: { $in: ["SCHEDULED", "ONGOING"] }, endsAt: { $gt: new Date() } } : {})
+      $or: scope, ...(upcoming ? { status: { $in: ["SCHEDULED", "ONGOING"] }, endsAt: { $gt: new Date() } } : completed ? { status: "COMPLETED" } : {})
     }).sort({ startsAt: upcoming ? 1 : -1, _id: -1 }).skip(offset).limit(51).toArray() : [];
     const completedIds=rows.filter(row=>row.status==="COMPLETED").map(row=>row.id);
     const published=new Set(completedIds.length?await dashboard(db).collection("tutor_recording_publications").distinct("classId",{classId:{$in:completedIds},unpublishedAt:{$exists:false}}):[]);
@@ -364,6 +367,11 @@ export async function studentLiveClasses(req: NextRequest) {
       const replayScope=enrollments.filter(allowsReplay).map(item=>({batchId:item.cohortBatchId,courseId:item.courseId!}));
       const scope = enrollments.filter(allowsLive).map(item => ({ batchId: item.cohortBatchId, courseId: item.courseId! }));
       if (req.method === "GET") {
+        const loadReplays = () => replayScope.length ? publications(db).find({ unpublishedAt: { $exists: false }, $or: replayScope.flatMap(e => [
+          ...(e.batchId ? [{ courseId: e.courseId, batchId: e.batchId }] : []), { courseId: e.courseId, batchId: { $exists: false } },
+        ]) }, { projection: { title: 1, videoUrl: 1, courseTitle: 1, weekNumber: 1 } }).sort({ publishedAt: -1 }).limit(50).toArray() : Promise.resolve([]);
+        if (req.nextUrl.searchParams.get("recordings") === "1") return response({ success: true, replays: await loadReplays() });
+        if (scope.length) await closeEndedClasses(db, { $or: scope }, now);
         const rows = scope.length ? await classes.find({
           $or: scope, status: { $in: ["SCHEDULED", "ONGOING"] }, endsAt: { $gte: now },
         }).sort({ startsAt: 1 }).limit(25).toArray() : [];
@@ -380,10 +388,16 @@ export async function studentLiveClasses(req: NextRequest) {
           }));
           return response({success:true,studentId,isEnrolled:!!scope.length,nextLiveClass:upcomingSchedule[0]??null,upcomingSchedule});
         }
-        const replays=replayScope.length?await publications(db).find({unpublishedAt:{$exists:false},$or:replayScope.flatMap(e=>[
-          ...(e.batchId?[{courseId:e.courseId,batchId:e.batchId}]:[]),{courseId:e.courseId,batchId:{$exists:false}}
-        ])},{projection:{title:1,videoUrl:1,courseTitle:1,weekNumber:1}}).sort({publishedAt:-1}).limit(50).toArray():[];
-        return response({ success: true, classes: sessions,replays });
+        const replays = await loadReplays();
+        const historyScope = enrollments.filter(allowsLive).map(item => ({
+          batchId: item.cohortBatchId, courseId: item.courseId!,
+          ...(item.enrolledAt && { endsAt: { $gte: new Date(item.enrolledAt) } }),
+        }));
+        const completedClasses = historyScope.length ? await classes.find({
+          $or: historyScope, status: "COMPLETED",
+        }, { projection: { _id: 0, id: 1, title: 1, weekNumber: 1, startsAt: 1, endsAt: 1, timezone: 1, status: 1 } })
+          .sort({ endsAt: -1 }).limit(25).toArray() : [];
+        return response({ success: true, classes: sessions, completedClasses, replays });
       }
       if (typeof body?.classId !== "string" || !classId.safeParse(body.classId).success || !scope.length) throw new ClassError(404, "Class unavailable.");
       const row = await classes.findOne({ _id: body.classId, $or: scope, status: { $in: ["SCHEDULED", "ONGOING"] } });

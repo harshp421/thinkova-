@@ -7,6 +7,7 @@ import { registerSchool, registrationCode } from "@backend/lib/school-registry";
 import { randomUUID } from "node:crypto";
 import type { ClientSession, Db } from "mongodb";
 import { z } from "zod";
+import { content as builderContent } from "@shared/lib/course-builder";
 import { PreSchemaValidator } from "@backend/database/schema/validator";
 import { enrollmentPricing, formatEnrollmentAmount } from "@shared/lib/enrollment-pricing";
 import { database, DashboardError } from "./access";
@@ -152,7 +153,8 @@ async function requireTutor(db: Db, session: ClientSession, tutorId: string) {
 
 export async function updateResource(name: string, actor: string, body: unknown) {
   if (name === "requests") {
-    const input = z.object({ id, status: z.enum(["APPROVED","REJECTED"]), decisionNote: note }).strict().parse(body);
+    const input = z.object({ id, status: z.enum(["APPROVED","REJECTED"]), decisionNote: note,
+      requireBuilderChecks: z.literal(true).optional(), publishGrades: builderContent.shape.grades.optional() }).strict().parse(body);
     return change(actor, "REQUEST_" + input.status, async (db, session) => {
       const request = await adminDashboardDb(db).collection("admin_requests").findOneAndUpdate({ id: input.id, status: "PENDING" },
         { $set: { status: input.status, decisionNote: input.decisionNote, reviewedAt: new Date(), reviewedBy: actor } }, { session });
@@ -162,7 +164,7 @@ export async function updateResource(name: string, actor: string, body: unknown)
         if (!tutor) throw new DashboardError(409, "Tutor unavailable.");
         if (request.kind === "COURSE" && !request.builderRevision) await createCourse(db, session, course.parse(request.course));
       }
-      if(request.builderRevision)await decide(db,session,{id:request.id,tutorId:request.tutorId,builderRevision:request.builderRevision},input.status==="APPROVED",input.decisionNote);
+      if(request.builderRevision)await decide(db,session,{id:request.id,tutorId:request.tutorId,builderRevision:request.builderRevision},input.status==="APPROVED",input.decisionNote,request.requireReviewChecks === true || input.requireBuilderChecks || Boolean(input.publishGrades),input.publishGrades);
       return input.id;
     });
   }

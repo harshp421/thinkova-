@@ -71,8 +71,9 @@ export const preAggregators: PreAggregatorCollection = {
       const school = await dbManager.schools.findByUid(item.student.schoolUid);
       const batch = await dbManager.schools.getBatch(item.batchId);
 
-      const dueDate = batch?.level5Date
-        ? batch.level5Date.toLocaleDateString("en-IN", {
+      const due = item.enrollment.installment2DueAt ?? batch?.level5Date;
+      const dueDate = due
+        ? new Date(due).toLocaleDateString("en-IN", {
             day: "numeric",
             month: "short",
             year: "numeric",

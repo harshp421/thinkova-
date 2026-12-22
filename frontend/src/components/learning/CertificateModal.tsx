@@ -17,13 +17,12 @@ export function CertificateModal({
   certificate,
   studentName,
 }: CertificateModalProps) {
-  const [isDemoUnlocked, setIsDemoUnlocked] = useState(certificate.isUnlocked);
   const [isExporting, setIsExporting] = useState(false);
 
-  if (!isOpen) return null;
+  if (!isOpen || !certificate.isUnlocked) return null;
 
-  const certCode = certificate.certificateCode || "THINKOVA-CERT-2026-AI-84920";
-  const dateStr = certificate.issuedAt || "21 Nov 2026";
+  const certCode = certificate.certificateCode || "";
+  const dateStr = certificate.issuedAt || "";
   const tutorStr = certificate.tutorName || "";
 
   const handleDownloadPNG = async () => {
@@ -31,6 +30,7 @@ export function CertificateModal({
       setIsExporting(true);
       const url = `/api/learning/certificates/download?studentId=${certificate.studentId}&courseId=${certificate.courseId}&studentName=${encodeURIComponent(studentName)}`;
       const res = await fetch(url);
+      if (!res.ok) throw Error("Certificate download unavailable.");
       const svgText = await res.text();
 
       const img = new Image();
@@ -134,25 +134,25 @@ export function CertificateModal({
 
           {/* Course Details */}
           <div className="space-y-1 max-w-lg mx-auto text-xs sm:text-sm text-[#15171C]">
-            <p>has successfully completed the 8-week structured laboratory curriculum in</p>
+            <p>has successfully completed the curriculum in</p>
             <p className="font-bold text-base sm:text-lg text-[#0B0C0F] pt-0.5">
               {certificate.courseTitle}
             </p>
             <p className="text-xs text-[#5A5F6B] pt-1">
-              Verified: Level 1 to Level 8 · Practical Agents, Prompt Engineering & Autonomous Safety
+              Course completion verified by Thinkova
             </p>
           </div>
 
           {/* Badges / Metrics Row */}
           <div className="flex flex-wrap items-center justify-center gap-2 pt-2 text-[11px] font-semibold">
             <span className="rounded-full bg-[#E3F5E8] text-[#1F9D55] px-3 py-1 border border-[#1F9D55]/30">
-              ✓ Distinction Grade
+              ✓ Course completed
             </span>
             <span className="rounded-full bg-[#FFF1EC] text-[#FF6026] px-3 py-1 border border-[#FF6026]/30">
               {certificate.levelsCompleted} of {certificate.totalLevels} Levels Done
             </span>
             <span className="rounded-full bg-[#FAF9F5] text-[#5A5F6B] px-3 py-1 border border-[#E3E0D9]">
-              School Lab Demo Day
+              Thinkova Learning
             </span>
           </div>
 
@@ -162,14 +162,14 @@ export function CertificateModal({
               <p className="font-serif italic text-sm font-bold text-[#FF6026]">{tutorStr}</p>
               <div className="h-px bg-[#0B0C0F] my-1" />
               <p className="font-bold text-[#0B0C0F]">{tutorStr}</p>
-              <p className="text-[10px]">Lead AI Tutor</p>
+              <p className="text-[10px]">Thinkova Learning Labs</p>
             </div>
 
             <div className="flex flex-col items-center">
               <div className="size-16 rounded-full border-2 border-dashed border-[#FF6026] bg-[#FFF8F5] flex flex-col items-center justify-center text-[9px] font-bold text-[#FF6026] shadow-xs">
                 <span>OFFICIAL</span>
                 <span className="text-[#0B0C0F]">SEAL</span>
-                <span className="text-[8px] text-[#5A5F6B]">2026</span>
+                <span className="text-[8px] text-[#5A5F6B]">THINKOVA</span>
               </div>
             </div>
 

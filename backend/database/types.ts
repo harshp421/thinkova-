@@ -96,6 +96,16 @@ export interface CourseVideoEntity {
 }
 
 export interface VideoUploadEntity {
+  deletion?: { requestedBy: string; requestedAt: Date; notBefore: Date; token?: string; leaseUntil?: Date; error?: string; completedAt?: Date };
+  approvalRequired?: boolean;
+  review?: import("@shared/lib/recording-review").RecordingReview;
+  replacesId?: string;
+  supersededBy?: string;
+  videoUrl?: string;
+  blobUrl?: string;
+  title?: string;
+  description?: string;
+  uploadedAt?: Date;
   renditions?: {height:number; bandwidth:number; size:number; file:string; ranges:[number,number][]}[];
   classId?: string;
   uploadedByAdmin?: boolean;
@@ -110,6 +120,8 @@ export interface VideoUploadEntity {
   sourceIdentity?: string;
   chunks?: Record<string, { bytes: number; sha256: string }>;
   job?: {
+    phase?: "assembling" | "encoding" | "validating" | "adaptive" | "uploading";
+    updatedAt?: Date;
     state: "queued" | "running" | "failed" | "done";
     progress: number;
     retryAt?: Date;
@@ -133,7 +145,7 @@ export interface VideoUploadEntity {
   originalFileName: string;
   contentType: string;
   sizeBytes: number;
-  status: "UPLOADING" | "STAGED" | "PENDING_REVIEW" | "APPROVED" | "REJECTED" | "READY" | "UNPUBLISHED" | "EXPIRED";
+  status: "UPLOADING" | "STAGED" | "PENDING_REVIEW" | "APPROVED" | "REJECTED" | "READY" | "UNPUBLISHED" | "EXPIRED" | "DELETING" | "DELETED";
   reviewRequired?: boolean;
   reviewedBy?: string;
   reviewedAt?: Date;
@@ -241,11 +253,13 @@ export interface EnrollmentEntity {
   cohortBatchId: string;
   courseId?: string;
   schoolUid: string;
-  paymentPlan: "FULL" | "INSTALLMENTS";
+  paymentPlan: "FULL" | "INSTALLMENTS" | "SUBSCRIPTION";
+  subscriptionAccessUntil?: Date;
   status: "PENDING_PAYMENT" | "ENROLLED" | "DROPPED" | "REFUNDED";
   currentLevel: number;
   enrolledAt: Date;
   installment2Paid?: boolean;
+  installment2DueAt?: Date;
   installmentBalanceInPaise?: number;
   termsAcceptedAt?: Date;
   installmentReminderSentAt?: Date;
@@ -256,6 +270,8 @@ export interface OrderEntity {
   enrollmentId: string;
   userId: string;
   orderType: "FULL_PAYMENT" | "INSTALLMENT_1" | "INSTALLMENT_2";
+  subscriptionPlan?: import("@shared/lib/subscription-pricing").SubscriptionPlan;
+  subscriptionStudentId?: string;
   amountInPaise: number;
   status: "AWAITING_PAYMENT" | "PAID" | "FAILED" | "EXPIRED";
   failureReason?: string;
@@ -299,6 +315,7 @@ export interface RefundEntity {
 
 export interface AssessmentEntity {
   courseId?: string;
+  enrollmentId?: string;
   id: string;
   studentId: string;
   cohortBatchId: string;

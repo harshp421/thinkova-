@@ -33,6 +33,17 @@ export interface BuildTaskData {
   }>;
 }
 
+export const finalPortfolioTaskId = "course-final-portfolio";
+
+export const finalPortfolioTask: BuildTaskData = {
+  taskId: finalPortfolioTaskId, courseId: "", levelNumber: 0, title: "Final course portfolio",
+  dueText: "Before certification", estimatedTime: "", levelBadge: "Course portfolio",
+  brief: "Submit your final course project for your tutor to review. Include the work and explain what you built and learned.",
+  whatGoodLooksLike: ["Show the completed project", "Explain your decisions", "Describe what you learned"],
+  defaultFile: { id: "", name: "", size: "", type: "", uploadedAt: "" }, defaultNote: "",
+  lastFeedback: { tutorName: "", tutorMeta: "", avatarInitials: "", quote: "" }, stuckLinks: [],
+};
+
 // Canonical task definitions matching Figma and course levels
 export const TASK_DEFINITIONS: Record<string, BuildTaskData> = {
   "level-1-problem-map": {

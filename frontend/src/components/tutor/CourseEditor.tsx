@@ -634,15 +634,17 @@ export function Tests({ revising, data: d, index, pick, update, save }: Props & 
     </div>
   );
 }
-export function Preview({ row }: { row: Draft }) {
+export function Preview({ row, release = false, showLegacyPricing = true, showAnswers = true }:
+  { row: Draft; release?: boolean; showLegacyPricing?: boolean; showAnswers?: boolean }) {
   const d = row.data;
+  const previewPath = path(row.id) + (release ? "&release=1" : "");
   return (
     <div className={s.preview}>
       <h2>{d.title}</h2>
       <p>{d.summary}</p>
       <b>
-        {money(d.price)}
-        {d.split && " or " + money(d.first) + " + " + money(d.second)} · Grades {d.grades.join(", ")}
+          {showLegacyPricing && (money(d.price) + (d.split ? " or " + money(d.first) + " + " + money(d.second) : "") + " · ")}
+          Grades {d.grades.join(", ")}
       </b>
       {d.levels.map((l, i) => (
         <details key={i}>
@@ -653,9 +655,9 @@ export function Preview({ row }: { row: Draft }) {
             <div key={j}>
               <b>{x.title}</b>
               <p>{x.description}</p>
-              {x.video && <video controls preload="none" src={path(row.id) + "&asset=" + x.video.id} />}
+                {x.video && <video controls preload="none" src={previewPath + "&asset=" + x.video.id} />}
               {x.materials.map((a) => (
-                <a key={a.id} download={a.name} href={path(row.id) + "&asset=" + a.id}>
+                  <a key={a.id} download={a.name} href={previewPath + "&asset=" + a.id}>
                   {a.name}
                 </a>
               ))}
@@ -676,10 +678,10 @@ export function Preview({ row }: { row: Draft }) {
               {q.options.map((o, n) => (
                 <p key={n}>
                   {o}
-                  {q.correct === n ? " (correct)" : ""}
+                  {showAnswers && q.correct === n ? " (correct)" : ""}
                 </p>
               ))}
-              {q.explanation}
+              {showAnswers && q.explanation}
             </details>
           ))}
         </details>

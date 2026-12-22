@@ -26,9 +26,14 @@ export function GET(req: NextRequest) {
             .sort({ at: -1 })
             .limit(10)
             .toArray();
+          const scheduled = await db.collection("payment_reminder_queue").find({
+            status: { $in: ["SCHEDULED", "SENDING", "NEEDS_REVIEW"] }, "input.items.studentId": student,
+          }, { projection: { status: 1, runAt: 1, finishedAt: 1, "input.items.studentId": 1, "input.items.id": 1 } })
+            .sort({ runAt: -1 }).limit(25).toArray();
           return {
             profile: result,
-            history,
+            history: [...history, ...scheduled.flatMap((job) => job.input.items.filter((item: { studentId: string }) => item.studentId === student)
+              .map((item: { id: string }) => ({ id: item.id, kind: "reminder", channel: "Scheduled reminder", status: job.status.replaceAll("_", " ").toLowerCase(), createdAt: job.finishedAt || job.runAt })))],
             drafts: drafts.map((row) => ({ id: row._id, input: row.input })),
           };
         }),

@@ -1,3 +1,4 @@
+import { subscriptionPriceSummary, subscriptionGstLabel } from "@shared/lib/subscription-pricing";
 import type { Metadata } from "next";
 import { notFound } from "next/navigation";
 import { Header } from "@/components/layout/Header";
@@ -33,13 +34,14 @@ export default async function LegalPlaceholderPage({ params }: { params: Params 
             <div className="mt-4 space-y-4 text-lg text-muted">
               <p>Contact ThinkOva support to request a refund. We review requests before starting a refund through Cashfree.</p>
               <p>For the Demo Day guarantee, the student must attend at least six of eight classes and the tutor must confirm that their project did not complete the two agreed tasks on Demo Day.</p>
-              <p>For a paid-in-full order, the guarantee covers half the amount paid. For an installment plan, it covers the second installment once paid. Partial refunds preserve enrollment access. A refund of all amounts paid ends access.</p>
+              <p>For legacy course purchases, the guarantee covers half the amount paid on a paid-in-full order, or the second installment once paid. For those purchases, partial refunds preserve enrollment access. A refund of all amounts paid ends access. Contact support for subscription refund requests.</p>
               <p>Standard refunds are expected to reach the original payment method in five to seven business days after initiation.</p>
             </div>
           ) : slug === "terms" ? (
             <div className="mt-4 space-y-4 text-lg text-muted">
               <p>A parent or guardian enrolls the student and approves the course, fees, and safety terms.</p>
-              <p>Pay the full fee at checkout or choose the two-part plan. The first installment is ₹3,000, the total is ₹500 above the full fee, and the balance is due by Level 5.</p>
+              <p>A learner subscription costs {subscriptionPriceSummary}. {subscriptionGstLabel}. Each paid period covers eligible courses for the selected learner and can be renewed manually after expiry.</p>
+              <p>Existing two-part course purchases retain their original payment schedule and balance.</p>
               <p>Payment confirmation activates enrollment. The refund page explains how to request a refund.</p>
             </div>
           ) : (

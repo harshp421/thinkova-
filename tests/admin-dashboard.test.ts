@@ -127,7 +127,7 @@ it.skipIf(!uri)("onboards a tutor, reviews requests once and reconciles payments
     expect((await adminHome(request(tutor))).status).toBe(403);
     const home = await adminHome(request(admin));
     expect(home.status).toBe(200);
-    expect(await home.json()).toMatchObject({ active: 1, revenue: 900, alerts: { refundsDue: 1 },
+    expect(await home.json()).toMatchObject({ active: 1, revenue: 0, alerts: { refundsDue: 0 },
       enrollments: [{ name: "Learner", course: "Rover", batch: "B1" }] });
     expect(await (await adminHome(request(admin,"GET",undefined,"?q=learner"))).json())
       .toEqual({ results: [{ id: "child", label: "Learner", module: "students" }] });
@@ -174,6 +174,24 @@ it.skipIf(!uri)("onboards a tutor, reviews requests once and reconciles payments
     const graded = await assess(request(tutor, "POST", { ...evaluation, attendance: "PRESENT", tutorScore: 4, tutorFeedback: "Reviewed" }));
     expect(graded.status).toBe(200);
     expect((await read("assessments")).items[0]).toMatchObject({ studentId: "child", tutorScore: 4 });
+    const submitGrade = (levelNumber: number) => assess(request(tutor, "POST", {
+      ...evaluation, levelNumber, attendance: "PRESENT", tutorScore: 4, tutorFeedback: "Reviewed",
+    }));
+    expect((await submitGrade(0)).status).toBe(422);
+    expect((await submitGrade(999)).status).toBe(422);
+    expect((await submitGrade(3)).status).toBe(200);
+    expect((await submitGrade(1)).status).toBe(200);
+    await driver.withDatabase(async (db) => {
+      expect(await db.collection("assessments").countDocuments({ enrollmentId: "e1" })).toBe(2);
+      expect(await db.collection("course_progress").findOne({ enrollmentId: "e1" })).toMatchObject({ currentWeek: 4, completionPercentage: 33 });
+      await db.command({ collMod: "course_progress", validator: { completionPercentage: { $lt: 0 } } });
+      try {
+        expect((await submitGrade(2)).status).toBe(503);
+        expect(await db.collection("assessments").countDocuments({ enrollmentId: "e1", levelNumber: 2 })).toBe(0);
+      } finally {
+        await db.command({ collMod: "course_progress", validator: {} });
+      }
+    });
     const family = await login("family", "PARENT");
     const post = await ask(request(family, "POST", { studentId: "child", courseId: "rover", questionText: "How does it turn?" }));
     expect(post.status).toBe(200);
@@ -427,8 +445,9 @@ it("rejects self-assigned admin roles and separates dashboard redirects", async 
   }
   expect(portalDestination("/tutor", "/tell-us-child")).toBe("/tutor");
   expect(portalDestination("/tutor-pending", "/tutor")).toBe("/tutor-pending");
-  expect(portalDestination("/admin/schools", "/tell-us-child")).toBe("/admin/schools");
-  expect(portalDestination("/admin/schools", "/admin/recordings")).toBe("/admin/recordings");
+  expect(portalDestination("/admin", "/tell-us-child")).toBe("/admin");
+  expect(portalDestination("/admin", "/admin/recordings")).toBe("/admin/recordings");
+  expect(portalDestination("/admin", "/admin/schools")).toBe("/admin/schools");
   expect(portalDestination("/who-is-learning", "/tutor")).toBe("/who-is-learning");
 });
 

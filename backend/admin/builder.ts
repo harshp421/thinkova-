@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import type { ClientSession, Db } from "mongodb";
 import { z } from "zod";
-import { assets, content, problem, dueLevel, gradeLabel, type Draft } from "@shared/lib/course-builder";
+import { assets, builderReviewItems, content, problem, dueLevel, gradeLabel, type Draft } from "@shared/lib/course-builder";
 import { formatEnrollmentAmount as money } from "@shared/lib/enrollment-pricing";
 import { PreSchemaValidator } from "@backend/database/schema/validator";
 import { adminDashboardDb } from "@backend/database/admin-dashboard";
@@ -69,7 +69,7 @@ export async function queue(db: Db, session: ClientSession, tutorId: string, bod
   const requestId = randomUUID();
   const row = await drafts(db).findOneAndUpdate(
     { _id: id, tutorId, revision, status: "Draft" },
-    { $set: { status: "Pending", requestId }, $unset: { note: "" } },
+    { $set: { status: "Pending", requestId, updatedAt: new Date().toISOString(), mediaVersion: 0 }, $unset: { note: "", checks: "" } },
     { session },
   );
   if (!row) throw new DashboardError(409, "Save a current draft before submitting.");
@@ -94,6 +94,7 @@ export async function queue(db: Db, session: ClientSession, tutorId: string, bod
         status: "PENDING",
         createdAt: new Date(),
         builderRevision: revision,
+        requireReviewChecks: true,
         course: { id, title: d.title, price: d.price, trackId: d.trackId, weeks: d.levels.length },
       },
       { session },
@@ -107,14 +108,24 @@ export async function decide(
   request: { id: string; tutorId: string; builderRevision: number },
   approve: boolean,
   note: string,
+  requireChecks = false,
+  grades?: number[],
 ) {
+  const filter = { tutorId: request.tutorId, requestId: request.id, revision: request.builderRevision, status: "Pending" as const };
+  const pending = await drafts(db).findOne(filter, { session });
+  if (!pending) throw new DashboardError(409, "Review no longer current.");
+  if (approve && (requireChecks || Object.keys(pending.checks || {}).length) &&
+    (builderReviewItems(pending.data).some(item => pending.checks?.[item.key]?.status !== "approved") ||
+      pending.data.levels.some((_, index) => pending.checks?.["week_" + index]?.status !== "approved")))
+    throw new DashboardError(409, "Approve each lesson, build task, test and week before publishing.");
   const row = await drafts(db).findOneAndUpdate(
-    { tutorId: request.tutorId, requestId: request.id, revision: request.builderRevision, status: "Pending" },
+    filter,
     {
       $set: {
         status: approve ? "Published" : "Rejected",
         note,
         ...(approve ? { publishedRevision: request.builderRevision } : {}),
+        ...(approve && grades ? { "data.grades": grades } : {}),
       },
       $inc: { revision: 1 },
     },
@@ -132,8 +143,8 @@ export async function decide(
     createdAt: Date;
     [k: string]: unknown;
   }>("courses");
-  const old = await courses.findOne({ _id: id }, { session });
-  if (old && old.builderTutor !== row.tutorId) throw new DashboardError(409, "Course ID unavailable.");
+  const old = await courses.findOne({ $or: [{ _id: id }, { id }] }, { session });
+  if (old && (old._id !== id || old.builderTutor !== row.tutorId)) throw new DashboardError(409, "Course ID unavailable.");
   const weeklyPlan = d.levels.map((l, i) => ({
     week: i + 1,
     title: l.title,

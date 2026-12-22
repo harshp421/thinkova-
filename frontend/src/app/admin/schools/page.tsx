@@ -1,9 +1,9 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
-import { ArrowRight, Building2, CheckCircle2, ChevronRight, Inbox, RefreshCw, ShieldCheck, Video } from "lucide-react";
-import { Logo } from "@/components/ui/Logo";
+import { ArrowRight, Building2, CheckCircle2, ChevronRight, Inbox, RefreshCw } from "lucide-react";
 import { activateSchool, loadSchools, registerSchool, type Entry, type Queue } from "@/lib/school-approvals";
+import { AdminDashboard } from "../AdminDashboard";
 
 const tabs: Queue[] = ["Callbacks", "Pending approval", "Active"];
 const empty = {
@@ -77,28 +77,17 @@ export default function SchoolApprovals() {
 
   const lead = selected && "schoolName" in selected ? selected : undefined;
   const school = selected && "schoolUid" in selected ? selected : undefined;
-  return <div className="min-h-screen bg-[#f5f4ef] text-sm text-[#191b20]">
-    <header className="bg-[#111217] text-white">
-      <nav className="mx-auto flex max-w-6xl items-center justify-between px-5 py-5 sm:px-8">
-        <Logo href="/admin/schools" imageClassName="h-7 sm:h-8" />
-        <a href="/admin/tutors" className="ml-auto mr-4 font-medium hover:underline">Tutors</a>
-        <a href="/admin/course-reviews" className="mr-4 font-medium hover:underline">Course reviews</a>
-        <a href="/admin/portfolios" className="mr-4 font-medium hover:underline">Portfolios</a>
-        <a href="/admin/calendar" className="mr-4 font-medium hover:underline">Calendar</a>
-        <a href="/admin/recordings" className="flex items-center gap-2 font-medium hover:underline"><Video size={17}/> Recordings</a>
-      </nav>
-    </header>
-    <main id="main" className="mx-auto max-w-6xl px-5 py-8 sm:px-8 sm:py-12">
-      <div className="flex flex-wrap items-center justify-between gap-4">
+  return <AdminDashboard activePath="/admin/schools" module={<main id="main" className="text-sm text-[#191b20]">
+      <header className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <p className="mb-2 flex items-center gap-2 text-xs font-bold uppercase tracking-widest text-stone-600"><ShieldCheck size={16}/> Administration</p>
           <h1 className="text-3xl font-semibold tracking-tight sm:text-4xl">School approvals</h1>
+          <p>Manage callbacks, verify schools, and activate them for enrolment.</p>
         </div>
         <button disabled={loading || saving} onClick={() => { setNotice(""); void load(queue); }}
           className="flex items-center gap-2 rounded-lg border border-stone-300 bg-white px-4 py-2 font-medium">
           <RefreshCw size={15} className={loading ? "animate-spin" : ""}/> Refresh
         </button>
-      </div>
+      </header>
       <div className="mb-6 mt-7 flex gap-4 border-b border-stone-300 sm:gap-8">
         {tabs.map(tab => <button key={tab} aria-pressed={queue === tab} disabled={saving}
           onClick={() => { setNotice(""); void load(tab); }}
@@ -155,6 +144,5 @@ export default function SchoolApprovals() {
           </form>}
         </section>}
       </div>
-    </main>
-  </div>;
+    </main>} />;
 }

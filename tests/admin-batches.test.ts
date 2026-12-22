@@ -186,6 +186,23 @@ it.skipIf(!uri)(
         expect(
           await db.collection("audit_events").countDocuments({ targetId: row.id, actorUserId: "admin" }),
         ).toBe(2);
+        const finished = calendar[1];
+        const endsAt = new Date(Date.now() - 1000);
+        const startsAt = new Date(+endsAt - 60 * 60 * 1000);
+        await db.collection("enrollments").updateOne({ studentId: "a", cohortBatchId: id }, {
+          $set: { enrolledAt: new Date(+startsAt - 1000) },
+        });
+        const sessions = tutorDashboardDb(db).collection("class_sessions");
+        await sessions.updateOne({ id: finished.id }, { $set: { startsAt, endsAt, status: "ONGOING" } });
+        const range = "?from=" + indiaDay(startsAt) + "&to=" + addDays(indiaDay(startsAt), 1);
+        const completed = (await ok(await GET(req(range)))).classes.find((item: { id: string }) => item.id === finished.id);
+        expect(completed).toMatchObject({ status: "COMPLETED", revision: finished.revision + 1 });
+        expect(await sessions.findOne({ id: finished.id })).toMatchObject({
+          status: "COMPLETED", completedAt: endsAt.toISOString(), completionSource: "SCHEDULED_END",
+        });
+        expect((await ok(await live())).completedClasses).toEqual(expect.arrayContaining([
+          expect.objectContaining({ id: finished.id, status: "COMPLETED" }),
+        ]));
       });
     } finally {
       vi.unstubAllEnvs();

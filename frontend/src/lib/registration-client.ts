@@ -31,8 +31,19 @@ export async function submitSchoolRequest(input: SchoolPackInput) {
 
 export async function readCheckout(response: Response, refresh: () => void) {
   const data = await readResult(response, refresh);
+  if (data.covered === true && typeof data.studentId === "string" && typeof data.courseId === "string") {
+    const learningUrl = "/learning/" + encodeURIComponent(data.studentId) + "?" + new URLSearchParams({ courseId: data.courseId });
+    return { learningUrl, paymentSessionId: undefined, environment: undefined, checkoutUrl: undefined };
+  }
   if (typeof data.paymentSessionId !== "string" || !data.paymentSessionId.trim()) {
     throw new Error("Cashfree did not return a payment session. Please try again.");
   }
-  return data as { paymentSessionId: string; environment?: string; checkoutUrl?: string };
+  if (data.environment !== "PRODUCTION" && data.environment !== "SANDBOX")
+    throw new Error("Cashfree checkout environment is unavailable.");
+  const host = data.environment === "PRODUCTION" ? "payments.cashfree.com" : "payments-test.cashfree.com";
+  const checkoutUrl = `https://${host}/order/#${encodeURIComponent(data.paymentSessionId)}`;
+  return {
+    learningUrl: undefined, paymentSessionId: data.paymentSessionId as string,
+    environment: data.environment as "PRODUCTION" | "SANDBOX", checkoutUrl,
+  };
 }

@@ -124,6 +124,8 @@ export async function POST(request: Request) {
     const initiatedBy = "MANAGEMENT" as const;
     const refundSpeed: "STANDARD" | "INSTANT" = body.refundSpeed === "INSTANT" ? "INSTANT" : "STANDARD";
     const refundId = `ref_${crypto.randomUUID().replace(/-/g, "").slice(0, 20)}`;
+    const refundNote = typeof body.note === "string" && body.note.trim()
+      ? body.note.trim().slice(0, 100) : `ThinkOva Refund (${reason})`;
 
     // Atomically guard against concurrent double-refunds before calling Cashfree
     const claimed = await dbRouter.commerceTransaction(async () => {
@@ -152,6 +154,10 @@ export async function POST(request: Request) {
         initiatedAt: new Date(),
       };
       await dbManager.commerce.upsertRefund(initialRefund);
+      await dbRouter.upsert("refund_submissions", {
+        id: refundId, orderId, paymentId: payment.id, enrollmentId: enrollment.id,
+        amountInPaise, refundNote, refundSpeed, approvedBy: session.userId,
+      }, "commerce");
       return { conflict: null, refund: initialRefund };
     });
 
@@ -173,7 +179,7 @@ export async function POST(request: Request) {
         orderId,
         refundId,
         refundAmount: amountInPaise / 100,
-        refundNote: body.note || `ThinkOva Refund (${reason})`,
+        refundNote,
         refundSpeed,
       });
     } catch (gatewayErr: unknown) {

@@ -7,9 +7,11 @@ import {
   Award,
   Banknote,
   BookOpen,
+  Building2,
   CalendarDays,
   CircleHelp,
   CirclePlay,
+  ClipboardList,
   House,
   MessageSquare,
   Search,
@@ -21,6 +23,7 @@ import {
 } from "lucide-react";
 import css from "./dashboard.module.css";
 import Learners from "./learners/Learners";
+import { useAdminFormat, useAdminPreferences } from "./AdminPreferences";
 
 type Home = {
   name: string;
@@ -30,7 +33,8 @@ type Home = {
   todayCount: number;
   live: number;
   upcoming: number;
-  alerts: { ordersDue: number; refundsDue: number; batchesDue: number };
+  completed: number;
+  alerts: { ordersDue: number; refundsDue: number; batchesDue: number; lowFeedback?: number; recordings?: number };
   enrollments: {
     studentId: string;
     id: string;
@@ -55,25 +59,28 @@ type Home = {
 };
 type SearchItem = { label: string; module: string; id: string };
 type Panel = { title: string; resource?: string; params?: string };
-const time = (date: string, options: Intl.DateTimeFormatOptions) =>
-  new Date(date).toLocaleString("en-IN", { timeZone: "Asia/Kolkata", ...options });
-const clock = (date: string) =>
-  time(date, { hour: "numeric", minute: "2-digit", hour12: true }).toUpperCase();
-const money = (paise: number) => "₹" + (paise / 100).toLocaleString("en-IN");
+const emptyHome: Home = {
+  name: "Admin", revenue: 0, active: 0, recent: 0, todayCount: 0, live: 0, upcoming: 0, completed: 0,
+  alerts: { ordersDue: 0, refundsDue: 0, batchesDue: 0 }, enrollments: [], classes: [],
+};
 const nav = [
   [House, "Dashboard", "/admin"],
   [UserRound, "Learners", "/admin/learners"],
+  [Building2, "School approvals", "/admin/schools"],
   [CalendarDays, "Batches and schedule", "/admin/batches"],
   [Users, "Tutors", "/admin/tutors"],
   [BookOpen, "Course Builder", "/admin/course-reviews"],
   [CirclePlay, "Class recordings", "/admin/recordings"],
-  [MessageSquare, "Feedback", "assessments"],
+  [MessageSquare, "Feedback", "/admin/feedback"],
   [Banknote, "Payments", "/admin/payments"],
-  [Award, "Certification", "progress"],
+  [Award, "Certification", "/admin/certification"],
+  [ClipboardList, "Portfolios", "/admin/portfolios"],
 ] as const;
 
 async function get(path: string, signal: AbortSignal) {
-  const r = await fetch("/api/admin/" + path, { signal, cache: "no-store" });
+  const r = await fetch("/api/admin/" + path, {
+    signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]), cache: "no-store",
+  });
   if (r.status === 401) location.assign("/login-admin");
   if (!r.ok) throw new Error("Unable to load records. Please retry.");
   return r.json();
@@ -85,7 +92,7 @@ function Records({ panel, close }: { panel: Panel; close: () => void }) {
   const [cursor, next] = useState("");
   const [more, setMore] = useState("");
   const [notice, setNotice] = useState("");
-  const [busy, setBusy] = useState(false);
+  const { date: time, money } = useAdminFormat();
   useEffect(() => {
     dialog.current?.showModal();
   }, []);
@@ -105,23 +112,6 @@ function Records({ panel, close }: { panel: Panel; close: () => void }) {
       });
     return () => abort.abort();
   }, [panel, cursor]);
-  async function invite(email: string) {
-    setBusy(true);
-    setNotice("");
-    try {
-      const r = await fetch("/api/admin/admin-invites", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email }),
-      });
-      const data = await r.json();
-      setNotice(r.ok ? "Invitation sent to " + email : data.error || "Unable to invite this administrator.");
-    } catch {
-      setNotice("Unable to send the invitation.");
-    } finally {
-      setBusy(false);
-    }
-  }
   return (
     <dialog ref={dialog} onClose={close} className={css.dialog}>
       <header>
@@ -130,33 +120,6 @@ function Records({ panel, close }: { panel: Panel; close: () => void }) {
           <X />
         </button>
       </header>
-      {!panel.resource && (
-        <form
-          onSubmit={(e) => {
-            e.preventDefault();
-            void invite(String(new FormData(e.currentTarget).get("email")));
-          }}
-        >
-          <p>Invite a full administrator. They will receive a private setup link valid for 24 hours.</p>
-          <label>
-            Work email
-            <input name="email" type="email" required />
-          </label>
-          <button disabled={busy} className={css.orange}>
-            Send admin invite
-          </button>
-          <Link href="/admin/schools">Manage schools →</Link>
-          <button
-            type="button"
-            onClick={async () => {
-              if ((await fetch("/api/auth/logout", { method: "POST" })).ok) location.assign("/login-admin");
-              else setNotice("Sign out failed.");
-            }}
-          >
-            Sign out
-          </button>
-        </form>
-      )}
       {panel.resource === "batches" && <Link href="/admin/calendar">Open class calendar →</Link>}
       {panel.resource === "progress" && <p>Review course completion for certificate eligibility.</p>}
       {records.map((row, i) => (
@@ -184,7 +147,11 @@ function Records({ panel, close }: { panel: Panel; close: () => void }) {
 }
 
 export function AdminDashboard({ learners = false, module, activePath }: { learners?: boolean; module?: import("react").ReactNode; activePath?: string }) {
-  const [home, update] = useState<Home>();
+  const { preferences, profile } = useAdminPreferences();
+  const settingsPage = activePath === "/admin/settings";
+  const { date: time, money } = useAdminFormat();
+  const clock = (value: string) => time(value, { hour: "numeric", minute: "2-digit" });
+  const [overview, update] = useState<Home>();
   const [error, fail] = useState(false);
   const [panel, open] = useState<Panel>();
   const [query, search] = useState("");
@@ -228,7 +195,7 @@ export function AdminDashboard({ learners = false, module, activePath }: { learn
       abort.abort();
     };
   }, [query]);
-  if (error || !home)
+  if (!module && (error || !overview))
     return (
       <main className={css.wait}>
         {error ? (
@@ -238,19 +205,25 @@ export function AdminDashboard({ learners = false, module, activePath }: { learn
         )}
       </main>
     );
-  const { ordersDue, refundsDue, batchesDue } = home.alerts;
+  const home = overview ?? emptyHome;
+  const ordersDue = preferences.alerts.ordersDue ? home.alerts.ordersDue : 0;
+  const refundsDue = preferences.alerts.refundsDue ? home.alerts.refundsDue : 0;
+  const batchesDue = preferences.alerts.batchesDue ? home.alerts.batchesDue : 0;
+  const name = preferences.displayName || profile?.fullName || overview?.name || emptyHome.name;
+  const now = new Date().toISOString();
+  const hour = Number(time(now, { hour: "2-digit", hourCycle: "h23" }));
+  const quiet = preferences.alerts.quietHours && (hour >= 21 || hour < 7);
   const alerts = [
     {
       count: ordersDue,
-      label: "Failed orders",
-      description: "In the last 7 days",
+      label: "Failed payments",
+      description: "Includes failed attempts and expired orders",
       resource: "orders",
-      params: "status=FAILED",
       action: "Review",
       icon: "₹",
     },
     {
-      count: batchesDue,
+      count: quiet ? 0 : batchesDue,
       label: "Batches without tutors",
       description: "Upcoming and running batches",
       resource: "batches",
@@ -258,32 +231,43 @@ export function AdminDashboard({ learners = false, module, activePath }: { learn
       icon: "B",
     },
     {
-      count: refundsDue,
-      label: "Open refunds",
-      description: "Initiated or processing",
+      count: quiet ? 0 : refundsDue,
+      label: "Refunds to approve",
+      description: "Requests awaiting approval",
       resource: "refunds",
       action: "Review",
       icon: "R",
     },
+    {
+      count: !quiet && preferences.alerts.lowFeedback ? home.alerts.lowFeedback : 0,
+      label: "Low feedback ratings",
+      description: "Unreviewed class feedback of 3 stars or less",
+      resource: "feedback",
+      action: "Review",
+      icon: "F",
+    },
+    {
+      count: !quiet && preferences.alerts.recordings ? home.alerts.recordings : 0,
+      label: "Recordings to review",
+      description: "Class recordings awaiting approval",
+      resource: "recordings",
+      action: "Review",
+      icon: "V",
+    },
   ].filter((a) => a.count);
-  const now = new Date().toISOString();
-  const hour = Number(time(now, { hour: "2-digit", hourCycle: "h23" }));
-  const total = ordersDue + refundsDue + batchesDue;
+  const total = alerts.reduce((sum, alert) => sum + (alert.count ?? 0), 0);
   const metrics = [
     [
       Award,
-      home.revenue >= 10000000
-        ? "₹" + Number((home.revenue / 10000000).toFixed(1)) + "L"
-        : money(home.revenue),
+      money(home.revenue),
       "Revenue this month",
     ],
     [Users, home.active, "Active learners"],
     [BookOpen, home.recent, "New enrolments · 30 days"],
-    [Video, home.todayCount, "Live classes today"],
+    [Video, home.todayCount, "Live classes today (IST)"],
   ] as const;
-  const settings = () => open({ title: "Settings and access" });
   return (
-    <div className={css.shell}>
+    <div className={css.shell + (settingsPage ? " " + css.settingsShell : "")}>
       <aside>
         <Link className={css.logo} href="/admin">
           <Image src="/images/tutor/27da8b4254d51627.svg" width={25} height={24} alt="" />
@@ -306,33 +290,33 @@ export function AdminDashboard({ learners = false, module, activePath }: { learn
           )}
         </nav>
         <footer>
-          <button onClick={settings}>
+          <Link href="/admin/settings" aria-current={activePath === "/admin/settings" ? "page" : undefined}>
             <Settings />
             Settings and access
-          </button>
+          </Link>
           <a href="mailto:support@thinkova.in">
             <CircleHelp />
             Help &amp; Support
           </a>
-          <Link className={css.today} href="/admin/calendar">
-            <small>TODAY</small>
+          {overview && <Link className={css.today} href="/admin/calendar">
+            <small>{settingsPage ? "TODAY" : "TODAY · IST"}</small>
             <strong>{home.todayCount} classes today</strong>
-            {home.live} live now · {home.upcoming} upcoming
-          </Link>
-          <button onClick={settings}>
-            <i>{home.name[0]}</i>
+            {home.live} live now · {home.upcoming} upcoming{!settingsPage && " · " + home.completed + " completed"}
+          </Link>}
+          <Link href="/admin/settings" className={css.account}>
+            <i>{preferences.details?.photo ? <Image src={preferences.details.photo} alt="" width={36} height={36} unoptimized /> : name[0]}</i>
             <span>
-              {home.name}
-              <small>Admin · Operations</small>
+              {name}
+              <small>{preferences.details?.roleTitle || profile?.adminRole || "Administrator"}</small>
             </span>
-          </button>
+          </Link>
         </footer>
       </aside>
       {module ?? (learners ? <Learners/> : <main id="main">
         <header>
           <div>
             <h1>
-              Good {hour < 12 ? "morning" : hour < 17 ? "afternoon" : "evening"}, {home.name.split(" ")[0]}
+              Good {hour < 12 ? "morning" : hour < 17 ? "afternoon" : "evening"}, {name.split(" ")[0]}
             </h1>
             <p>
               {total} alerts need attention. {home.todayCount} classes run today.
@@ -489,7 +473,7 @@ export function AdminDashboard({ learners = false, module, activePath }: { learn
               <h2>Alerts</h2>
               <button onClick={() => expand(!all)}>{all ? "Summary" : "View all →"}</button>
             </header>
-            {!alerts.length && <p>No outstanding alerts.</p>}
+            {!alerts.length && <p>No dashboard alerts to show.</p>}
             {alerts.map((a) => (
               <article key={a.label}>
                 <i>{a.icon}</i>
@@ -509,7 +493,9 @@ export function AdminDashboard({ learners = false, module, activePath }: { learn
                 <button onClick={() => {
                   if(a.resource==="refunds") return location.assign("/admin/payments?view=refunds");
                   if(a.resource==="orders") return location.assign("/admin/payments?status=Failed");
-                  open({ title: a.label, resource: a.resource, params: a.params });
+                  if(a.resource==="feedback") return location.assign("/admin/feedback");
+                  if(a.resource==="recordings") return location.assign("/admin/recordings");
+                  open({ title: a.label, resource: a.resource });
                 }}>
                   {a.action} →
                 </button>

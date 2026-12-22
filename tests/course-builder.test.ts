@@ -3,12 +3,12 @@ import { hashPassword, verifyPassword } from "../backend/auth/crypto";
 import { POST as checkout } from "../backend/app/api/cashfree/order/route";
 import { cashfreeClient } from "../backend/payments/cashfree";
 import { vi } from "vitest";
-import { GET as learn } from "../backend/app/api/learning/builder/route";
+import { GET as learn, POST as uploadMedia } from "../backend/app/api/learning/builder/route";
 import { enrollmentPricing } from "../shared/lib/enrollment-pricing";
 import { GET as list, POST as save } from "../backend/app/api/tutor/builder/route";
-import { GET as reviews } from "../backend/app/api/admin/course-reviews/route";
+import { GET as reviews, POST as checkReview } from "../backend/app/api/admin/course-reviews/route";
 import { GET as catalog } from "../backend/app/api/courses/route";
-import { level } from "../shared/lib/course-builder";
+import { builderReviewItems, level } from "../shared/lib/course-builder";
 import { it, expect } from "vitest";
 import { NextRequest } from "next/server";
 import { PATCH } from "../backend/app/api/admin/[module]/route";
@@ -83,6 +83,29 @@ it.skipIf(!uri)(
       expect((await post({ id, revision: 2, data })).status).toBe(409);
       expect((await reviews(request(t))).status).toBe(403);
       expect((await (await reviews(request(admin))).json())[0].requestId).toBe(proposal.id);
+      const directory = async () => (await reviews(request(admin, "GET", undefined, "?view=all"))).json();
+      expect(await directory()).toEqual(expect.arrayContaining([expect.objectContaining({ id, status: "Pending", levels: 2, lessons: 2, live: false })]));
+      await driver.withDatabase(async db => {
+        await db.collection("courses").insertOne({ id: "legacy-ai", title: "Legacy AI", trackId: "ai", status: "ACTIVE" });
+        await db.collection("batches").insertMany([
+          { id: "legacy-batch", batchCode: "AI-01", status: "UPCOMING", tutorId: "t" },
+          { id: "other-batch", courseId: "other-ai", status: "UPCOMING" },
+        ]);
+        await db.collection("batch_course_assignments").insertOne({ batchId: "legacy-batch", courseId: "legacy-ai", status: "ACTIVE" });
+      });
+      const legacy = (token: string, course = "legacy-ai") => reviews(request(token, "GET", undefined, "?course=" + course + "&release=1"));
+      expect(await (await legacy(admin)).json()).toMatchObject({
+        source: "catalog", live: true, title: "Legacy AI", track: "AI",
+        batches: [{ id: "legacy-batch", code: "AI-01", status: "UPCOMING", tutor: "t", canAssign: true }],
+      });
+      expect((await legacy(t)).status).toBe(403);
+      expect((await legacy(admin, "missing-ai")).status).toBe(404);
+      const mark = (requestId: string, revision: number, item: string, status = "approved", note = "", token = admin, mediaVersion = 0) =>
+        checkReview(request(token, "POST", { id, requestId, revision, item, status, note, mediaVersion }));
+      async function approveRevision(requestId: string, revision: number) {
+        for (const item of builderReviewItems(data)) expect((await mark(requestId, revision, item.key)).status).toBe(200);
+        for (const index of data.levels.keys()) expect((await mark(requestId, revision, "week_" + index)).status).toBe(200);
+      }
       const lookup = () => catalog(request(t, "GET", undefined, "?courseId=" + id));
       expect((await lookup()).status).toBe(404);
       const decide = () =>
@@ -90,8 +113,23 @@ it.skipIf(!uri)(
           request(admin, "PATCH", { id: proposal.id, status: "APPROVED", decisionNote: "Ready" }),
           context("requests"),
         );
+      expect((await decide()).status).toBe(409);
+      expect((await mark(proposal.id, 2, "week_0")).status).toBe(409);
+      expect((await mark(proposal.id, 2, "lesson_0_0", "approved", "", t)).status).toBe(403);
+      await approveRevision(proposal.id, 2);
+      const media = await uploadMedia(new NextRequest("https://example.test/api/learning/builder?" + new URLSearchParams({
+        course: id, requestId: proposal.id, revision: "2", mediaVersion: "0", target: "0_0_material", name: "review.pdf",
+      }), { method: "POST", headers: { authorization: "Bearer " + admin, origin: "https://example.test" }, body: "%PDF-fixture" }));
+      expect(media.status).toBe(200);
+      const withMedia = await media.json();
+      expect(withMedia.data.levels[0].lessons[0].materials[0].name).toBe("review.pdf");
+      expect((await mark(proposal.id, 2, "test_0")).status).toBe(409);
+      expect((await decide()).status).toBe(409);
+      for (const item of ["lesson_0_0", "material_0_0_0", "week_0"])
+        expect((await mark(proposal.id, 2, item, "approved", "", admin, 1)).status).toBe(200);
       expect((await decide()).status).toBe(200);
       expect((await decide()).status).toBe(409);
+      expect(await directory()).toEqual(expect.arrayContaining([expect.objectContaining({ id, status: "Published", live: true })]));
       const live = await (await lookup()).json();
       expect(live.course).toMatchObject({
         price: 4499,
@@ -196,6 +234,7 @@ it.skipIf(!uri)(
       });
       expect((await (await student("split")).json()).levels).toHaveLength(2);
       const second = await (await send(4)).json();
+      expect((await mark(second.id, 4, "test_0", "changes", "Add an explanation")).status).toBe(200);
       expect(
         (
           await PATCH(
@@ -204,16 +243,20 @@ it.skipIf(!uri)(
           )
         ).status,
       ).toBe(200);
+      expect((await (await list(request(t))).json()).rows[0]).toMatchObject({ status: "Rejected", checks: { test_0: { status: "changes", note: "Add an explanation" } } });
       expect((await (await lookup()).json()).course.price).toBe(4499);
       const edited = { ...data, title: "Revised course", price: 3999, split: false };
       const revised = await (await post({ id, revision: 5, data: edited })).json();
       expect(revised.publishedRevision).toBe(2);
       const third = await (await send(6)).json();
+      expect((await mark(second.id, 4, "test_0")).status).toBe(409);
+      expect((await (await reviews(request(admin, "GET", undefined, "?course=" + id))).json()).checks).toBeUndefined();
+      await approveRevision(third.id, 6);
       expect((await (await student("full")).json()).title).toBe(data.title);
       expect(
         (
           await PATCH(
-            request(admin, "PATCH", { id: third.id, status: "APPROVED", decisionNote: "Reviewed" }),
+            request(admin, "PATCH", { id: third.id, status: "APPROVED", decisionNote: "Reviewed", publishGrades: [5, 7, 10] }),
             context("requests"),
           )
         ).status,
@@ -222,6 +265,7 @@ it.skipIf(!uri)(
         id,
         title: edited.title,
         price: 3999,
+        targetGrades: [5, 7, 10],
         parts: null,
       });
       expect((await (await student("full")).json()).title).toBe(edited.title);

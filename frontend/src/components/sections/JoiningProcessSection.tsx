@@ -1,5 +1,7 @@
 "use client";
 
+import { subscriptionPriceSummary, subscriptionGstLabel } from "@shared/lib/subscription-pricing";
+
 import { Container } from "@/components/ui/Container";
 import { cn } from "@/lib/utils";
 
@@ -20,7 +22,7 @@ export function JoiningProcessSection() {
     {
       step: "STEP 3",
       title: "Enrol and pay",
-      desc: "Pay in full, or in two parts for ₹500 more.",
+      desc: `Choose ${subscriptionPriceSummary}. ${subscriptionGstLabel}.`,
       dark: false,
     },
     {

@@ -165,6 +165,10 @@ describe("End-to-End Payment + Cashfree Refund Pipeline, Dispatcher & DB Load", 
     expect(refundJson.status).toBe("success");
     expect(refundJson.refund.status).toBe("INITIATED");
     expect(refundJson.refund.gatewayRefundId).toBe("CF_REF_998877");
+    expect(await dbRouter.get("refund_submissions", refundJson.refund.id, "commerce")).toMatchObject({
+      orderId, paymentId: refundJson.refund.paymentId, amountInPaise: refundJson.refund.amountInPaise,
+      refundSpeed: "STANDARD", approvedBy: expect.any(String),
+    });
     const refundId: string = refundJson.refund.id;
 
     // 4. Duplicate Refund Attempt Must Be Blocked With 409 Conflict

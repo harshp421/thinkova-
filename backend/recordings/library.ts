@@ -19,6 +19,7 @@ export type TutorPublication = {
   batchId?: string;
   weekNumber: number;
   title: string;
+  description?: string;
   videoUrl: string;
   metadata?: RecordingMetadata;
   publishedAt: Date;

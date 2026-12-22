@@ -1,5 +1,7 @@
 "use client";
 
+import { subscriptionPriceSummary, subscriptionGstLabel } from "@shared/lib/subscription-pricing";
+
 import { usePathname } from "next/navigation";
 import { siteConfig } from "@/data/site";
 import { Logo } from "@/components/ui/Logo";
@@ -27,15 +29,15 @@ export function BottomCTABar() {
         <div className="flex items-center gap-3">
           <Logo imageClassName="h-7 w-auto" />
           <span className="text-xs text-[#A7ACB8]">
-            8-week AI course · 90 min a week
+            Thinkova subscription
           </span>
         </div>
 
         {/* Right group: price + WhatsApp + Enrol (matches Figma stick pad image exactly) */}
         <div className="flex items-center gap-8">
           <div className="flex flex-col gap-0.5 items-start">
-            <span className="text-sm font-semibold text-white">₹4,999</span>
-            <span className="text-xs text-[#A7ACB8]">₹2,500 to join</span>
+            <span className="text-sm font-semibold text-white">{subscriptionPriceSummary}</span>
+            <span className="text-xs text-[#A7ACB8]">{subscriptionGstLabel}</span>
           </div>
           <a
             href={siteConfig.whatsappUrl}

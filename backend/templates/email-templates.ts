@@ -215,17 +215,17 @@ export const emailTemplates = {
   }),
 
   /**
-   * 4. Installment 2 Reminder (3 Days Prior to Level 5)
+   * 4. Installment 2 Reminder
    */
   installmentReminder: (d: InstallmentReminderData) => ({
     subject: `Reminder: Installment 2 due for ${d.studentName}'s ThinkOva Course (${d.dueDate})`,
-    text: `Hi ${d.parentName},\n\n${d.studentName} is reaching Level 5 (${d.levelStartName})! The final installment of ${d.installmentAmount} is due by ${d.dueDate}.\n\nPay online: ${d.paymentUrl}`,
+    text: `Hi ${d.parentName},\n\nThe final installment of ${d.installmentAmount} for ${d.studentName}'s course is due by ${d.dueDate}.\n\nPay online: ${d.paymentUrl}`,
     html: `
       <div style="${baseStyles}">
         <div style="${cardStyles}">
           <h2 style="color: #0E0F12; margin-top: 0;">Installment 2 Reminder</h2>
           <p>Hi <strong>${d.parentName}</strong>,</p>
-          <p><strong>${d.studentName}</strong> has completed the foundational levels and is now advancing to Level 5 (<em>${d.levelStartName}</em>) at <strong>${d.schoolName}</strong>!</p>
+          <p>The second payment for <strong>${d.studentName}</strong>'s ThinkOva course at <strong>${d.schoolName}</strong> is coming due.</p>
           
           <div style="background: #F4F3EE; border-radius: 10px; padding: 18px; margin: 20px 0;">
             <p style="margin: 4px 0;"><strong>Installment 2 Amount:</strong> ${d.installmentAmount}</p>

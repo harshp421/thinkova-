@@ -32,6 +32,8 @@ export interface QuizBreakdownItem {
   questionId: string;
   questionNumber: number;
   isCorrect: boolean;
+  selectedOption?: string;
+  correctOption?: string;
   explanation: string;
 }
 

@@ -4,6 +4,7 @@ import { Suspense, useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { formatEnrollmentAmount } from "@shared/lib/enrollment-pricing";
+import { checkoutParentSignIn } from "@/lib/auth-redirect";
 
 type CashfreeWindow = Window & { Cashfree?: (config: { mode: string }) => {
   checkout(options: { paymentSessionId: string; redirectTarget: string }): Promise<{ error?: { message?: string } } | void>;
@@ -26,7 +27,7 @@ function InstallmentPayment() {
       .then(async response => {
         const data = await response.json();
         if (controller.signal.aborted) return;
-        if (response.status === 401) setSignIn(true);
+        if (response.status === 401 || response.status === 403) setSignIn(true);
         else if (response.ok) setQuote(data);
         else setError(data.error || "Unable to load this installment.");
       })
@@ -66,7 +67,7 @@ function InstallmentPayment() {
   return (
     <main className="mx-auto max-w-xl px-6 py-16">
       <h1 className="text-3xl font-semibold">Second installment</h1>
-      {signIn && <Link className="mt-4 inline-block underline" href={`/login?redirect=${encodeURIComponent("/parent/payments?enrollmentId=" + encodeURIComponent(enrollmentId))}`}>Sign in to view your installment</Link>}
+      {signIn && <Link className="mt-4 inline-block underline" href={checkoutParentSignIn("/parent/payments?" + new URLSearchParams({ enrollmentId }))}>Sign in as a parent to view your installment</Link>}
       {error && <p role="alert" className="mt-4 text-red-700">{error}</p>}
       {!quote && !error && !signIn && <p className="mt-4">Loading your installment…</p>}
       {quote && (

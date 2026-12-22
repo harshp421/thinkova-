@@ -1,7 +1,9 @@
 import { Actions } from "./Actions";
 import { useState, type ReactNode } from "react";
-import { ChevronDown, Mail, MessageSquare, Send, Trophy } from "lucide-react";
-import { date, money, type Profile, type Course, type Entry } from "@shared/lib/admin-learners";
+import { ChevronDown, Mail, MessageSquare, Send } from "lucide-react";
+import Link from "next/link";
+import { type Profile, type Entry } from "@shared/lib/admin-learners";
+import { useAdminRecordFormat } from "../AdminPreferences";
 import { api, request, Avatar, Badge, Bar, Modal } from "./Common";
 import s from "./learners.module.css";
 
@@ -15,7 +17,6 @@ function fields(values: Record<string, ReactNode>) {
 }
 type Popup =
   | { kind: "message" | "notes" }
-  | { kind: "issue" | "certificate"; course: Course }
   | { kind: "receipt" | "reminder"; entry: Entry };
 export function Details({
   p,
@@ -28,6 +29,7 @@ export function Details({
   select: (id: string, tab: string) => void;
   refresh: () => void;
 }) {
+  const { date, money } = useAdminRecordFormat();
   const [drawer, open] = useState<{ kind: "move" | "refund" | "pause"; id?: string }>();
   const [popup, show] = useState<Popup>(),
     [notice, tell] = useState("");
@@ -161,20 +163,13 @@ export function Details({
                           : "Not issued"}
                     </td>
                     <td data-label="">
-                      {c.certificate ? (
-                        <button className={s.link} onClick={() => show({ kind: "certificate", course: c })}>
-                          View →
-                        </button>
-                      ) : c.canIssue ? (
-                        <button className={s.link} onClick={() => show({ kind: "issue", course: c })}>
-                          Issue certificate →
-                        </button>
-                      ) : c.moves.length ? (
+                      <Link className={s.link} href={"/admin/certification?" + new URLSearchParams({ studentId: p.id, id: c.id })}>
+                        {c.certificate ? "View certificate →" : "Completion check →"}
+                      </Link>
+                      {!c.certificate && c.moves.length > 0 && (
                         <button className={s.link} onClick={() => open({ kind: "move", id: c.id })}>
                           Move batch →
                         </button>
-                      ) : (
-                        "—"
                       )}
                     </td>
                   </tr>
@@ -285,13 +280,13 @@ function Action({
   close: () => void;
   done: (message: string) => void;
 }) {
+  const { date, money } = useAdminRecordFormat();
   const kind = popup.kind,
-    c = "course" in popup ? popup.course : undefined,
     e = "entry" in popup ? popup.entry : undefined;
   const [busy, setBusy] = useState(false),
     [error, fail] = useState(""),
     [channels, set] = useState(p.channels.filter((x) => kind === "reminder" || x !== "SMS").slice(0, 1));
-  const id = c?.id || e?.id || "";
+  const id = e?.id || "";
   async function submit(data: object = {}) {
     setBusy(true);
     fail("");
@@ -332,43 +327,16 @@ function Action({
           ))
         : "No saved messages.",
     );
-  if (kind === "issue" && c)
-    return modal(
-      "Issue certificate",
-      <>
-        Confirm that {p.name} has completed {c.name} in {c.batch}. This creates a permanent certificate
-        record.
-        <div className={s.actions}>
-          {cancel}
-          <button className={s.primary} disabled={busy} onClick={() => submit()}>
-            Issue certificate
-          </button>
-        </div>
-      </>,
-    );
   const buttons = (
     <div className={s.actions}>
       <button disabled={busy || !p.channels.includes("Email")} className={s.btn} onClick={() => submit()}>
-        {c ? "Send to parent" : "Email to parent"}
+        Email to parent
       </button>
       <a className={s.primary} href={api + "?" + new URLSearchParams({ student: p.id, document: kind, id })}>
         Download PDF
       </a>
     </div>
   );
-  if (kind === "certificate" && c?.certificate)
-    return modal(
-      "Certificate",
-      <>
-        Issued {date(c.certificate.date, true)} · {c.certificate.id}
-        <div className={s.cert}>
-          <Trophy size={28} />
-          CERTIFICATE OF COMPLETION<h2>{p.name}</h2>has completed<b>{c.name}</b>
-          {c.info} {c.tutor && " · Tutor: " + c.tutor}
-        </div>
-        {buttons}
-      </>,
-    );
   if (kind === "receipt" && e)
     return modal(
       "Receipt " + e.receipt,

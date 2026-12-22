@@ -90,6 +90,10 @@ it.skipIf(!uri)(
           "libx264",
           "-preset",
           "ultrafast",
+          "-filter_threads",
+          "1",
+          "-pix_fmt",
+          "yuv444p",
           "-c:a",
           "aac",
           "-f",
@@ -142,6 +146,7 @@ it.skipIf(!uri)(
             contentType: "video/mp4",
             blobName: id + ".mp4",
             originalFileName: "test.mp4",
+            title: "Recording test",
             weekNumber: 1,
             storageAccount: "fixture",
             containerName: "private",
@@ -195,7 +200,7 @@ it.skipIf(!uri)(
         db.collection("batch_course_assignments").updateOne({ batchId }, { $set: { status: "INACTIVE" } }),
       );
       expect((await get("media&height=240")).status).toBe(404);
-      expect(await list()).toEqual({ recordings: [] });
+      expect(await list()).toEqual({ recordings: [], reviews: [] });
     } finally {
       vi.unstubAllGlobals();
       vi.unstubAllEnvs();

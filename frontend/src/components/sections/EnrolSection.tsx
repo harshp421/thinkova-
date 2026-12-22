@@ -1,7 +1,10 @@
 "use client";
 
+import { checkoutParentSignIn } from "@/lib/auth-redirect";
+
 import { readCheckout } from "@/lib/registration-client";
 
+import { subscriptionGstLabel, subscriptionPlans, subscriptionPriceSummary } from "@shared/lib/subscription-pricing";
 import { formatEnrollmentAmount } from "@shared/lib/enrollment-pricing";
 import { useEnrollmentSelection } from "@/lib/enrollment-selection";
 import { enrollmentLink } from "@/lib/enrollment-plan";
@@ -103,18 +106,18 @@ export function EnrolSection() {
     }
   }, [user, activeStudent]);
 
-  const currentAmount = pricing && (payPlan === "full" ? pricing.full : pricing.first);
+  const currentAmount = subscriptionPlans[payPlan].amountInPaise / 100;
 
   const handleEnrolSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setEnrolError("");
     if (isLoading || !currentAmount) return;
 
-    if (!user) {
+    if (user?.role !== "PARENT") {
       setEnrolError("Please sign up or log in before enrolling your child.");
       if (typeof window !== "undefined") {
         const destination = enrollmentLink(courseId, payPlan, "enrol-title");
-        window.location.href = `/signup?redirectTo=${encodeURIComponent(destination)}`;
+        window.location.assign(user ? checkoutParentSignIn(destination) : `/signup-student?redirectTo=${encodeURIComponent(destination)}`);
       }
       return;
     }
@@ -155,12 +158,16 @@ export function EnrolSection() {
           schoolUid: schoolCode.trim().toUpperCase(),
           grade: Number(grade.replace("Grade ", "")),
           courseId,
-          paymentPlan: payPlan === "full" ? "FULL" : "INSTALLMENTS",
+          subscriptionPlan: payPlan,
           termsAccepted: consent,
           amountInRupees: currentAmount,
         }),
       });
       const result = await readCheckout(res, refresh);
+      if (result.learningUrl) {
+        window.location.assign(result.learningUrl);
+        return;
+      }
       if (result.paymentSessionId) {
         // eslint-disable-next-line @typescript-eslint/no-explicit-any
         const loadCashfreeSdk = (): Promise<any> => {
@@ -253,7 +260,7 @@ export function EnrolSection() {
                   <div>
                     <h3 className="text-base font-semibold text-[#0B0C0F]">Choose how to pay</h3>
                     <p className="mt-0.5 text-xs text-[#5A5F6B]">
-                      Fees from ₹3,999. Two parts cost ₹500 more.
+                      {subscriptionPriceSummary}. {subscriptionGstLabel}.
                     </p>
                   </div>
                 </div>
@@ -305,7 +312,7 @@ export function EnrolSection() {
                         <strong>Sign up or log in is required to enrol</strong> so your child&apos;s progress and kit are securely tracked in your parent portal.
                       </span>
                       <a
-                        href="/signup?redirectTo=%2F%23enrol-title"
+                        href="/signup-student?redirectTo=%2F%23enrol-title"
                         className="shrink-0 rounded-lg bg-[#FF6B2C] px-3 py-1.5 font-semibold text-white transition hover:bg-[#E05316]"
                       >
                         Sign Up
@@ -485,42 +492,42 @@ export function EnrolSection() {
                     </label>
                     <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2">
                       <div
-                        onClick={() => setPayPlan("full")}
+                        onClick={() => setPayPlan("monthly")}
                         className={cn(
                           "flex flex-col justify-between min-h-[110px] cursor-pointer rounded-2xl border p-5 transition-all duration-200",
-                          payPlan === "full"
+                          payPlan === "monthly"
                             ? "border-[#FF6B2C] bg-[#FF6B2C]/10 ring-1 ring-[#FF6B2C]"
                             : "border-[#E3E1D9] bg-[#FBF9F5] hover:border-[#D1CFC7]"
                         )}
                       >
                         <div className="flex items-center justify-between gap-2">
-                          <span className="text-[13px] font-bold text-[#0B0C0F]">Pay in full</span>
+                          <span className="text-[13px] font-bold text-[#0B0C0F]">Monthly</span>
                           <span className="shrink-0 rounded-full bg-emerald-100 px-2.5 py-0.5 text-[10px] font-bold text-emerald-700">
-                            Save ₹500
+                            Includes 18% GST
                           </span>
                         </div>
                         <div className="mt-2 text-[22px] font-bold text-[#0B0C0F] leading-none">
-                          {pricing ? formatEnrollmentAmount(pricing.full) : "—"}
+                          {formatEnrollmentAmount(subscriptionPlans.monthly.amountInPaise / 100)}
                         </div>
                         <p className="mt-1 text-xs text-[#5A5F6B]">One payment today</p>
                       </div>
 
                       <div
-                        onClick={() => setPayPlan("installments")}
+                        onClick={() => setPayPlan("yearly")}
                         className={cn(
                           "flex flex-col justify-between min-h-[110px] cursor-pointer rounded-2xl border p-5 transition-all duration-200",
-                          payPlan === "installments"
+                          payPlan === "yearly"
                             ? "border-[#FF6B2C] bg-[#FF6B2C]/10 ring-1 ring-[#FF6B2C]"
                             : "border-[#E3E1D9] bg-[#FBF9F5] hover:border-[#D1CFC7]"
                         )}
                       >
                         <div className="flex items-center justify-between gap-2">
-                          <span className="text-[13px] font-bold text-[#0B0C0F]">Two parts</span>
+                          <span className="text-[13px] font-bold text-[#0B0C0F]">Yearly</span>
                         </div>
                         <div className="mt-2 text-[22px] font-bold text-[#0B0C0F] leading-none">
-                          {pricing ? formatEnrollmentAmount(pricing.first) : "—"} now
+                          {formatEnrollmentAmount(subscriptionPlans.yearly.amountInPaise / 100)} / year
                         </div>
-                        <p className="mt-1 text-xs text-[#5A5F6B]">Second part by Level 5</p>
+                        <p className="mt-1 text-xs text-[#5A5F6B]">Renews manually · includes 18% GST</p>
                       </div>
                     </div>
                   </div>

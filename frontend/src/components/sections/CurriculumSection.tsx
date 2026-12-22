@@ -151,7 +151,7 @@ export function CurriculumSection() {
                     <p className="text-xs text-white/50">Grades 5–7 · 6 weeks</p>
                   </div>
                   <div className="flex items-center gap-2 text-sm font-semibold text-[#FF6B2C]">
-                    <span>₹5,499</span>
+                    <span>View course</span>
                     <ArrowRight className="size-4" />
                   </div>
                 </div>
@@ -167,7 +167,7 @@ export function CurriculumSection() {
                     <p className="text-xs text-white/50">Grades 8–11 · 8 weeks</p>
                   </div>
                   <div className="flex items-center gap-2 text-sm font-semibold text-[#FF6B2C]">
-                    <span>₹6,999</span>
+                    <span>View course</span>
                     <ArrowRight className="size-4" />
                   </div>
                 </div>
@@ -214,7 +214,7 @@ export function CurriculumSection() {
                     Grades 6–11
                   </span>
                   <span className="font-semibold text-[#0B0C0F] group-hover:text-[#FF6B2C]">
-                    from ₹4,999 →
+                    View track →
                   </span>
                 </div>
               </div>
@@ -257,7 +257,7 @@ export function CurriculumSection() {
                     Grades 5–11
                   </span>
                   <span className="font-semibold text-[#0B0C0F] group-hover:text-[#FF6B2C]">
-                    from ₹4,499 →
+                    View track →
                   </span>
                 </div>
               </div>
@@ -300,7 +300,7 @@ export function CurriculumSection() {
                     Grades 5–11
                   </span>
                   <span className="font-semibold text-[#0B0C0F] group-hover:text-[#FF6B2C]">
-                    from ₹3,999 →
+                    View track →
                   </span>
                 </div>
               </div>
@@ -343,7 +343,7 @@ export function CurriculumSection() {
                     Grades 6–11
                   </span>
                   <span className="font-semibold text-[#0B0C0F] group-hover:text-[#FF6B2C]">
-                    from ₹3,999 →
+                    View track →
                   </span>
                 </div>
               </div>

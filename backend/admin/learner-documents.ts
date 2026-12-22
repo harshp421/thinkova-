@@ -33,7 +33,7 @@ export async function learnerDocument(p: Profile, kind: string, id: string) {
   line("thinkova", 23, accent, true);
   if (c) {
     doc.moveDown();
-    line("CERTIFICATE OF COMPLETION", 17);
+    line(c.certificate!.title || "CERTIFICATE OF COMPLETION", 17);
     line(p.name, 32, ink, true);
     line("has completed");
     line(c.name, 24, ink, true);

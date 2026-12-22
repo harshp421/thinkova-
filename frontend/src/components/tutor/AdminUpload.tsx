@@ -18,9 +18,9 @@ export function AdminUpload({ session }: { session: TutorClassSession }) {
       try {
         const result = await readRecordingJob(job, c.signal);
         if (c.signal.aborted) return;
-        if (result.status === "READY") {
+        if (result.status === "READY" || result.status === "PENDING_REVIEW" || result.status === "REJECTED") {
           setReady(true);
-          setMessage("Published to this batch.");
+          setMessage(result.status === "READY" ? "Published to this batch." : result.status === "REJECTED" ? "Changes requested." : "Ready for recording review.");
           return;
         }
         if (result.status === "failed") {
@@ -33,7 +33,7 @@ export function AdminUpload({ session }: { session: TutorClassSession }) {
         if (c.signal.aborted) return;
         setMessage("Reconnecting to processing job…");
       }
-      timer = setTimeout(check, 5000);
+      timer = setTimeout(check, 3000);
     }
     void check();
     return () => {
@@ -66,7 +66,7 @@ export function AdminUpload({ session }: { session: TutorClassSession }) {
     <div className="rounded-xl bg-stone-50 p-4 text-sm">
       {!job && (
         <label>
-          Upload the downloaded recording for this batch and week
+          Upload and publish the recording for this batch and week
           <input
             className="block max-w-full py-3"
             type="file"

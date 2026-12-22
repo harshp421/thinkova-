@@ -3,11 +3,12 @@
 import React, { useState, useEffect, useRef } from "react";
 import { Check, CheckCircle2, ChevronRight, FileText, Loader2, Paperclip, UploadCloud } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { TASK_DEFINITIONS, BuildTaskData, SubmittedFile } from "@shared/data/learning-tasks";
+import { finalPortfolioTask, finalPortfolioTaskId, TASK_DEFINITIONS, BuildTaskData, SubmittedFile } from "@shared/data/learning-tasks";
 
 export interface BuildTaskSectionProps {
   studentId: string;
   activeTaskId: string;
+  initialTermId?: string;
   onCloseTask: () => void;
   onNavigateLive: () => void;
 }
@@ -15,14 +16,15 @@ export interface BuildTaskSectionProps {
 export function BuildTaskSection({
   studentId,
   activeTaskId,
+  initialTermId,
   onCloseTask,
   onNavigateLive,
 }: BuildTaskSectionProps) {
   const [activeTaskData, setActiveTaskData] = useState<BuildTaskData>(
-    () => TASK_DEFINITIONS[activeTaskId] || TASK_DEFINITIONS["level-6-memory"]!,
+    () => activeTaskId === finalPortfolioTaskId ? finalPortfolioTask : TASK_DEFINITIONS[activeTaskId] || TASK_DEFINITIONS["level-6-memory"]!,
   );
   const [taskFiles, setTaskFiles] = useState<SubmittedFile[]>([]);
-  const [selection, selectTerm] = useState("");
+  const [selection, selectTerm] = useState(initialTermId || "");
   const [termId, setTerm] = useState("");
   const [terms, setTerms] = useState<
     { termId: string; batchCode: string; courseTitle: string; enrolledAt: string }[]

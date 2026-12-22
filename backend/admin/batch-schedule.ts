@@ -5,6 +5,7 @@ import { database, DashboardError } from "./access";
 import { invalidateOverview } from "./queries";
 import { writeWorkflow } from "@backend/database/admin-dashboard";
 import { tutorDashboardDb } from "@backend/database/tutor-dashboard";
+import { closeEndedClasses } from "@backend/lib/class-completion";
 import { activeSeat, allowsLive } from "@backend/lib/enrolment-access";
 import { visibleSchool, generatedSchoolIds } from "@backend/lib/school-identity";
 import { notificationDispatcher } from "@backend/notifications/dispatcher";
@@ -485,11 +486,13 @@ export async function readBatches(params: URLSearchParams) {
         const to = indiaSlot(z.string().date().parse(params.get("to")));
         if (!(to > from) || +to - +from > 42 * dayMs)
           return problem("Choose a calendar range up to 42 days.", 400);
+        const range = {
+          batchId: { $in: catalog.batches.filter((b) => b.status !== "Draft").map((b) => b.id) },
+          startsAt: { $gte: from, $lt: to },
+        };
+        await closeEndedClasses(schools, range);
         const rows = await sessionRows(schools)
-          .find({
-            batchId: { $in: catalog.batches.filter((b) => b.status !== "Draft").map((b) => b.id) },
-            startsAt: { $gte: from, $lt: to },
-          })
+          .find(range)
           .sort({ startsAt: 1, id: 1 })
           .toArray();
         return { classes: await classViews(schools, catalog.batches, catalog.tutors, rows) };
@@ -498,6 +501,7 @@ export async function readBatches(params: URLSearchParams) {
       const batch = catalog.batches.find((row) => row.id === id);
       if (!batch) return problem("Batch unavailable.", 404);
       const group = await batchRecord(schools, id);
+      await closeEndedClasses(schools, { batchId: id });
       const [terms, classes, tutorOptions] = await Promise.all([
         commerce.collection("enrollments").find(rosterFilter(id)).toArray(),
         sessionRows(schools).find({ batchId: id }).sort({ startsAt: 1 }).toArray(),

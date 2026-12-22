@@ -7,6 +7,7 @@ import { notificationDispatcher } from "@backend/notifications/dispatcher";
 import { DashboardError, database } from "./access";
 import { profile } from "./learners";
 import { learnerDocument } from "./learner-documents";
+import { issueCertificate } from "./certification";
 import { claimPaymentReminder } from "./payment-reminders";
 
 const key = z.string().trim().min(1).max(180);
@@ -58,6 +59,7 @@ export async function act(db: Db, schools: Db, actor: string, body: unknown) {
   const a = input.parse(body);
   if (a.kind === "refund") return requestRefund(a, actor);
   if (a.kind === "review") return reviewRefund(a, actor);
+  if (a.kind === "issue") return issueCertificate(db, schools, actor, a.student, a.id);
   const { result: p, parent, es } = await profile(db, schools, a.student);
   if (a.kind === "pause") {
     const c = p.courses.find((c) => c.id === a.id),
@@ -74,40 +76,6 @@ export async function act(db: Db, schools: Db, actor: string, body: unknown) {
     return pauseCourse(a, actor, e, c.name, p.channels.includes("Email") ? parent?.email : undefined);
   }
   if (a.kind === "resume") return resumeCourse(a, actor, schools);
-  if (a.kind === "issue") {
-    const course = p.courses.find((c) => c.id === a.id),
-      en = es.find((e) => e.id === a.id);
-    if (!course?.canIssue || !en)
-      return conflict("Only completed courses without a certificate are eligible.");
-    const issued = await db
-      .collection<{
-        _id: string;
-        id: string;
-        studentId: string;
-        courseId: string;
-        enrollmentId: string;
-        status: string;
-        issuedAt: Date;
-        issuedBy: string;
-      }>("certificates")
-      .updateOne(
-        { _id: en.id },
-        {
-          $setOnInsert: {
-            id: "CERT-" + crypto.randomUUID().toUpperCase(),
-            studentId: p.id,
-            courseId: en.courseId,
-            enrollmentId: en.id,
-            status: "ISSUED",
-            issuedAt: new Date(),
-            issuedBy: actor,
-          },
-        },
-        { upsert: true },
-      );
-    if (!issued.upsertedCount) return conflict("Certificate already recorded.");
-    return { message: "Certificate issued." };
-  }
   if (a.kind === "move") {
     const course = p.courses.find((c) => c.id === a.id),
       e = es.find((x) => x.id === a.id);

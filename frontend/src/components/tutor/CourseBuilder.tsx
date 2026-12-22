@@ -3,6 +3,8 @@ import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } fro
 import { ArrowRight, Plus, Search, Bot, Network, Gamepad2, X, CirclePlay } from "lucide-react";
 import {
   content,
+  builderGrades,
+  builderReviewItems,
   gradeLabel,
   level,
   problem,
@@ -16,7 +18,7 @@ import s from "./CourseBuilder.module.css";
 
 type Track = { id: string; name?: string; title?: string };
 const base = "#course-builder";
-const grades = [4, 5, 6, 7, 8];
+const grades = builderGrades;
 const endpoint = "/api/tutor/builder";
 function listen(fn: () => void) {
   window.addEventListener("hashchange", fn);
@@ -28,7 +30,7 @@ async function api(url: string, body?: unknown) {
     url,
     body
       ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }
-      : { cache: "no-store" },
+      : { cache: "no-store", signal: AbortSignal.timeout(12000) },
   );
   const data = await res.json();
   if (!res.ok) throw Error(data.error || "Please retry.");
@@ -195,8 +197,8 @@ export function CourseBuilder() {
           setTracks(r.tracks);
         }
       })
-      .catch(() => {
-        if (active) fail("Course library unavailable.");
+      .catch((error) => {
+        if (active) fail(error.name === "Error" ? error.message : "Course library temporarily unavailable.");
       })
       .finally(() => {
         if (active) setBusy(false);
@@ -439,6 +441,10 @@ export function CourseBuilder() {
           </div>
           {alert}
           {current.note && <p>Admin feedback — {current.note}</p>}
+          {current.status === "Rejected" && <ul>{builderReviewItems(current.data).flatMap(item => {
+            const check = current.checks?.[item.key];
+            return check?.status === "changes" ? [<li key={item.key}>Level {item.index + 1} · {item.title} — {check.note}</li>] : [];
+          })}</ul>}
           {current.status === "Pending" ? (
             <section>
               <h2>Awaiting admin review</h2>

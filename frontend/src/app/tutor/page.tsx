@@ -1,21 +1,17 @@
 "use client";
 
 import React, { useState, useEffect } from "react";
+import { useRouter } from "next/navigation";
 import { TutorWorkspace, type TutorSection } from "@/components/tutor/TutorWorkspace";
 import {
   Check,
   Star,
   Award,
   AlertCircle,
-  Send,
   ShieldCheck,
-  ExternalLink,
-  RefreshCw,
-  Cloud,
 } from "lucide-react";
 
 import { useAuth } from "@/lib/auth-context";
-import { cn } from "@/lib/utils";
 import {RecordingLibrary} from "@/components/tutor/RecordingLibrary";
 import { TutorCalendar } from "@/components/tutor/TutorCalendar";
 
@@ -77,6 +73,18 @@ import {DoubtInbox} from "@/components/doubts/DoubtInbox";
 import {useDoubts} from "@/components/doubts/useDoubts";
 
 export default function TutorDashboardPage() {
+  const { user, isLoading, sessionError, retrySession } = useAuth();
+  const router = useRouter();
+  useEffect(() => {
+    if (isLoading || sessionError || user?.role === "TUTOR") return;
+    router.replace(user?.role === "SUPER_ADMIN" ? "/admin" : "/login-tutor");
+  }, [isLoading, sessionError, user?.role, router]);
+  if (sessionError) return <main id="main"><p role="alert">Unable to verify your tutor session.</p><button onClick={() => void retrySession()}>Retry</button></main>;
+  if (isLoading || user?.role !== "TUTOR") return <main id="main"><p role="status">Loading Tutor Portal…</p></main>;
+  return <TutorDashboard />;
+}
+
+function TutorDashboard() {
   const { user, logout } = useAuth();
   const [activeTab, setActiveTab] = useState<TutorSection>("dashboard");
   const [isLoading, setIsLoading] = useState<boolean>(true);
@@ -236,8 +244,6 @@ export default function TutorDashboardPage() {
     <TutorWorkspace questions={doubts.items} doubtError={doubts.error} openBatch={id=>{setBatchId(id);setActiveTab("roster")}}
       section={activeTab} select={setActiveTab} name={displayTutorName} initials={displayTutorInitials}
       signOut={() => void logout().catch(() => setDataError("Sign-out failed. Please try again."))}>
-        {user?.role === "SUPER_ADMIN" && <a href="/admin/recordings" className="font-semibold underline">View published recordings</a>}
-        {user?.role === "SUPER_ADMIN" && <a href="/admin/schools" className="font-semibold underline">School approvals</a>}
         {dataError && <p role="alert" className="rounded-xl bg-amber-50 p-3 text-sm text-amber-900">{dataError}</p>}
         {batchSection && batches.length > 0 && <label className="block text-sm font-medium">Assigned batch
           <select value={batchId || batch?.id || ""} disabled={isLoading} onChange={e => setBatchId(e.target.value)} className="ml-2 rounded-lg border border-stone-300 bg-white px-3 py-2">

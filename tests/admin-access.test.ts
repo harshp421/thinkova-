@@ -8,7 +8,8 @@ import { graphMailer } from "@backend/notifications/graph-mailer";
 import { POST as login } from "@backend/app/api/auth/login/route";
 import { POST as admin } from "@backend/app/api/auth/admin/route";
 import { POST as invite } from "@backend/app/api/admin/admin-invites/route";
-import { createSessionToken, verifySessionToken } from "@backend/lib/auth-session";
+import { createSessionToken, signedSessionClaims, verifySessionToken } from "@backend/lib/auth-session";
+import { testTutorEnabled } from "@backend/lib/test-admin";
 
 const email = "owner@example.test";
 const password = "private-test-password";
@@ -156,6 +157,8 @@ describe("Thinkova admin verification", () => {
     await dbRouter.upsert("tutors", { id: profileId, userId: testId, status: "ACTIVE", backgroundVerified: true }, "schools");
     expect((await signIn("tutor", "wrong")).status).toBe(401);
     expect((await signIn("admin")).status).toBe(403);
+    expect((await signIn("student")).status).toBe(403);
+    expect((await login(request({ email: testEmail, password }, "", "auth/login"))).status).toBe(200);
     const response = await signIn();
     expect(response.status).toBe(200);
     const token = response.cookies.get("thinkova_session")!.value;
@@ -165,8 +168,18 @@ describe("Thinkova admin verification", () => {
     expect(await verifySessionToken(token)).toBeNull();
     vi.stubEnv("THINKOVA_ENABLE_TEST_TUTOR", "true");
     vi.stubEnv("NODE_ENV", "production");
+    expect(testTutorEnabled()).toBe(false);
     expect((await signIn()).status).toBe(403);
     expect(await verifySessionToken(token)).toBeNull();
+    // Allowed on local production builds (loopback DASHBOARD_ORIGIN, non-cloud) when explicitly enabled
+    vi.stubEnv("DASHBOARD_ORIGIN", "http://localhost:3107");
+    expect(testTutorEnabled()).toBe(true);
+    expect(signedSessionClaims(token)).toMatchObject({ userId: testId, role: "TUTOR", tutorProfileId: profileId });
+    // Still blocked on cloud deployments even if DASHBOARD_ORIGIN is loopback
+    vi.stubEnv("VERCEL", "1");
+    expect(testTutorEnabled()).toBe(false);
+    expect((await signIn()).status).toBe(403);
+    expect(signedSessionClaims(token)).toBeNull();
   });
   it("blocks alternate portals and invalid credentials", async () => {
     for (const portal of [undefined, "tutor", "student"])

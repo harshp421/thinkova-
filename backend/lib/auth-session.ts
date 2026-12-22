@@ -152,8 +152,9 @@ export async function verifySessionToken(token: string, adminRead = false): Prom
 async function verifyAccount(payload: AuthSessionPayload): Promise<AuthSessionPayload | null> {
   const session = await dbRouter.get<{ userId: string }>("sessions", payload.sessionId, "commerce");
   if (session?.userId !== payload.userId) return null;
-  const account = await dbRouter.get<{ role: string; email: string }>("users", payload.userId, "commerce");
+  const account = await dbRouter.get<{ role: string; email: string; adminDisabled?: boolean }>("users", payload.userId, "commerce");
   if (!account || account.role !== payload.role || account.email !== payload.email) return null;
+  if (payload.role === "SUPER_ADMIN" && account.adminDisabled) return null;
   if (payload.role === "TUTOR" && payload.tutorProfileId) {
     const [profile] = await dbRouter.find("tutors", {
       id: payload.tutorProfileId, userId: payload.userId, status: "ACTIVE", backgroundVerified: true,

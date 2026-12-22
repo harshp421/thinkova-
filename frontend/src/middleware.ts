@@ -1,5 +1,16 @@
 import { NextRequest, NextResponse } from "next/server";
 
+async function accessResponse(url: URL, headers: Headers) {
+  try {
+    const response = await fetch(url, { headers, cache: "no-store", redirect: "error", signal: AbortSignal.timeout(5000) });
+    if (![502, 503, 504].includes(response.status)) return response;
+    await response.body?.cancel();
+  } catch {
+    // Give a cold local backend or a brief transport failure one bounded retry.
+  }
+  return fetch(url, { headers, cache: "no-store", redirect: "error", signal: AbortSignal.timeout(10000) });
+}
+
 export async function middleware(req: NextRequest) {
   const admin = req.nextUrl.pathname.split("/")[1] === "admin";
   const tutor = req.nextUrl.pathname.split("/")[1] === "tutor";
@@ -15,17 +26,22 @@ export async function middleware(req: NextRequest) {
   if (authorization) headers.set("authorization", authorization);
   try {
     const origin = process.env.BACKEND_ORIGIN || "http://127.0.0.1:4000";
-    const response = await fetch(new URL("/api/auth/page-access", origin), {
-      headers, cache: "no-store", redirect: "error", signal: AbortSignal.timeout(12000),
-    });
+    const response = await accessResponse(new URL("/api/auth/page-access", origin), headers);
     if (response.status === 401) return NextResponse.redirect(login);
     if (!response.ok) throw new Error("Session service unavailable");
     const { role } = await response.json();
+    if (!["PARENT", "TUTOR", "SUPER_ADMIN", "SCHOOL_ADMIN"].includes(role)) {
+      throw new Error("Invalid session service response");
+    }
     if (admin && role !== "SUPER_ADMIN") {
       login.searchParams.set("error", "admin_required");
       return NextResponse.redirect(login);
     }
-    if (tutor && role !== "TUTOR" && role !== "SUPER_ADMIN") {
+    if (tutor && role === "SUPER_ADMIN") {
+      // Keep the browser origin and clear tutor-only fragments such as #profile.
+      return new NextResponse(null, { status: 307, headers: { Location: "/admin#", "Cache-Control": "no-store" } });
+    }
+    if (tutor && role !== "TUTOR") {
       login.searchParams.set("error", "tutor_only");
       return NextResponse.redirect(login);
     }
@@ -35,7 +51,9 @@ export async function middleware(req: NextRequest) {
     }
     return NextResponse.next();
   } catch {
-    return new NextResponse("The login service is temporarily unavailable.", { status: 503 });
+    return new NextResponse("The login service is temporarily unavailable. Refresh this page to try again.", {
+      status: 503, headers: { "Cache-Control": "no-store", "Retry-After": "5" },
+    });
   }
 }
 

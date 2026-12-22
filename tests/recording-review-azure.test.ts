@@ -4,6 +4,8 @@ import { promisify } from "node:util";
 import { GET as playback } from "../backend/app/api/learning/videos/blob/[uploadId]/route";
 import { GET as studentVideos } from "../backend/app/api/learning/videos/route";
 import { GET as tutorVideos } from "../backend/app/api/tutor/videos/route";
+import { GET as tutorRecordings } from "../backend/app/api/tutor/recordings/route";
+import { GET as studentClasses } from "../backend/app/api/learning/class-sessions/route";
 import { POST as reserve } from "../backend/app/api/tutor/videos/upload/route";
 import { GET as preview, POST as resume, PUT as transfer } from "../backend/app/api/tutor/videos/upload/[uploadId]/route";
 import { tmpdir } from "node:os";
@@ -23,6 +25,10 @@ import { GET as readAssessment, POST as writeAssessment } from "../backend/app/a
 import { mkdir, stat } from "node:fs/promises";
 import { runNextRecording } from "../backend/recordings/source-worker";
 import { setTimeout as delay } from "node:timers/promises";
+import { randomUUID } from "node:crypto";
+import { recordingChecklist } from "../shared/lib/recording-review";
+import { tutorDashboardDb } from "../backend/database/tutor-dashboard";
+import { DELETE as deleteRecordingRoute } from "../backend/app/api/azure/recording/route";
 
 it.skipIf(process.env.THINKOVA_TEST_AZURE_REVIEW !== "1")("publishes a tutor recording directly and plays the private Azure MP4", async () => {
   const uri = process.env.THINKOVA_CLASS_TEST_MONGO_URI || "";
@@ -30,6 +36,9 @@ it.skipIf(process.env.THINKOVA_TEST_AZURE_REVIEW !== "1")("publishes a tutor rec
   const driver = new MongoDatabaseDriver(uri.replace("thinkova_class_test", "thinkova_review_test"));
   dbRouter.registerDriver("review-test", driver);
   dbRouter.setDomainRoute("schools", "review-test");
+  const commerce = new MongoDatabaseDriver(uri.replace("thinkova_class_test", "thinkova_review_commerce_test"));
+  dbRouter.registerDriver("review-commerce-test", commerce);
+  dbRouter.setDomainRoute("commerce", "review-commerce-test");
   const env = parseEnv(await readFile("backend/.env", "utf8"));
   for (const [k,v] of Object.entries(env)) if ((k.startsWith("AZURE_STORAGE_") || ["FFMPEG_PATH", "FFPROBE_PATH"].includes(k)) && v) vi.stubEnv(k,v);
   const temp = await mkdtemp(path.join(tmpdir(), "review-"));
@@ -114,7 +123,7 @@ it.skipIf(process.env.THINKOVA_TEST_AZURE_REVIEW !== "1")("publishes a tutor rec
   expect((await stat(path.join(temp, active + ".source"))).isDirectory()).toBe(true);
   const reserved = await reserve(new NextRequest("http://localhost/api/tutor/videos/upload",{method:"POST",
     headers:{...headers,"content-type":"application/json"},body:JSON.stringify({courseId:"robotics-starter",batchId:"fixture-batch",weekNumber:1,
-      fileName:"fixture.mp4",contentType:"video/mp4",sizeBytes:bytes.length,transfer:"backend"})}));
+      fileName:"fixture.mp4",title:"Fixture recording",description:"Synthetic recording",contentType:"video/mp4",sizeBytes:bytes.length,transfer:"backend"})}));
   expect(reserved.status).toBe(200);
   const ticket = await reserved.json();
   const context = {params:Promise.resolve({uploadId:ticket.videoId})};
@@ -127,6 +136,10 @@ it.skipIf(process.env.THINKOVA_TEST_AZURE_REVIEW !== "1")("publishes a tutor rec
     }),context);
     expect(await (await send()).json()).toMatchObject({status:"READY",videoId:ticket.videoId});
     const stored = await driver.withDatabase(db => db.collection("video_uploads").findOne({ id: ticket.videoId }));
+    expect(stored?.videoUrl).toBe("/api/learning/videos/blob/" + ticket.videoId);
+    expect(stored?.blobUrl).toMatch(/^https:\/\/.+\.mp4$/);
+    expect(stored?.uploadedAt).toBeInstanceOf(Date);
+    expect(stored?.title).toBe("Fixture recording");
     expect(stored?.metadata).toMatchObject({ width: 320, height: 180, hasAudio: true, chapters: [] });
     expect(stored?.metadata.durationSeconds).toBeCloseTo(2, 1);
     expect(await (await send()).json()).toMatchObject({status:"READY",videoId:ticket.videoId});
@@ -149,6 +162,12 @@ it.skipIf(process.env.THINKOVA_TEST_AZURE_REVIEW !== "1")("publishes a tutor rec
     const tutorLibrary = await tutorVideos(new NextRequest("http://localhost/api/tutor/videos?courseId=robotics-starter", { headers:tutorHeaders }));
     expect(await tutorLibrary.json()).toMatchObject({ courses: [{ id: "robotics-starter" }],
       recordings: [{ _id: ticket.videoId, tutorId: "fixture-tutor" }] });
+    const library = await tutorRecordings(new NextRequest("http://localhost/api/tutor/recordings", { headers: tutorHeaders }));
+    expect(await library.json()).toMatchObject({ recordings: [{ id: ticket.videoId, title: "Fixture recording", videoUrl: stored?.videoUrl }] });
+    const learnerLibrary = await studentClasses(new NextRequest("http://localhost/api/learning/class-sessions?recordings=1&studentId=" + eligible.studentId, { headers: eligible.headers }));
+    expect(await learnerLibrary.json()).toMatchObject({ replays: [{ _id: ticket.videoId, videoUrl: stored?.videoUrl }] });
+    const unrelatedLibrary = await studentClasses(new NextRequest("http://localhost/api/learning/class-sessions?recordings=1&studentId=" + otherBatch.studentId, { headers: otherBatch.headers }));
+    expect(await unrelatedLibrary.json()).toMatchObject({ replays: [] });
     const endpoint = new NextRequest("http://localhost/api/learning/videos/blob/"+ticket.videoId,{headers});
     const redirect = await playback(endpoint,context);
     expect(redirect.status).toBe(307);
@@ -171,11 +190,145 @@ it.skipIf(process.env.THINKOVA_TEST_AZURE_REVIEW !== "1")("publishes a tutor rec
     expect(frames).toBe(48);
     await run(ffmpeg,["-loglevel","error","-xerror","-i",replay,"-map","0:a:0","-f","null","-"]);
     console.log({videoId:ticket.videoId, inputBytes:bytes.length, storedBytes:downloaded.length,decodedFrames:frames});
+    // A high-bitrate, fast-start MP4 must skip both segment and adaptive re-encoding.
+    const optimizedFile = path.join(temp, "high-bitrate.mp4");
+    await run(ffmpeg, ["-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=size=1280x720:rate=30",
+      "-f", "lavfi", "-i", "sine=frequency=440", "-t", "2", "-c:v", "libx264", "-threads", "2",
+      "-preset", "ultrafast", "-profile:v", "high", "-b:v", "8M", "-minrate", "8M", "-maxrate", "8M", "-bufsize", "8M",
+      "-x264-params", "nal-hrd=cbr", "-pix_fmt", "yuv420p", "-c:a", "aac", "-movflags", "+faststart", optimizedFile]);
+    const optimized = new Uint8Array(await readFile(optimizedFile));
+    expect(optimized.length * 8 / 2).toBeGreaterThan(4_000_000);
+    expect(optimized.length).toBeLessThan(8 * 1024 ** 2);
+    const adminClassId = randomUUID();
+    await driver.withDatabase(db => tutorDashboardDb(db).collection("class_sessions").insertOne({
+      id: adminClassId, batchId: "fixture-batch", courseId: "robotics-starter", tutorId: "fixture-tutor", weekNumber: 7,
+      title: "Admin recording", status: "COMPLETED", startsAt: new Date(Date.now() - 3600_000), endsAt: new Date(),
+    }));
+    const optimizedTicket = await (await reserve(new NextRequest("http://localhost/api/tutor/videos/upload", {
+      method: "POST", headers: { ...headers, "content-type": "application/json" },
+      body: JSON.stringify({ classId: adminClassId, approvalRequired: true, courseId: "robotics-starter", batchId: "fixture-batch", weekNumber: 7,
+        fileName: "optimized.mp4", contentType: "video/mp4", sizeBytes: optimized.length, transfer: "chunks", sourceIdentity: sourceDigest(optimized) }),
+    }))).json();
+    const optimizedContext = { params: Promise.resolve({ uploadId: optimizedTicket.videoId }) };
+    const optimizedUrl = "http://localhost" + optimizedTicket.uploadUrl;
+    const optimizedRow = () => driver.withDatabase(db => db.collection("video_uploads").findOne({ id: optimizedTicket.videoId }));
+    const previousAdaptiveLimit = process.env.RECORDING_ADAPTIVE_MAX_SECONDS;
+    vi.stubEnv("RECORDING_ADAPTIVE_MAX_SECONDS", "1200");
+    try {
+      expect((await transfer(new NextRequest(optimizedUrl + "?chunk=0", { method: "PUT",
+        headers: { ...headers, "x-chunk-sha256": sourceDigest(optimized) }, body: optimized }), optimizedContext)).status).toBe(200);
+      expect((await resume(new NextRequest(optimizedUrl, { method: "POST", headers }), optimizedContext)).status).toBe(200);
+      const prepareStarted = performance.now();
+      await runNextRecording("encode");
+      const prepareMs = Math.round(performance.now() - prepareStarted);
+      const prepared = await optimizedRow();
+      expect(prepared).toMatchObject({ status: "STAGED", storedSizeBytes: optimized.length, renditions: [] });
+      expect(Object.keys(prepared?.job?.segments || {})).toHaveLength(0);
+      const publishStarted = performance.now();
+      await runNextRecording("publish");
+      console.log({ compatibleMp4Bytes: optimized.length, prepareMs, azurePublishMs: Math.round(performance.now() - publishStarted) });
+      const ready = await optimizedRow();
+      expect(ready).toMatchObject({ classId: adminClassId, status: "READY", renditions: [] });
+      expect(ready?.approvalRequired).toBeUndefined();
+      expect(await getAzureVideoProperties(config, ready!.blobName)).toMatchObject({ sizeBytes: optimized.length, contentType: "video/mp4" });
+      const originalBlob = await fetch(generateBlobSas(config, ready!.blobName, "r"));
+      expect(originalBlob.ok).toBe(true);
+      expect(sourceDigest(new Uint8Array(await originalBlob.arrayBuffer()))).toBe(sourceDigest(optimized));
+      const protectedPath = "http://localhost/api/learning/videos/blob/" + optimizedTicket.videoId;
+      const signed = await playback(new NextRequest(protectedPath, { headers: eligible.headers }), optimizedContext);
+      expect(signed.status).toBe(307);
+      const delivery = new URL(signed.headers.get("location")!);
+      expect(delivery.pathname.endsWith("/" + optimizedTicket.videoId + ".mp4")).toBe(true);
+      expect(delivery.searchParams.get("sp")).toBe("r");
+      const startup = await fetch(delivery, { headers: { Range: "bytes=0-63" }, redirect: "error" });
+      expect(startup.status).toBe(206);
+      expect(startup.headers.get("content-range")).toBe(`bytes 0-63/${optimized.length}`);
+      await startup.body?.cancel();
+      expect((await playback(new NextRequest(protectedPath, { headers: otherBatch.headers }), optimizedContext)).status).toBe(404);
+      const adminList = await listPublished(new NextRequest("http://localhost/api/admin/recordings", { headers }));
+      expect(await adminList.json()).toMatchObject({ recordings: expect.arrayContaining([
+        expect.objectContaining({ id: optimizedTicket.videoId, status: "READY", adaptive: false, videoUrl: "/api/learning/videos/blob/" + optimizedTicket.videoId }),
+      ]) });
+    } finally {
+      vi.stubEnv("RECORDING_ADAPTIVE_MAX_SECONDS", previousAdaptiveLimit);
+      const record = await optimizedRow();
+      if (record) {
+        for (const track of record.renditions || []) await deleteFixture(record.blobName + ".hls-" + track.height + ".ts");
+        await deleteFixture(record.blobName);
+      }
+    }
+    const reviewClassId = randomUUID();
+    await driver.withDatabase(db => tutorDashboardDb(db).collection("class_sessions").insertOne({
+      id: reviewClassId, batchId: "fixture-batch", courseId: "robotics-starter", tutorId: "fixture-tutor", weekNumber: 2,
+      title: "Review recording", status: "COMPLETED", startsAt: new Date(Date.now() - 3600_000), endsAt: new Date(),
+    }));
+    const reviewTickets: string[] = [];
+    try {
+      async function reviewUpload(actorHeaders: Record<string, string>, replacesId?: string) {
+        const result = await reserve(new NextRequest("http://localhost/api/tutor/videos/upload", {
+          method: "POST", headers: { ...actorHeaders, "content-type": "application/json" },
+          body: JSON.stringify({ classId: reviewClassId, courseId: "robotics-starter", batchId: "fixture-batch", weekNumber: 2,
+            fileName: "review.mp4", title: "Review recording", contentType: "video/mp4", sizeBytes: bytes.length, transfer: "backend",
+            ...(replacesId ? { replacesId } : {}) }),
+        }));
+        expect(result.status).toBe(200);
+        const { videoId, uploadUrl } = await result.json();
+        reviewTickets.push(videoId);
+        if (!replacesId) {
+          // Exercise review and replacement for Admin uploads that were reserved under the old policy.
+          await driver.withDatabase(db => db.collection("video_uploads").updateOne({ id: videoId }, { $set: { approvalRequired: true } }));
+        }
+        const ctx = { params: Promise.resolve({ uploadId: videoId }) };
+        const uploaded = await transfer(new NextRequest("http://localhost" + uploadUrl, {
+          method: "PUT", headers: { ...actorHeaders, "content-type": "video/mp4" }, body: bytes,
+        }), ctx);
+        expect(await uploaded.json()).toMatchObject({ status: "PENDING_REVIEW" });
+        return { id: videoId, ctx };
+      }
+      const original = await reviewUpload(headers);
+      const decision = (id: string, action: "approve" | "changes", checks: string[], note: string, token = admin) =>
+        unpublish(new NextRequest("http://localhost/api/admin/recordings", {
+          method: "POST", headers: { authorization: "Bearer " + token, "content-type": "application/json" },
+          body: JSON.stringify({ id, action, checks, note }),
+        }));
+      const checks = recordingChecklist.map(item => item.key);
+      const reviewPath = "http://localhost/api/learning/videos/blob/" + original.id;
+      expect((await playback(new NextRequest(reviewPath, { headers: eligible.headers }), original.ctx)).status).toBe(404);
+      expect((await playback(new NextRequest(reviewPath, { headers }), original.ctx)).status).toBe(307);
+      expect((await decision(original.id, "approve", checks.slice(0, 4), "")).status).toBe(422);
+      expect((await decision(original.id, "changes", checks.slice(0, 3), "")).status).toBe(422);
+      expect((await decision(original.id, "changes", checks.slice(0, 3), "Please replace the audio.")).status).toBe(200);
+      expect(await (await tutorRecordings(new NextRequest("http://localhost/api/tutor/recordings", { headers: tutorHeaders }))).json())
+        .toMatchObject({ reviews: [{ id: original.id, status: "REJECTED", review: { note: "Please replace the audio." } }] });
+      const correction = await reviewUpload(tutorHeaders, original.id);
+      expect((await decision(correction.id, "approve", checks, "", owner)).status).toBe(403);
+      expect((await decision(correction.id, "approve", checks, "")).status).toBe(200);
+      expect((await decision(correction.id, "approve", checks, "")).status).toBe(200);
+      const correctedPath = "http://localhost/api/learning/videos/blob/" + correction.id;
+      expect((await playback(new NextRequest(correctedPath, { headers: eligible.headers }), correction.ctx)).status).toBe(307);
+      expect((await playback(new NextRequest(correctedPath, { headers: otherBatch.headers }), correction.ctx)).status).toBe(404);
+      expect(await (await tutorRecordings(new NextRequest("http://localhost/api/tutor/recordings", { headers: tutorHeaders }))).json())
+        .toMatchObject({ recordings: expect.arrayContaining([expect.objectContaining({ id: correction.id })]), reviews: [] });
+      const savedReview = await driver.withDatabase(db => db.collection("video_uploads").findOne({ id: correction.id }));
+      expect(savedReview).toMatchObject({ status: "READY", replacesId: original.id, review: { checks, reviewer: "admin" } });
+      expect(await driver.withDatabase(db => db.collection("video_uploads").findOne({ id: original.id })))
+        .toMatchObject({ status: "REJECTED", supersededBy: correction.id });
+      // Remove the synthetic publication from the shared fixture before testing the other weeks.
+      expect((await unpublish(new NextRequest("http://localhost/api/admin/recordings", {
+        method: "POST", headers: { ...headers, "content-type": "application/json" },
+        body: JSON.stringify({ action: "unpublish", id: correction.id }),
+      }))).status).toBe(200);
+    } finally {
+      for (const id of reviewTickets) {
+        const record = await driver.withDatabase(db => db.collection("video_uploads").findOne({ id }));
+        if (record) await deleteFixture(record.blobName);
+      }
+    }
 
     const lecture = path.join(temp, "lecture.mp4");
     await run(ffmpeg, ["-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=size=1280x720:rate=24",
       "-f", "lavfi", "-i", "sine=frequency=440", "-t", "8", "-c:v", "libx264",
-      "-preset", "ultrafast", "-crf", "15", "-c:a", "aac", lecture]);
+      "-preset", "ultrafast", "-crf", "15", "-filter_threads", "1", "-pix_fmt", "yuv444p", "-c:a", "aac", lecture]);
     const lectureBytes = new Uint8Array(await readFile(lecture));
     vi.stubEnv("VIDEO_SEGMENT_SECONDS", "3");
     const chunkTicket = await (await reserve(new NextRequest("http://localhost/api/tutor/videos/upload", {
@@ -239,6 +392,8 @@ it.skipIf(process.env.THINKOVA_TEST_AZURE_REVIEW !== "1")("publishes a tutor rec
       const final = await chunkRow();
       expect(final).toMatchObject({ status: "READY", metadata: { width: 1280, height: 720, hasAudio: true },
         job: { state: "done", progress: 100 } });
+      expect(final?.videoUrl).toBe("/api/learning/videos/blob/" + chunkTicket.videoId);
+      expect(final?.blobUrl).toMatch(/^https:\/\/.+\.mp4$/);
       expect(final?.job?.segments?.["0"]).toEqual(interrupted?.job?.segments?.["0"]);
       expect(Object.keys(final?.job?.segments ?? {})).toHaveLength(3);
       expect(await (await enqueue()).json()).toMatchObject({ status: "READY", videoId: chunkTicket.videoId });
@@ -265,6 +420,18 @@ it.skipIf(process.env.THINKOVA_TEST_AZURE_REVIEW !== "1")("publishes a tutor rec
       const hidden = await studentVideos(new NextRequest("http://localhost/api/learning/videos?studentId=" +
         eligible.studentId + "&courseId=robotics-starter&weekNumber=6", { headers: eligible.headers }));
       expect(await hidden.json()).toMatchObject({ recordings: [], hasUploadedVideo: false });
+      const erase = (token: string, url = publishedPath) => deleteRecordingRoute(new NextRequest("http://localhost/api/azure/recording", {
+        method: "DELETE", headers: { authorization: "Bearer " + token, "content-type": "application/json" },
+        body: JSON.stringify({ id: chunkTicket.videoId, videoUrl: url }),
+      }));
+      expect((await erase(owner)).status).toBe(403);
+      expect((await erase(admin, "/api/learning/videos/blob/" + ticket.videoId)).status).toBe(400);
+      expect(await (await erase(admin)).json()).toMatchObject({ status: "DELETED" });
+      expect(await (await erase(admin)).json()).toMatchObject({ status: "DELETED" });
+      expect(await getAzureVideoProperties(config, final!.blobName)).toBeNull();
+      for (const track of final?.renditions || []) expect(await getAzureVideoProperties(config, final!.blobName + ".hls-" + track.height + ".ts")).toBeNull();
+      expect(await chunkRow()).toMatchObject({ status: "DELETED" });
+      expect(await driver.withDatabase(db => tutorDashboardDb(db).collection("tutor_recording_publications").findOne({ _id: chunkTicket.videoId }))).toBeNull();
       console.log("Verified interrupted compression, Azure publication under the same UUID, and scoped student playback.");
     } finally {
       if(row){
@@ -272,7 +439,13 @@ it.skipIf(process.env.THINKOVA_TEST_AZURE_REVIEW !== "1")("publishes a tutor rec
         await deleteFixture(row.blobName);
       }
     }
-    const samples = [lectureBytes, lectureBytes, bytes, new Uint8Array(downloaded)];
+    // Keep the legacy range/retry fixture large enough to span two Azure blocks after compression.
+    const stressSource = path.join(temp, "stress-source.mp4");
+    await run(ffmpeg, ["-loglevel", "error", "-f", "lavfi", "-i", "testsrc2=size=1280x720:rate=24",
+      "-f", "lavfi", "-i", "sine=frequency=440", "-t", "8", "-c:v", "libx264",
+      "-preset", "ultrafast", "-crf", "15", "-c:a", "aac", stressSource]);
+    const stressBytes = new Uint8Array(await readFile(stressSource));
+    const samples = [stressBytes, stressBytes, bytes, new Uint8Array(downloaded)];
     const attempts = await Promise.allSettled(samples.map(async (file, index) => {
       const started = performance.now();
       const reserved = await reserve(new NextRequest("http://localhost/api/tutor/videos/upload", {
@@ -348,7 +521,7 @@ it.skipIf(process.env.THINKOVA_TEST_AZURE_REVIEW !== "1")("publishes a tutor rec
     try {
       await deleteFixture(upload.blobName);
     } finally {
-      await driver.disconnect();
+      await Promise.all([driver.disconnect(), commerce.disconnect()]);
       await rm(temp,{recursive:true,force:true});
       vi.unstubAllEnvs();
     }

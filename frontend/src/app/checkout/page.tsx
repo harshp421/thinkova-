@@ -1,8 +1,11 @@
 "use client";
 import { readEnrollmentPlan } from "@/lib/enrollment-plan";
 
+import { checkoutParentSignIn } from "@/lib/auth-redirect";
+import { checkoutParentSchema } from "@shared/lib/validations";
 import { readCheckout } from "@/lib/registration-client";
 
+import { subscriptionPlans, subscriptionGstPercent, yearlySavings, yearlyDiscountPercent } from "@shared/lib/subscription-pricing";
 import { formatEnrollmentAmount } from "@shared/lib/enrollment-pricing";
 import { useEnrollmentPricing } from "@/lib/use-enrollment-pricing";
 import React, { useState, useEffect, useMemo } from "react";
@@ -28,30 +31,27 @@ import { LoadingSessionOverlay } from "@/components/ui/LoadingSessionOverlay";
 export default function CheckoutPage() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const { user, activeStudent, students, isLoading: authLoading } = useAuth();
+  const { user, activeStudent, students, isLoading: authLoading, sessionError, retrySession } = useAuth();
 
   // Selected course from URL or default to game design matching Image 3
+  const renewOnly = searchParams.get("renew") === "1";
   const courseId = searchParams.get("courseId") || "game-design-starter";
 
-  const { pricing, unavailable, refresh,course:live } = useEnrollmentPricing(courseId);
+  const { unavailable, refresh,course:live } = useEnrollmentPricing(courseId);
   const course=live??getCourseById(courseId);
 
   const studentIdParam = searchParams.get("studentId");
   const checkoutPath = `/checkout?${searchParams.toString()}`;
+  const parentSignIn = checkoutParentSignIn(checkoutPath);
 
-  // Task 6: Mandatory signup/login check before checkout / enrolment
   useEffect(() => {
-    if (!authLoading) {
-      if (!user) {
-        router.replace(`/signup?redirectTo=${encodeURIComponent(checkoutPath)}`);
-      }
-    }
-  }, [authLoading, user, checkoutPath, router]);
+    if (!authLoading && !user && !sessionError) router.replace(parentSignIn);
+  }, [authLoading, user, sessionError, parentSignIn, router]);
 
   const targetStudent = useMemo(() => {
     if (studentIdParam) {
       const match = students.find((s) => s.id === studentIdParam);
-      if (match) return match;
+      return match ?? null;
     }
     if (activeStudent) return activeStudent;
     if (students.length > 0 && students[0]) return students[0];
@@ -63,11 +63,11 @@ export default function CheckoutPage() {
   const studentGrade = targetStudent?.currentGrade;
 
   // Plan state
-  const [paymentPlan, setPaymentPlan] = useState<"full" | "installments">(readEnrollmentPlan(searchParams) ?? "full");
+  const [paymentPlan, setPaymentPlan] = useState<"monthly" | "yearly">(readEnrollmentPlan(searchParams) ?? "monthly");
 
   // Parent form state (pre-filled with real authenticated parent details)
   const [parentName, setParentName] = useState(user?.fullName || "");
-  const [parentEmail, setParentEmail] = useState(user?.email || "");
+  const parentEmail = user?.email || "";
   const [parentPhone, setParentPhone] = useState(user?.phone || "");
   const [schoolCode, setSchoolCode] = useState(
     targetStudent?.schoolUid || ""
@@ -75,9 +75,8 @@ export default function CheckoutPage() {
 
   useEffect(() => {
     if (user) {
-      if (user.fullName) setParentName(user.fullName);
-      if (user.email) setParentEmail(user.email);
-      if (user.phone) setParentPhone(user.phone);
+      setParentName(user.fullName || user.username || "");
+      setParentPhone(user.phone || "");
     }
   }, [user]);
 
@@ -90,61 +89,83 @@ export default function CheckoutPage() {
   const [termsAccepted, setTermsAccepted] = useState(false);
   const [errorMessage, setErrorMessage] = useState("");
 
-  const fullPrice = pricing?.full;
-  useEffect(()=>{if(pricing?.split===false)setPaymentPlan("full")},[pricing?.split]);
-  const payTodayAmount = pricing && (paymentPlan === "full" ? pricing.full : pricing.first);
-  const secondPartAmount = pricing?.second;
+  const [coverage, setCoverage] = useState<{ studentId: string; expiresAt: string | null } | null>(null);
+  const [coverageFailure, setCoverageFailure] = useState<string | null>(null);
+  const [coverageAttempt, setCoverageAttempt] = useState(0);
+  const targetStudentId = user?.role === "PARENT" ? targetStudent?.id : undefined;
+  useEffect(() => {
+    if (!targetStudentId) return;
+    const controller = new AbortController();
+    fetch("/api/cashfree/order?studentId=" + encodeURIComponent(targetStudentId), {
+      cache: "no-store", signal: AbortSignal.any([controller.signal, AbortSignal.timeout(8000)]),
+    }).then(async (response) => {
+      if (!response.ok) throw Error("Plan status unavailable.");
+      const result = await response.json();
+      if (!controller.signal.aborted) setCoverage({ studentId: targetStudentId, expiresAt: result.expiresAt });
+    }).catch(() => { if (!controller.signal.aborted) setCoverageFailure(targetStudentId); });
+    return () => controller.abort();
+  }, [targetStudentId, coverageAttempt]);
+  const alreadyCovered = coverage?.studentId === targetStudentId && !!coverage?.expiresAt &&
+    +new Date(coverage.expiresAt) > Date.now();
+  const payTodayAmount = subscriptionPlans[paymentPlan].amountInPaise / 100;
+  const mayRenew = coverage?.studentId === targetStudentId && !!coverage?.expiresAt && !alreadyCovered;
 
-  const handlePayAndEnrol = async () => {
-    if (!user) {
-      router.push(`/signup?redirectTo=${encodeURIComponent(checkoutPath)}`);
-      return;
-    }
+  const handlePayAndEnrol = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (user?.role !== "PARENT" || isProcessing) return;
 
-    if (!targetStudent) {
-      const selection = new URLSearchParams({ courseId: course.id, enrolPlan: paymentPlan });
-      router.push(`/tell-us-child?${selection}`);
-      return;
-    }
-    if (!studentGrade || !Number.isInteger(studentGrade) || studentGrade < 1 || studentGrade > 12) {
+    if (renewOnly && !mayRenew) return;
+    if (!targetStudent) return;
+    if (!renewOnly && (!studentGrade || !Number.isInteger(studentGrade) || studentGrade < 1 || studentGrade > 12)) {
       setErrorMessage("Please update the student's grade before checkout.");
       return;
     }
-    if (!payTodayAmount || !termsAccepted) return;
+    const parent = checkoutParentSchema.safeParse({ parentName, parentEmail, parentPhone });
+    if (!parent.success) {
+      setErrorMessage(parent.error.issues[0]?.message || "Check the required parent details.");
+      return;
+    }
+    if (!renewOnly && !/^[A-Z0-9_-]{1,64}$/.test(schoolCode.trim().toUpperCase())) {
+      setErrorMessage("Enter the school code provided by your school.");
+      return;
+    }
+    if (coverage?.studentId !== targetStudent.id || !termsAccepted) return;
     setIsProcessing(true);
     setErrorMessage("");
 
     try {
-      const effectiveStudentId = targetStudent?.id || (user ? `std_${user.id}` : "student");
-      const siteOrigin =
-        typeof window !== "undefined" && window.location.protocol === "https:"
-          ? window.location.origin
-          : "https://www.thinkova.ai";
-      const returnUrl = `${siteOrigin}/confirmation?order_id={order_id}&courseId=${encodeURIComponent(
-        course.id
-      )}&studentId=${encodeURIComponent(effectiveStudentId)}&plan=${paymentPlan}&paid=${payTodayAmount}`;
-
-      // 1. Invoke Cashfree Backend Order Generation
       const cashfreeRes = await fetch("/api/cashfree/order", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
           studentId: targetStudent?.id,
           studentName,
-          parentName: parentName || user.fullName,
-          parentEmail: parentEmail || user.email,
-          parentPhone: parentPhone || user.phone,
+          ...parent.data,
           schoolUid: schoolCode.trim().toUpperCase(),
           grade: studentGrade,
-          paymentPlan: paymentPlan === "full" ? "FULL" : "INSTALLMENTS",
+          subscriptionPlan: paymentPlan,
+          joinOnly: alreadyCovered && !renewOnly,
+          renewOnly,
           termsAccepted,
           amountInRupees: payTodayAmount,
           courseId: course.id,
           courseTitle: course.title,
-          returnUrl,
         }),
       });
+      if (cashfreeRes.status === 401) {
+        router.replace(parentSignIn);
+        return;
+      }
+      if (cashfreeRes.status === 403) {
+        void retrySession();
+        throw Error("Sign in with the learner’s parent account.");
+      }
       const cfData = await readCheckout(cashfreeRes, refresh);
+      if (cfData.learningUrl) {
+        void retrySession();
+        router.push(cfData.learningUrl);
+        return;
+      }
       // 2. Live Cashfree SDK Checkout v3
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const loadCashfreeSdk = (): Promise<any> => {
@@ -174,15 +195,16 @@ export default function CheckoutPage() {
 
       try {
         const cashfree = await loadCashfreeSdk();
-        await cashfree.checkout({
+        const result = await cashfree.checkout({
           paymentSessionId: cfData.paymentSessionId,
           redirectTarget: "_self",
         });
+        if (result?.error) setErrorMessage(result.error.message || "Cashfree could not open checkout. Try again.");
         return;
       } catch (sdkErr) {
         console.warn("[Cashfree Checkout SDK non-fatal, redirecting to hosted gateway]", sdkErr);
         if (cfData.checkoutUrl) {
-          window.location.href = cfData.checkoutUrl;
+          window.location.assign(cfData.checkoutUrl);
           return;
         }
         throw sdkErr;
@@ -195,6 +217,30 @@ export default function CheckoutPage() {
     }
   };
 
+  if (sessionError && !user) return <main className="grid min-h-screen place-content-center gap-4" role="alert">
+    <p>Your checkout session could not be checked.</p>
+    <button type="button" className="underline" onClick={() => void retrySession()}>Try again</button>
+  </main>;
+  if (user && user.role !== "PARENT") return <main className="grid min-h-screen place-content-center gap-4">
+    <h1 className="text-2xl font-semibold">Continue with a parent account</h1>
+    <p>Sign in as the learner’s parent or guardian to enrol or pay.</p>
+    <Link className="underline" href={parentSignIn}>Sign in as a parent</Link>
+  </main>;
+  if (!user && !authLoading) return null;
+  if (user && !targetStudent) {
+    const addLearnerHref = "/tell-us-child?" + new URLSearchParams({ courseId, enrolPlan: paymentPlan });
+    const retained = new URLSearchParams(searchParams.toString());
+    retained.delete("studentId");
+    retained.set("enrolPlan", paymentPlan);
+    return <main className="mx-auto max-w-lg space-y-4 p-10">
+      <h1 className="text-2xl font-semibold">{students.length ? "Select a learner for checkout" : "Add a learner before checkout"}</h1>
+      {students.map(student => <Link key={student.id} className="block underline"
+        href={"/checkout?" + new URLSearchParams({ ...Object.fromEntries(retained), studentId: student.id })}>
+        {student.fullName}
+      </Link>)}
+      {!renewOnly && <Link className="block underline" href={addLearnerHref}>Add a learner</Link>}
+    </main>;
+  }
   if(course.id!==courseId)return <main className="p-10">{unavailable?"Course unavailable":"Loading course..."}</main>;
   if (authLoading && !user) {
     return (
@@ -256,12 +302,19 @@ export default function CheckoutPage() {
                     </div>
                   </div>
 
-                  <Link
-                    href="/who-is-learning"
-                    className="text-xs font-semibold text-[#FF6026] hover:underline transition"
-                  >
-                    Change
-                  </Link>
+                  {students.length > 1 && <label className="text-xs font-semibold text-[#5A5F6B]">
+                    Change learner
+                    <select className="ml-2 rounded border p-1" value={targetStudentId} onChange={event => {
+                      const next = new URLSearchParams(searchParams.toString());
+                      next.set("studentId", event.target.value);
+                      next.set("enrolPlan", paymentPlan);
+                      setTermsAccepted(false);
+                      setErrorMessage("");
+                      router.replace("/checkout?" + next);
+                    }}>
+                      {students.map(student => <option key={student.id} value={student.id}>{student.fullName}</option>)}
+                    </select>
+                  </label>}
                 </div>
               </section>
 
@@ -276,84 +329,26 @@ export default function CheckoutPage() {
                   </h2>
                 </div>
                 <p className="mt-1 text-xs text-[#5A5F6B]">
-                  {pricing?.split?"Two parts total "+formatEnrollmentAmount(pricing.total)+".":"One payment for the full course."}
+                  {renewOnly && alreadyCovered ? "This learner’s plan is still active." :
+                    renewOnly && !mayRenew ? "Renewal is available after a previous plan expires." :
+                    alreadyCovered ? "This course is included in the learner’s current plan." :
+                    `Includes ${subscriptionGstPercent}% GST. Renew manually after each paid period.`}
                 </p>
-
-                <div className="mt-5 grid grid-cols-1 sm:grid-cols-2 gap-4">
-                  {/* Pay in full */}
-                  <div
-                    onClick={() => setPaymentPlan("full")}
-                    className={cn(
-                      "cursor-pointer rounded-2xl p-5 transition-all duration-200 border-2 relative",
-                      paymentPlan === "full"
-                        ? "border-[#FF6026] bg-white shadow-sm"
-                        : "border-[#ECE9E2] bg-white hover:border-[#D5D0C5]"
-                    )}
-                  >
-                    <div className="flex items-center justify-between">
-                      <span className="text-sm font-semibold text-[#0B0C0F]">
-                        Pay in full
-                      </span>
-                      <div
-                        className={cn(
-                          "size-5 rounded-full border flex items-center justify-center",
-                          paymentPlan === "full"
-                            ? "border-[#FF6026] bg-[#FF6026]"
-                            : "border-[#D5D0C5]"
-                        )}
-                      >
-                        {paymentPlan === "full" && (
-                          <div className="size-2 rounded-full bg-white" />
-                        )}
-                      </div>
-                    </div>
-                    <div className="mt-3 text-2xl font-bold tracking-tight text-[#0B0C0F]">
-                      {fullPrice ? formatEnrollmentAmount(fullPrice) : "—"}
-                    </div>
-                    <p className="mt-1 text-xs text-[#5A5F6B]">
-                      One payment {course.kitIncluded?"with kit":""}
-                    </p>
-                  </div>
-
-                  {pricing?.split && (
-                  <div
-                    onClick={() => setPaymentPlan("installments")}
-                    className={cn(
-                      "cursor-pointer rounded-2xl p-5 transition-all duration-200 border-2 relative",
-                      paymentPlan === "installments"
-                        ? "border-[#FF6026] bg-white shadow-sm"
-                        : "border-[#ECE9E2] bg-white hover:border-[#D5D0C5]"
-                    )}
-                  >
-                    <div className="flex items-center justify-between">
-                      <span className="text-sm font-semibold text-[#0B0C0F]">
-                        Two parts
-                      </span>
-                      <div
-                        className={cn(
-                          "size-5 rounded-full border flex items-center justify-center",
-                          paymentPlan === "installments"
-                            ? "border-[#FF6026] bg-[#FF6026]"
-                            : "border-[#D5D0C5]"
-                        )}
-                      >
-                        {paymentPlan === "installments" && (
-                          <div className="size-2 rounded-full bg-white" />
-                        )}
-                      </div>
-                    </div>
-                    <div className="mt-3 text-2xl font-bold tracking-tight text-[#0B0C0F]">
-                      {pricing ? formatEnrollmentAmount(pricing.first) : "—"} <span className="text-base font-normal text-[#5A5F6B]">today</span>
-                    </div>
-                    <p className="mt-1 text-xs text-[#5A5F6B]">
-                      Then {secondPartAmount ? formatEnrollmentAmount(secondPartAmount) : "—"} before Level {pricing.due}
-                    </p>
-                  </div>)}
-                </div>
+                {(!renewOnly ? !alreadyCovered : mayRenew) && <div className="mt-4 grid gap-3 sm:grid-cols-2">
+                  {Object.entries(subscriptionPlans).map(([key, plan]) => (
+                    <button key={key} type="button" aria-pressed={paymentPlan === key}
+                      onClick={() => setPaymentPlan(key === "yearly" ? "yearly" : "monthly")}
+                      className={cn("rounded-xl border p-4 text-left", paymentPlan === key ? "border-[#FF6026] bg-[#FFF5EF]" : "border-[#E3E0D9]")}>
+                      <span className="block text-sm font-semibold">{plan.label}</span>
+                      <span className="block text-lg font-bold">{formatEnrollmentAmount(plan.amountInPaise / 100)} / {plan.interval}</span>
+                      {key === "yearly" && <span className="block text-xs">{yearlyDiscountPercent}% off · save {formatEnrollmentAmount(yearlySavings / 100)}</span>}
+                    </button>
+                  ))}
+                </div>}
               </section>
 
               {/* Step 3: Parent details */}
-              <section className="rounded-[28px] border border-[#E3E0D9] bg-white p-6 sm:p-7 shadow-[0px_4px_20px_rgba(0,0,0,0.03)]">
+              <form id="checkout-parent-details" onSubmit={handlePayAndEnrol} className="rounded-[28px] border border-[#E3E0D9] bg-white p-6 sm:p-7 shadow-[0px_4px_20px_rgba(0,0,0,0.03)]">
                 <div className="flex items-center gap-2.5">
                   <div className="flex size-6 items-center justify-center rounded-full bg-[#0B0C0F] text-xs font-bold text-white">
                     3
@@ -363,16 +358,16 @@ export default function CheckoutPage() {
                   </h2>
                 </div>
                 <p className="mt-1 text-xs text-[#5A5F6B]">
-                  Receipts and class links go here.
+                  All fields are required. Cashfree uses your account email for receipts.
                 </p>
 
                 <div className="mt-5 grid grid-cols-1 sm:grid-cols-2 gap-4">
                   <div>
-                    <label className="text-xs font-semibold text-[#0B0C0F]">
+                    <label htmlFor="parentName" className="text-xs font-semibold text-[#0B0C0F]">
                       Parent&apos;s full name
                     </label>
                     <input
-                      type="text"
+                      id="parentName" type="text" autoComplete="name" required minLength={2} maxLength={100}
                       value={parentName}
                       onChange={(e) => setParentName(e.target.value)}
                       className="mt-1.5 w-full rounded-xl border border-[#E3E0D9] bg-[#FBFBFA] px-3.5 py-2.5 text-sm font-medium text-[#0B0C0F] outline-none focus:border-[#FF6026] focus:bg-white transition"
@@ -380,20 +375,19 @@ export default function CheckoutPage() {
                   </div>
 
                   <div>
-                    <label className="text-xs font-semibold text-[#0B0C0F]">
+                    <label htmlFor="parentEmail" className="text-xs font-semibold text-[#0B0C0F]">
                       Email
                     </label>
                     <input
-                      type="email"
+                      id="parentEmail" type="email" autoComplete="email" required readOnly
                       value={parentEmail}
-                      onChange={(e) => setParentEmail(e.target.value)}
                       className="mt-1.5 w-full rounded-xl border border-[#E3E0D9] bg-[#FBFBFA] px-3.5 py-2.5 text-sm font-medium text-[#0B0C0F] outline-none focus:border-[#FF6026] focus:bg-white transition"
                     />
                   </div>
 
                   <div>
                     <div className="flex items-center justify-between">
-                      <label className="text-xs font-semibold text-[#0B0C0F]">
+                      <label htmlFor="parentPhone" className="text-xs font-semibold text-[#0B0C0F]">
                         WhatsApp number
                       </label>
                       <span className="text-[11px] text-[#5A5F6B]">
@@ -401,26 +395,26 @@ export default function CheckoutPage() {
                       </span>
                     </div>
                     <input
-                      type="tel"
+                      id="parentPhone" type="tel" autoComplete="tel" required
                       value={parentPhone}
                       onChange={(e) => setParentPhone(e.target.value)}
                       className="mt-1.5 w-full rounded-xl border border-[#E3E0D9] bg-[#FBFBFA] px-3.5 py-2.5 text-sm font-medium text-[#0B0C0F] outline-none focus:border-[#FF6026] focus:bg-white transition"
                     />
                   </div>
 
-                  <div>
-                    <label className="text-xs font-semibold text-[#0B0C0F]">
+                  {!renewOnly && <div>
+                    <label htmlFor="schoolCode" className="text-xs font-semibold text-[#0B0C0F]">
                       School code
                     </label>
                     <input
-                      type="text"
+                      id="schoolCode" type="text"
                       required maxLength={64} placeholder="e.g. TH-1234ABCD" value={schoolCode}
                       onChange={(e) => setSchoolCode(e.target.value)}
                       className="mt-1.5 w-full rounded-xl border border-[#E3E0D9] bg-[#FBFBFA] px-3.5 py-2.5 text-sm font-medium text-[#0B0C0F] outline-none focus:border-[#FF6026] focus:bg-white transition"
                     />
-                  </div>
+                  </div>}
                 </div>
-              </section>
+              </form>
 
               {/* Step 4: Payment method (Matching Image 4) */}
               <section className="rounded-[28px] border border-[#E3E0D9] bg-white p-6 sm:p-7 shadow-[0px_4px_20px_rgba(0,0,0,0.03)]">
@@ -443,6 +437,7 @@ export default function CheckoutPage() {
             <aside className="lg:col-span-5 lg:sticky lg:top-8 space-y-6">
               <div className="rounded-[28px] border border-[#E3E0D9] bg-white p-6 sm:p-7 shadow-[0px_4px_20px_rgba(0,0,0,0.03)]">
                 
+                {renewOnly ? <h3 className="text-xl font-bold">Renew learner subscription</h3> : <>
                 {/* Course Image Preview */}
                 <div className="relative h-[180px] w-full rounded-2xl bg-[#F4F3EE] overflow-hidden flex items-center justify-center p-4">
                   <Image
@@ -467,15 +462,16 @@ export default function CheckoutPage() {
                   </p>
                 </div>
 
+                </>}
                 {/* Price Breakdown */}
                 <div className="mt-6 space-y-2.5 border-t border-[#ECE9E2] pt-5 text-xs text-[#5A5F6B]">
                   <div className="flex justify-between">
-                    <span>Course fee</span>
+                    <span>Subscription</span>
                     <span className="font-semibold text-[#0B0C0F]">
-                      {pricing&&paymentPlan==="installments"?formatEnrollmentAmount(pricing.total):fullPrice ? formatEnrollmentAmount(fullPrice) : "—"}
+                      {alreadyCovered ? "Included" : formatEnrollmentAmount(payTodayAmount)}
                     </span>
                   </div>
-                  {course.kitIncluded&&<div className="flex justify-between">
+                  {!renewOnly && course.kitIncluded&&<div className="flex justify-between">
                     <span>Course kit</span>
                     <span className="font-semibold text-[#1F9D55]">Included</span>
                   </div>}
@@ -491,10 +487,11 @@ export default function CheckoutPage() {
                     Pay today
                   </span>
                   <span className="text-2xl font-bold tracking-tight text-[#0B0C0F]">
-                    {payTodayAmount ? formatEnrollmentAmount(payTodayAmount) : "—"}
+                    {formatEnrollmentAmount(alreadyCovered ? 0 : payTodayAmount)}
                   </span>
                 </div>
 
+                {!renewOnly && <>
                 {/* OUR PROMISE Box matching Image 3 */}
                 <div className="mt-6 rounded-2xl border border-[#FFE5D8] bg-[#FFF8F5] p-4 text-xs">
                   <div className="font-bold uppercase tracking-wider text-[#FF6026] text-[10px]">
@@ -505,26 +502,33 @@ export default function CheckoutPage() {
                   </p>
                 </div>
 
+                </>}
                 <label className="mt-4 flex items-start gap-2 text-sm">
                   <input type="checkbox" checked={termsAccepted} onChange={event => setTermsAccepted(event.target.checked)} />
                   <span>I agree to the <Link href="/legal/terms" className="underline">enrollment terms</Link> and <Link href="/legal/child-safety" className="underline">child safety policy</Link>.</span>
                 </label>
                 {/* Pay Button */}
-                {unavailable && <button type="button" onClick={refresh}>Retry loading price</button>}
+                {!renewOnly && unavailable && <button type="button" onClick={refresh}>Retry loading course</button>}
+                {targetStudentId && coverage?.studentId !== targetStudentId && (
+                  coverageFailure === targetStudentId
+                    ? <button type="button" onClick={() => { setCoverageFailure(null); setCoverageAttempt(attempt => attempt + 1); }}>Retry checking plan status</button>
+                    : <p role="status">Checking the learner’s subscription…</p>
+                )}
                 <button
-                  type="button"
-                  disabled={isProcessing || !pricing || !termsAccepted}
-                  onClick={handlePayAndEnrol}
+                  type="submit"
+                  form="checkout-parent-details"
+                  disabled={isProcessing || !termsAccepted || (renewOnly ? !mayRenew : !live) ||
+                    (!!studentIdParam && !targetStudent) || (!!targetStudentId && coverage?.studentId !== targetStudentId)}
                   className="mt-6 flex w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-[#FF6026] to-[#FF7A45] px-6 py-4 text-sm font-semibold text-white shadow-[0px_4px_16px_rgba(255,96,38,0.35)] transition-all duration-200 hover:scale-[1.01] active:scale-[0.99] disabled:opacity-70 cursor-pointer"
                 >
                   {isProcessing ? (
                     <>
                       <Loader2 className="size-4 animate-spin" />
-                      Connecting to Cashfree...
+                      Checking enrolment...
                     </>
                   ) : (
                     <>
-                      Pay {payTodayAmount ? formatEnrollmentAmount(payTodayAmount) : "—"} and enrol
+                      {renewOnly ? `Renew for ${formatEnrollmentAmount(payTodayAmount)}` : alreadyCovered ? "Enrol with current plan" : `Pay ${formatEnrollmentAmount(payTodayAmount)} and enrol`}
                       <ArrowRight className="size-4" />
                     </>
                   )}

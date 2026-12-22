@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { CashfreeClient } from "../backend/payments/cashfree";
+import { CashfreeClient, CashfreeRefundNotFound } from "../backend/payments/cashfree";
 import { dbManager } from "../backend/database/client";
 import { defaultDispatcher } from "../backend/notifications/dispatcher";
 import { seedDynamicTestData } from "./fixtures";
@@ -18,7 +18,28 @@ describe("Cashfree Payment Gateway Integration", () => {
 
   afterEach(() => {
     process.env = originalEnv;
+    vi.unstubAllGlobals();
     vi.restoreAllMocks();
+  });
+
+  it("reuses the same Cashfree refund idempotency key and distinguishes a missing refund from a gateway outage", async () => {
+    process.env.CASHFREE_APP_ID = "fixture-app";
+    process.env.CASHFREE_SECRET_KEY = "fixture-key";
+    const fetcher = vi.fn<typeof fetch>()
+      .mockRejectedValueOnce(new Error("timed out"))
+      .mockResolvedValueOnce(Response.json({ order_id: "order", refund_id: "refund", refund_amount: 12, refund_status: "PENDING" }))
+      .mockResolvedValueOnce(new Response("{}", { status: 404 }))
+      .mockResolvedValueOnce(new Response("{}", { status: 502 }));
+    vi.stubGlobal("fetch", fetcher);
+    const client = new CashfreeClient();
+    const request = { orderId: "order", refundId: "refund", refundAmount: 12 };
+    await expect(client.createRefund(request)).rejects.toThrow("timed out");
+    await expect(client.createRefund(request)).resolves.toMatchObject({ refundId: "refund", refundStatus: "PENDING" });
+    const first = new Headers(fetcher.mock.calls[0]?.[1]?.headers).get("x-idempotency-key");
+    expect(first).toMatch(/^[a-f0-9-]{36}$/);
+    expect(new Headers(fetcher.mock.calls[1]?.[1]?.headers).get("x-idempotency-key")).toBe(first);
+    await expect(client.getRefund("order", "refund")).rejects.toBeInstanceOf(CashfreeRefundNotFound);
+    await expect(client.getRefund("order", "refund")).rejects.not.toBeInstanceOf(CashfreeRefundNotFound);
   });
 
   it("1. Rejects order creation when credentials are not yet defined", async () => {

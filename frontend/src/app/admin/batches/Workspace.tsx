@@ -4,6 +4,7 @@ import { useSearchParams, useRouter } from "next/navigation";
 import Link from "next/link";
 import { CalendarDays, ChevronLeft, ChevronRight, Plus, Search } from "lucide-react";
 import { AdminDashboard } from "../AdminDashboard";
+import { useAdminFormat, useAdminPreferences } from "../AdminPreferences";
 import { TutorClassesPanel } from "@/components/tutor/TutorClassesPanel";
 import { Avatar, Bar, Options } from "../learners/Common";
 import s from "../learners/learners.module.css";
@@ -272,6 +273,8 @@ function BatchDetails({
   onAssign: () => void;
 }) {
   const b = detail.batch;
+  const { date } = useAdminFormat();
+  const { preferences } = useAdminPreferences();
   const future = detail.classes.filter(
     (row) => ["SCHEDULED", "ONGOING"].includes(row.status) && new Date(row.endsAt) > new Date(),
   );
@@ -385,16 +388,12 @@ function BatchDetails({
             {future.map((row, i) => (
               <div className={css.classLine} key={row.id}>
                 <div className={css.day}>
-                  {new Date(row.startsAt).toLocaleDateString("en-IN", {
-                    day: "numeric",
-                    month: "short",
-                    timeZone: "Asia/Kolkata",
-                  })}
+                  {date(row.startsAt, { day: "numeric", month: "short" })}
                 </div>
                 <div>
                   <b>{row.title}</b> <Badge value={i === 0 && editable(row) ? "Next" : row.status} />
                   <small>
-                    {timeLabel(row.startsAt)} – {timeLabel(row.endsAt)} · {row.tutor || "No tutor yet"}
+                    {date(row.startsAt, { timeStyle: "short" })} – {date(row.endsAt, { timeStyle: "short" })} · {preferences.timeZone} · {row.tutor || "No tutor yet"}
                   </small>
                 </div>
                 {editable(row) && b.status !== "Draft" && (
@@ -459,7 +458,7 @@ function Calendar({
   const weekStart = (key: string) => addDays(key, -((new Date(key).getUTCDay() + 6) % 7));
   const from = weekStart(view === "Month" ? monthDay : day),
     to = addDays(from, view === "Month" ? 42 : 7);
-  const { value, error } = useQuery<{ classes: ClassRow[] }>("?from=" + from + "&to=" + to, revision);
+  const { value, error } = useQuery<{ classes: ClassRow[] }>(hosting ? null : "?from=" + from + "&to=" + to, revision, 15000);
   const rows = (value?.classes || []).filter(
     (row) =>
       (!batchId || row.batchId === batchId) &&
@@ -495,7 +494,7 @@ function Calendar({
       onClick={() => select(row.id)}
     >
       <b>{row.code}</b>
-      <small>{row.tutor || "No tutor yet"}</small>
+      <small>{row.status === "COMPLETED" ? "Completed" : row.tutor || "No tutor yet"}</small>
     </button>
   );
   return (
@@ -707,7 +706,9 @@ export function BatchWorkspace({ calendar = false }: { calendar?: boolean }) {
                   <Button href="/admin/batches">Cancel</Button>
                 </Heading>
                 <CreateBatch
+                  key={params.get("course")}
                   data={catalog.value}
+                  initialCourseId={params.get("course") || undefined}
                   done={(result, draft) => done(result.message, batchUrl(result.id, draft ? "" : "assign"))}
                 />
               </>

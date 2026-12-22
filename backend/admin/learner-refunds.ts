@@ -2,7 +2,8 @@ import { z } from "zod";
 import type { Db, ClientSession } from "mongodb";
 import { database, DashboardError } from "./access";
 import { cashfreeClient } from "@backend/payments/cashfree";
-import { dbManager, dbRouter } from "@backend/database/client";
+import { dbManager } from "@backend/database/client";
+import { submitCashfreeRefund } from "@backend/payments/refund-dispatch";
 import type { RefundEntity } from "@backend/database/types";
 const key = z.string().min(1).max(180);
 export const refundInput = z.object({
@@ -156,36 +157,10 @@ export async function reviewRefund(a: Review, actor: string) {
   );
   if (!claim) return { message: "Refund request rejected." };
   const { refund, orderId } = claim;
-  // Never retry an uncertain gateway result as a new refund. Webhook uses the reserved merchant ID.
+  // Recovery and the webhook use this same reserved merchant ID.
   try {
-    const result = await cashfreeClient.createRefund({
-      orderId,
-      refundId: refund.id,
-      refundAmount: refund.amountInPaise / 100,
-      refundNote: refund.reason,
-      refundSpeed: "STANDARD",
-    });
-    if (
-      result.orderId !== orderId ||
-      result.refundId !== refund.id ||
-      result.refundCurrency !== "INR" ||
-      Math.round(result.refundAmount * 100) !== refund.amountInPaise
-    )
-      throw Error("Gateway mismatch");
-    const status =
-      result.refundStatus === "SUCCESS"
-        ? "COMPLETED"
-        : ["FAILED", "CANCELLED"].includes(result.refundStatus)
-          ? "FAILED"
-          : "INITIATED";
-    const updated = await dbRouter.commerceTransaction(() =>
-      dbManager.commerce.applyRefundLifecycleStatus({
-        refundId: refund.id,
-        status,
-        gatewayRefundId: result.cfRefundId || refund.id,
-      }),
-    );
-    return { message: "Refund " + (updated?.status || status).toLowerCase() + "." };
+    const status = await submitCashfreeRefund(refund, orderId);
+    return { message: "Refund " + status.toLowerCase() + "." };
   } catch {
     return { message: "Owner approved. Awaiting Cashfree confirmation for " + refund.id + "." };
   }

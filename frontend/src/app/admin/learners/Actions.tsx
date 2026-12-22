@@ -1,6 +1,7 @@
 import { useState, useEffect, useRef } from "react";
 import { ArrowRightLeft, Pause, RotateCcw, X, Check } from "lucide-react";
-import { type Profile, indiaDay, date, money } from "@shared/lib/admin-learners";
+import { type Profile, indiaDay } from "@shared/lib/admin-learners";
+import { useAdminRecordFormat } from "../AdminPreferences";
 import { request } from "./Common";
 import s from "./actions.module.css";
 const controls = [
@@ -25,6 +26,7 @@ export function Actions({
   close: () => void;
   done: (message: string) => void;
 }) {
+  const { date, money } = useAdminRecordFormat();
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const modal = ref.current!;
@@ -52,6 +54,10 @@ export function Actions({
   );
   const entry = payments.find((e) => e.id === payment) || payments[0];
   const pause = course?.pause;
+  const resuming = !!pause && pause.from <= indiaDay();
+  const resumeOptions = course?.resumeOptions ?? [];
+  const resumeBatch = resumeOptions.find(option => option.id === batch && option.seats && !option.clash) ??
+    resumeOptions.find(option => option.seats && !option.clash);
   const label =
     kind === "move"
       ? "Move learner"
@@ -121,6 +127,7 @@ export function Actions({
           aria-pressed={kind === k}
           onClick={() => {
             change(k);
+            pick("");
             fail("");
           }}
         >
@@ -141,9 +148,9 @@ export function Actions({
           if (kind === "move" && target && course)
             send({ kind, id: course.id, batch: target.id, reason: f.get("reason") });
           if (kind === "pause" && course)
-            send(
+            if (!resuming || resumeBatch) send(
               pause
-                ? { kind: "resume", id: course.id, pauseId: pause.id }
+                ? { kind: "resume", id: course.id, pauseId: pause.id, batch: resumeBatch?.id }
                 : {
                     kind,
                     id: course.id,
@@ -224,6 +231,7 @@ export function Actions({
             <p>{p.name} keeps their progress and can resume in a later batch.</p>
             {selector}
             {pause ? (
+              <>
               <div className={s.note}>
                 From {pause.from} · {pause.resumeOn ? "Resume on " + pause.resumeOn : "Open-ended"}
                 <br />
@@ -233,6 +241,23 @@ export function Actions({
                   <div>Resume is due. Check batch availability before resuming.</div>
                 )}
               </div>
+              {resuming && (resumeOptions.length ? (
+                <>
+                  <label>
+                    Resume in batch
+                    <select value={resumeBatch?.id ?? ""} onChange={event => { pick(event.target.value); fail(""); }}>
+                      {!resumeBatch && <option value="">No batch can accept this learner</option>}
+                      {resumeOptions.map(option => (
+                        <option key={option.id} value={option.id} disabled={!option.seats || option.clash}>
+                          {option.name} · {option.clash ? "Timetable clash" : option.detail}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  {!resumeBatch && <div className={s.warn}>Matching batches are full or have timetable clashes.</div>}
+                </>
+              ) : <div className={s.warn}>No open batch matches the learner’s school, grade and course.</div>)}
+              </>
             ) : (
               <>
                 <div className={s.pair}>
@@ -408,7 +433,9 @@ export function Actions({
           <button
             disabled={
               busy ||
-              (kind === "refund" ? !entry : !course || (kind === "move" && (!target?.seats || target.clash)))
+              (kind === "refund" ? !entry : !course ||
+                (kind === "move" && (!target?.seats || target.clash)) ||
+                (kind === "pause" && resuming && !resumeBatch))
             }
           >
             {busy ? "Saving…" : label}

@@ -9,6 +9,8 @@ const { values } = parseArgs({
     apply: { type: "boolean" },
     "admin-indexes-only": { type: "boolean" },
     "dashboard-only": { type: "boolean" },
+    "feedback-indexes-only": { type: "boolean" },
+    "recording-indexes-only": { type: "boolean" },
     "migrate-dashboard-records": { type: "boolean" },
     "tutor-id": { type: "string" },
     "batch-id": { type: "string" },
@@ -31,7 +33,7 @@ const schemas = {
   },
   batch_course_assignments: {
     required: ["id", "batchId", "courseId", "status"],
-    properties: { status: { enum: ["ACTIVE", "INACTIVE"] } },
+    properties: { status: { enum: ["ACTIVE", "INACTIVE", "DRAFT"] } },
   },
   audit_events: {
     required: ["id", "action", "actorUserId", "targetId", "occurredAt"],
@@ -51,12 +53,67 @@ const indexes = [
   ["batch_course_assignments", { batchId: 1, courseId: 1 }, { name: "class_assignment_scope", unique: true }],
   ["class_sessions", { batchId: 1, courseId: 1, tutorId: 1, startsAt: -1, _id: -1 }, { name: "classes_by_assignment" }],
   ["class_sessions", { tutorId: 1, startsAt: -1 }, { name: "classes_by_tutor" }],
+  ["class_sessions", { status: 1, endsAt: 1 }, { name: "classes_by_status_and_end" }],
   ["audit_events", { targetId: 1, occurredAt: -1 }, { name: "audit_by_target" }],
   ["class_recording_events", { nextAttemptAt: 1 }, { name: "recording_delivery_due", sparse: true }],
   ["class_recording_events", { classId: 1, createdAt: -1 }, { name: "captures_by_class" }],
 ];
 
 const dashboardClassCollections = new Set(["class_sessions", "class_recording_events"]);
+const feedbackIndexes = [
+  ["class_attendance", { studentId: 1, classId: 1 }, { name: "attendance_by_learner" }],
+  ["class_feedback", { createdAt: -1, _id: -1 }, { name: "feedback_by_date" }],
+  ["class_feedback", { tutorId: 1, createdAt: -1 }, { name: "feedback_by_tutor" }],
+  ["class_feedback", { courseId: 1, createdAt: -1 }, { name: "feedback_by_course" }],
+  ["class_feedback", { studentId: 1, classId: 1 }, { name: "feedback_by_learner_class", unique: true }],
+];
+
+async function provisionFeedbackIndexes(dashboard, apply) {
+  for (const [collection, key, spec] of feedbackIndexes) {
+    const rows = dashboard.collection(collection);
+    const matching = indexes => indexes.find(index =>
+      JSON.stringify(index.key) === JSON.stringify(key) && Boolean(index.unique) === Boolean(spec.unique)
+      && !index.hidden && !index.sparse && !index.partialFilterExpression && !index.collation);
+    const existing = await rows.indexes().catch(error => {
+      if (error.code === 26) return [];
+      throw error;
+    });
+    if (matching(existing)) {
+      console.log("Verified", dashboard.databaseName + "." + collection, matching(existing).name);
+      continue;
+    }
+    console.log(apply ? "Creating" : "Missing", dashboard.databaseName + "." + collection, spec.name);
+    if (!apply) continue;
+    await rows.createIndex(key, spec);
+    if (!matching(await rows.indexes())) throw new Error("Unverified feedback index: " + spec.name);
+    console.log("Verified", dashboard.databaseName + "." + collection, spec.name);
+  }
+}
+
+async function provisionRecordingIndexes(schools, dashboard, apply) {
+  const targets = [
+    [schools, "video_uploads", { id: 1 }, { name: "video_upload_id" }],
+    [schools, "video_uploads", { storage: 1, status: 1, createdAt: -1, id: -1 }, { name: "recording_admin_list" }],
+    [schools, "video_uploads", { status: 1, "job.state": 1, "job.retryAt": 1, createdAt: 1 }, { name: "recording_worker_retry" }],
+    [schools, "video_uploads", { status: 1, "job.state": 1, "job.leaseUntil": 1, createdAt: 1 }, { name: "recording_worker_lease" }],
+    [dashboard, "tutor_recording_publications", { tutorId: 1, publishedAt: -1 }, { name: "recordings_by_tutor" }],
+    [dashboard, "tutor_recording_publications", { courseId: 1, weekNumber: 1, batchId: 1, publishedAt: -1 }, { name: "recordings_by_lesson_audience" }],
+    [dashboard, "tutor_recording_publications", { publishedAt: -1 }, { name: "recent_recording_notifications" }],
+  ];
+  for (const [db, name, key, spec] of targets) {
+    const collection = db.collection(name);
+    const matching = indexes => indexes.find(index => JSON.stringify(index.key) === JSON.stringify(key)
+      && !index.hidden && !index.partialFilterExpression && !index.sparse);
+    const existing = await collection.indexes().catch(error => { if (error.code === 26) return []; throw error; });
+    if (matching(existing)) { console.log("Verified", name, matching(existing).name); continue; }
+    console.log(apply ? "Creating" : "Missing", db.databaseName + "." + name, spec.name);
+    if (apply) {
+      await collection.createIndex(key, spec);
+      if (!matching(await collection.indexes())) throw Error("Recording index not verified: " + spec.name);
+      console.log("Verified", name, spec.name);
+    }
+  }
+}
 
 function stableId(prefix, ...parts) {
   return prefix + createHash("sha256").update(JSON.stringify(parts)).digest("hex").slice(0, 32);
@@ -69,10 +126,20 @@ async function main() {
   const commerceClient = new MongoClient(commerceUri, options);
   try {
     const schools = schoolsClient.db();
-    const dashboard = schoolsClient.db("thinkova_tutor_dashboard");
+    const dashboard = schoolsClient.db(process.env.TUTOR_DASHBOARD_DATABASE_NAME?.trim() || "thinkova_tutor_dashboard");
     const commerce = commerceClient.db();
     if (schools.databaseName !== "thinkova_schools" || commerce.databaseName !== "thinkova_commerce") {
       throw new Error("Expected thinkova_schools and thinkova_commerce. Verify your target URI database names.");
+    }
+    if (values["feedback-indexes-only"]) {
+      await schools.command({ ping: 1 });
+      await provisionFeedbackIndexes(dashboard, Boolean(values.apply));
+      return;
+    }
+    if (values["recording-indexes-only"]) {
+      await schools.command({ ping: 1 });
+      await provisionRecordingIndexes(schools, dashboard, Boolean(values.apply));
+      return;
     }
     await Promise.all([schools.command({ ping: 1 }), commerce.command({ ping: 1 })]);
     if (values["admin-indexes-only"]) {
@@ -159,7 +226,7 @@ async function main() {
       console.log(JSON.stringify({
         mode: values.apply ? "apply" : "dry-run",
         database: dashboard.databaseName,
-        collections: [...dashboardClassCollections, "class_attendance", "tutor_activity"],
+        collections: [...dashboardClassCollections, "class_attendance", "class_feedback", "tutor_activity"],
         legacyRows,
       }, null, 2));
       if (values.apply) {
@@ -202,7 +269,7 @@ async function main() {
       mode: values.apply ? "apply" : "dry-run",
       databases: [schools.databaseName, commerce.databaseName],
       dashboardDatabase: dashboard.databaseName,
-      dashboardCollections: ["class_attendance", "tutor_activity"],
+      dashboardCollections: ["class_attendance", "class_feedback", "tutor_activity"],
       existingCollections: Object.keys(schemas).filter((name) => list.has(name)),
       collectionsToCreate: Object.keys(schemas).filter((name) => !list.has(name)),
       indexes: indexes.map(([, , spec]) => spec.name),
@@ -211,12 +278,16 @@ async function main() {
     if (!values.apply) return;
     await provisionDashboard(dashboard, commerce);
     for (const [name, schema] of Object.entries(schemas).filter(([name]) => !dashboardClassCollections.has(name))) {
+      const validator = { $jsonSchema: { bsonType: "object", ...schema } };
       if (!list.has(name)) {
         try {
-          await schools.createCollection(name, { validator: { $jsonSchema: { bsonType: "object", ...schema } } });
+          await schools.createCollection(name, { validator });
         } catch (error) {
           if (error.code !== 48) throw error;
+          await schools.command({ collMod: name, validator });
         }
+      } else {
+        await schools.command({ collMod: name, validator });
       }
     }
     for (const [collection, key, spec] of indexes.filter(([name]) => !dashboardClassCollections.has(name))) {
@@ -291,6 +362,7 @@ async function provisionDashboard(dashboard, commerce) {
       { tutorId: 1, batchId: 1, courseId: 1, classId: 1, studentId: 1 },
       { name: "attendance_by_class", unique: true },
     ),
+    provisionFeedbackIndexes(dashboard, true),
     dashboard.collection("tutor_activity").createIndex({ day: 1, tutorId: 1 }, { name: "activity_by_day" }),
     dashboard.collection("tutor_recording_publications").createIndex({ tutorId: 1, publishedAt: -1 }, { name: "recordings_by_tutor" }),
     dashboard.collection("tutor_recording_publications").createIndex(

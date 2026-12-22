@@ -3,6 +3,8 @@ import type { NextRequest } from "next/server";
 import { dashboardRequest, database } from "@backend/admin/access";
 import { tutorDashboardDb } from "@backend/database/tutor-dashboard";
 import { generatedSchoolIds } from "@backend/lib/school-identity";
+import { paymentDirectory } from "@backend/admin/payments";
+import { closeEndedClasses } from "@backend/lib/class-completion";
 
 const day = 86400000;
 const ist = 330 * 60000;
@@ -50,7 +52,6 @@ export function GET(req: NextRequest) {
         const now = new Date();
         const local = new Date(+now + ist);
         const start = new Date(Math.floor(+local / day) * day - ist);
-        const month = new Date(Date.UTC(local.getUTCFullYear(), local.getUTCMonth(), 1) - ist);
         const sessions = tutorDashboardDb(schools).collection("class_sessions");
         const draftIds = await schools.collection("batches").distinct("id", {status:"DRAFT"});
         const published = {batchId:{$nin:draftIds}};
@@ -59,36 +60,30 @@ export function GET(req: NextRequest) {
           status: { $in: ["SCHEDULED", "ONGOING", "LIVE", "COMPLETED"] },
           startsAt: { $gte: start, $lt: new Date(+start + day) },
         };
+        await closeEndedClasses(schools, { ...published, startsAt: today.startsAt }, now);
         const enrollments = commerce.collection("enrollments");
         const unassigned = {
           status: { $in: ["RUNNING", "UPCOMING"] },
           tutorId: { $in: [null, ""] },
           schoolId: { $nin: await generatedSchoolIds(schools) },
         };
-        const failed = { status: "FAILED", createdAt: { $gte: new Date(+now - 7 * day) } };
-        const refunds = { status: { $in: ["INITIATED", "PROCESSING"] } };
         const [
           user,
-          gross,
+          paymentTotals,
           active,
           recent,
           todayCount,
           live,
           upcoming,
+          completed,
           classes,
           rows,
-          ordersDue,
-          refundsDue,
           batchesDue,
+          lowFeedback,
+          recordings,
         ] = await Promise.all([
           commerce.collection("users").findOne({ id: actor }, { projection: fields("fullName username") }),
-          commerce
-            .collection("payments")
-            .aggregate([
-              { $match: { status: { $in: ["SUCCESS", "REFUNDED"] }, paidAt: { $gte: month, $lte: now } } },
-              { $group: { _id: null, total: { $sum: "$amountInPaise" } } },
-            ])
-            .next(),
+          paymentDirectory(actor, true),
           enrollments
             .aggregate([
               { $match: { status: "ENROLLED", ...activeSeat() } },
@@ -112,6 +107,7 @@ export function GET(req: NextRequest) {
             status: "SCHEDULED",
             startsAt: { $gt: now, $lt: new Date(+start + day) },
           }),
+          sessions.countDocuments({ ...today, status: "COMPLETED" }),
           sessions
             .find(
               {
@@ -150,9 +146,9 @@ export function GET(req: NextRequest) {
               },
             ])
             .toArray(),
-          commerce.collection("orders").countDocuments(failed),
-          Promise.all([commerce.collection("refunds").countDocuments(refunds),commerce.collection("learner_refund_requests").countDocuments({status:"PENDING_APPROVAL"})]).then(([open,pending])=>open+pending),
           schools.collection("batches").countDocuments(unassigned),
+          tutorDashboardDb(schools).collection("class_feedback").countDocuments({ reviewedAt: { $exists: false }, rating: { $lte: 3 } }),
+          schools.collection("video_uploads").countDocuments({ status: "PENDING_REVIEW", approvalRequired: true }),
         ]);
         const [courses, batches, tutors, classSeats] = await Promise.all([
           schools
@@ -182,13 +178,14 @@ export function GET(req: NextRequest) {
         const batch = (id: string) => batches.find((b) => b.id === id);
         return {
           name: user?.fullName || user?.username || "Admin",
-          revenue: gross?.total ?? 0,
+          revenue: paymentTotals.collected,
           active: active?.count ?? 0,
           recent,
           todayCount,
           live,
           upcoming,
-          alerts: { ordersDue, refundsDue, batchesDue },
+          completed,
+          alerts: { ordersDue: paymentTotals.failed, refundsDue: paymentTotals.awaiting, batchesDue, lowFeedback, recordings },
           enrollments: rows.map((r) => ({
             ...r,
             course: course(r.courseId),

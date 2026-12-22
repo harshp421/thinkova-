@@ -2,6 +2,7 @@ import { authFailure } from "@backend/lib/auth-failure";
 import { NextRequest, NextResponse } from "next/server";
 import { getSessionFromRequest } from "@backend/lib/auth-session";
 import { dbManager } from "@backend/database/client";
+import { parentLearnerRoster } from "@backend/lib/student-enrollment";
 
 export async function GET(req: NextRequest) {
   try {
@@ -15,20 +16,7 @@ export async function GET(req: NextRequest) {
     const { id, fullName, username, email, phone, role } = account;
     const user = { id, fullName, username, email, phone, role };
 
-    const rawStudents = role === "PARENT" ? await dbManager.commerce.getStudentsByParentId(user.id) : [];
-    const students = await Promise.all(
-      rawStudents.map(async (student) => {
-        const enrollments = await dbManager.commerce.getEnrollmentsByStudentId(student.id);
-        const activeEnrollment = enrollments.find(
-          (e) => e.status === "ENROLLED"
-        );
-        return {
-          ...student,
-          isEnrolled: Boolean(activeEnrollment && activeEnrollment.status === "ENROLLED"),
-          activeEnrollment: activeEnrollment || null,
-        };
-      })
-    );
+    const students = role === "PARENT" ? await parentLearnerRoster(user.id) : [];
 
     return NextResponse.json({
       authenticated: true,

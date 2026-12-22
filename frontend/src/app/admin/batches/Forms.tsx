@@ -32,19 +32,29 @@ async function request<T>(query: string, signal?: AbortSignal, data?: object): P
   if (!response.ok) throw Error(result.error || "Unable to load batch scheduling.");
   return result;
 }
-export function useQuery<T>(query: string | null, revision = 0): { value?: T; error?: string } {
+export function useQuery<T>(query: string | null, revision = 0, refreshMs?: number): { value?: T; error?: string } {
   const [loaded, set] = useState<{ key: string; value?: T; error?: string }>();
   const key = query === null ? null : query + "#" + revision;
   useEffect(() => {
     if (query === null || key === null) return;
     const controller = new AbortController();
-    request<T>(query, controller.signal)
-      .then((value) => set({ key, value }))
-      .catch((error) => {
-        if (!controller.signal.aborted) set({ key, error: error.message });
-      });
-    return () => controller.abort();
-  }, [query, key]);
+    let pending = false;
+    const load = async () => {
+      if (pending) return;
+      pending = true;
+      try {
+        const value = await request<T>(query, controller.signal);
+        if (!controller.signal.aborted) set({ key, value });
+      } catch (error) {
+        if (!controller.signal.aborted) set({ key, error: (error as Error).message });
+      } finally {
+        pending = false;
+      }
+    };
+    void load();
+    const timer = refreshMs ? setInterval(() => { if (!document.hidden) void load(); }, refreshMs) : undefined;
+    return () => { controller.abort(); clearInterval(timer); };
+  }, [query, key, refreshMs]);
   return loaded?.key === key ? loaded : {};
 }
 function useSubmit(done: (result: Result) => void) {
@@ -80,11 +90,14 @@ function Chip({ selected, click, children }: { selected: boolean; click: () => v
 export function CreateBatch({
   data,
   done,
+  initialCourseId,
 }: {
   data: Directory;
   done: (result: Result, draft: boolean) => void;
+  initialCourseId?: string;
 }) {
-  const [courseId, setCourse] = useState(""),
+  const initialCourse = data.courses.find(course => course.id === initialCourseId);
+  const [courseId, setCourse] = useState(initialCourse?.id || ""),
     [grade, setGrade] = useState(5),
     [level, setLevel] = useState(1),
     [day, setDay] = useState(addDays(indiaDay(), 7)),
@@ -93,13 +106,24 @@ export function CreateBatch({
     [duration, setDuration] = useState(90),
     [capacity, setCapacity] = useState(16),
     [minimum, setMinimum] = useState(6),
-    [track, setTrack] = useState(""),
+    [track, setTrack] = useState(initialCourse?.track || ""),
     [schoolId, setSchool] = useState(""),
     [waitlist, setWaitlist] = useState(true),
     [visible, setVisible] = useState(true);
   const id = useRef<string | null>(null),
     draft = useRef(false);
   const { busy, error, submit } = useSubmit((result) => done(result, draft.current));
+  const durationEdited = useRef(false);
+  useEffect(() => {
+    const controller = new AbortController();
+    void fetch("/api/admin/settings?view=rules&section=classes", { cache: "no-store", signal: controller.signal })
+      .then(response => response.ok ? response.json() : null)
+      .then(rules => {
+        const value = Number.parseInt(rules?.values?.length, 10);
+        if (!controller.signal.aborted && !durationEdited.current && Number.isFinite(value)) setDuration(value);
+      }).catch(() => { /* The existing 90-minute default remains available. */ });
+    return () => controller.abort();
+  }, []);
   const tracks = [...new Set(data.courses.map((course) => course.track))];
   const currentTrack = track || tracks[0] || "";
   const matches = data.courses.filter((course) => course.track === currentTrack);
@@ -252,7 +276,7 @@ export function CreateBatch({
               </label>
               <label>
                 Class length
-                <select value={duration} onChange={(e) => setDuration(+e.target.value)}>
+                <select value={duration} onChange={(e) => { durationEdited.current = true; setDuration(+e.target.value); }}>
                   {[30, 45, 60, 75, 90, 120, 150, 180].map((value) => (
                     <option value={value} key={value}>
                       {value} minutes
@@ -569,6 +593,18 @@ export function ClassDialog({
   const slots = useQuery<{ slots: string[] }>(
     !cancel && day ? "?" + new URLSearchParams({ class: row.id, day, ...(tutor ? { tutor } : {}) }) : null,
   );
+  const notifyEdited = useRef(false);
+  useEffect(() => {
+    if (cancel) return;
+    const controller = new AbortController();
+    void fetch("/api/admin/settings?view=rules&section=classes", { cache: "no-store", signal: controller.signal })
+      .then(response => response.ok ? response.json() : null)
+      .then(rules => {
+        if (!controller.signal.aborted && !notifyEdited.current && typeof rules?.values?.notify === "boolean")
+          setNotify(rules.values.notify);
+      }).catch(() => { /* The existing notification default remains available. */ });
+    return () => controller.abort();
+  }, [cancel]);
   const { busy, error, submit } = useSubmit(done);
   const minutes = (Date.parse(row.endsAt) - Date.parse(row.startsAt)) / 60000;
   return (
@@ -672,7 +708,7 @@ export function ClassDialog({
           <input value={note} maxLength={500} onChange={(e) => setNote(e.target.value)} />
         </label>
         <label className={css.checkbox}>
-          <input type="checkbox" checked={notify} onChange={(e) => setNotify(e.target.checked)} /> Notify
+          <input type="checkbox" checked={notify} onChange={(e) => { notifyEdited.current = true; setNotify(e.target.checked); }} /> Notify
           learners’ parents and tutor via WhatsApp and email
         </label>
         {error && <p role="alert">{error}</p>}

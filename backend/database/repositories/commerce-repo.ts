@@ -1,3 +1,4 @@
+import { activateLearnerSubscription } from "@backend/payments/subscriptions";
 import { enrollmentPricing } from "@shared/lib/enrollment-pricing";
 import { allCourses } from "@shared/data/tracks";
 import type {
@@ -81,6 +82,7 @@ export interface ICommerceRepository {
   getStudentById(studentId: string): Promise<StudentEntity | null>;
   getStudentsByParentId(parentUserId: string): Promise<StudentEntity[]>;
   getEnrollmentsByStudentId(studentId: string): Promise<EnrollmentEntity[]>;
+  initializeEnrollment(enrollment: EnrollmentEntity, parentUserId: string): Promise<void>;
   getEnrollmentsByBatchId(batchId: string): Promise<EnrollmentEntity[]>;
   getActiveLearningEnrollments(): Promise<
     Array<{
@@ -185,8 +187,8 @@ export class PreSchemaCommerceRepository implements ICommerceRepository {
         // Query batch from schools domain via router
         const batch = await this.router.get<{ id: string; level5Date: Date | string }>("batches", enr.cohortBatchId, "schools");
         if (batch) {
-          const l5Time = batch.level5Date instanceof Date ? batch.level5Date.getTime() : new Date(batch.level5Date).getTime();
-          const diffMs = l5Time - now;
+          const due = new Date(enr.installment2DueAt ?? batch.level5Date);
+          const diffMs = +due - now;
 
           if (diffMs > 0 && diffMs <= windowMs) {
             const student = await this.router.get<StudentEntity>("students", enr.studentId, "commerce");
@@ -537,7 +539,7 @@ export class PreSchemaCommerceRepository implements ICommerceRepository {
       if (!user || !user.phone || user.phone.replace(/\D/g, "").length < 10) continue;
 
       const progress = enrollment.courseId
-        ? await this.getCourseProgressByStudent(student.id, enrollment.courseId)
+        ? await this.getCourseProgressByStudent(student.id, enrollment.courseId, enrollment.id)
         : null;
 
       results.push({
@@ -687,6 +689,13 @@ export class PreSchemaCommerceRepository implements ICommerceRepository {
       await this.updateOrderStatus(order.id, "PAID");
       return;
     }
+    if (order.subscriptionPlan)
+      await activateLearnerSubscription(order, enrollment, existingPayment ? new Date(existingPayment.paidAt) : new Date());
+    await this.initializeEnrollment(enrollment, order.userId);
+    await this.updateOrderStatus(params.orderId, "PAID");
+  }
+
+  async initializeEnrollment(enrollment: EnrollmentEntity, parentUserId: string) {
     await this.updateEnrollmentStatus(enrollment.id, "ENROLLED");
 
     // 4. Resolve Course details from thinkova_schools.courses
@@ -699,7 +708,7 @@ export class PreSchemaCommerceRepository implements ICommerceRepository {
     // 5. Trigger Curriculum, Learnings, Steps & Videos initialization in thinkova_commerce.course_progress
     const student = await this.getStudentById(enrollment.studentId);
     const resolvedCourseId = courseId || course?.id || "course";
-    const existingProgress = await this.getCourseProgressByStudent(enrollment.studentId, resolvedCourseId);
+    const existingProgress = await this.getCourseProgressByStudent(enrollment.studentId, resolvedCourseId, enrollment.id);
     if (!existingProgress) {
       // Build real milestones directly from course weekly plan in MongoDB Atlas
       const milestones: CourseMilestone[] = (course?.weeklyPlan || []).map((wp) => ({
@@ -720,7 +729,7 @@ export class PreSchemaCommerceRepository implements ICommerceRepository {
         courseTitle: course?.title || "Enrolled Course",
         trackId: course?.trackId || student?.preferredTrack || "general",
         enrollmentId: enrollment.id,
-        parentUserId: order.userId,
+        parentUserId,
         status: "ACTIVE",
         currentWeek: 1,
         totalWeeks,
@@ -757,8 +766,6 @@ export class PreSchemaCommerceRepository implements ICommerceRepository {
         analyzedAt: new Date(),
       });
     }
-
-    await this.updateOrderStatus(params.orderId, "PAID");
 
   }
 

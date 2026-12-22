@@ -109,7 +109,7 @@ export function Header() {
         <div className="flex items-center gap-3 sm:gap-6">
           {user ? (
             <Link
-              href={user.role === "TUTOR" ? "/tutor" : user.role === "SUPER_ADMIN" ? "/admin/schools" : "/who-is-learning"}
+              href={user.role === "TUTOR" ? "/tutor" : user.role === "SUPER_ADMIN" ? "/admin" : "/who-is-learning"}
               className="inline-flex items-center gap-2 rounded-full border border-white/20 bg-white/10 px-3.5 py-1.5 text-[14px] font-medium text-white transition hover:border-[#FF6B2C] hover:bg-white/15"
             >
               <span className="flex size-6 items-center justify-center rounded-full bg-[#FF6B2C] text-xs font-bold text-white">

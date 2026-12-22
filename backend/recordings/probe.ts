@@ -228,6 +228,8 @@ export async function inspectPlaybackFormat(
     } else if (contentType === "video/mp4") {
       if (videoCodec !== "h264") {
         issues.push(`Unsupported MP4 video codec (${videoCodec || "unknown"}); expected h264.`);
+      } else if (!/^(constrained baseline|baseline|main|high)$/i.test(video.profile ?? "")) {
+        issues.push(`Unsupported H.264 profile (${video.profile || "unknown"}).`);
       }
       if (pixelFormat !== "yuv420p") {
         issues.push(`Unsupported pixel format (${pixelFormat || "unknown"}); expected yuv420p.`);

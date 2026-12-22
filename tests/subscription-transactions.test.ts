@@ -1,0 +1,237 @@
+import { createHmac, randomUUID } from "node:crypto";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { NextRequest } from "next/server";
+import { POST as checkout, GET as verify } from "@backend/app/api/cashfree/order/route";
+import { POST as webhook } from "@backend/app/api/cashfree/webhook/route";
+import { GET as getSession } from "@backend/app/api/auth/me/route";
+import { createTestSession } from "./fixtures";
+import { GET as getProgress } from "@backend/app/api/learning/progress/route";
+import { dbManager, dbRouter } from "@backend/database/client";
+import { MongoDatabaseDriver } from "@backend/database/drivers/mongo-driver";
+import type { EnrollmentEntity, OrderEntity } from "@backend/database/types";
+import { activateLearnerSubscription, getLearnerSubscription } from "@backend/payments/subscriptions";
+import { confirmCashfreePayment } from "@backend/payments/confirmation";
+import { subscriptionPeriodEnd } from "@shared/lib/subscription-pricing";
+import { authenticateParent, seedDynamicTestData } from "./fixtures";
+
+const secret = "fixture-only-cashfree-secret";
+const endpoint = "https://sandbox.example.test/api/cashfree/order";
+
+afterEach(() => {
+  vi.restoreAllMocks();
+  vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
+});
+
+function gateway() {
+  vi.stubEnv("CASHFREE_APP_ID", "fixture-only");
+  vi.stubEnv("CASHFREE_SECRET_KEY", secret);
+  vi.stubEnv("CASHFREE_ENV", "SANDBOX");
+  vi.stubEnv("CASHFREE_SITE_URL", "https://sandbox.example.test");
+  const orders = new Map<string, object>();
+  const attempts = new Map<string, object[]>();
+  vi.stubGlobal("fetch", vi.fn(async (input: RequestInfo | URL, options?: RequestInit) => {
+    const url = new URL(String(input));
+    if (url.origin !== "https://sandbox.cashfree.com") throw Error("Unexpected external call");
+    if (options?.method === "POST") {
+      const order = JSON.parse(String(options.body));
+      const result = { ...order, cf_order_id: "fixture", order_status: "ACTIVE", payment_session_id: "fixture-session" };
+      orders.set(order.order_id, result);
+      return Response.json(result);
+    }
+    const parts = url.pathname.split("/");
+    if (parts.at(-1) === "payments") return Response.json(attempts.get(parts.at(-2)!) ?? []);
+    const order = orders.get(parts.at(-1)!);
+    return Response.json(order ?? {}, { status: order ? 200 : 404 });
+  }));
+  return { orders, attempts };
+}
+
+function attempt(orderId: string, amount: number, success = true) {
+  return {
+    order_id: orderId, payment_status: success ? "SUCCESS" : "FAILED",
+    payment_amount: amount, payment_currency: "INR", cf_payment_id: (success ? "paid-" : "failed-") + orderId,
+  };
+}
+
+function deliver(orderId: string, amount: number, success = true) {
+  const body = JSON.stringify({
+    type: success ? "PAYMENT_SUCCESS_WEBHOOK" : "PAYMENT_FAILED_WEBHOOK",
+    data: { order: { order_id: orderId }, payment: attempt(orderId, amount, success) },
+  });
+  const timestamp = String(Date.now());
+  return webhook(new Request("https://sandbox.example.test/api/cashfree/webhook", {
+    method: "POST", body, headers: {
+      "x-webhook-timestamp": timestamp,
+      "x-webhook-signature": createHmac("sha256", secret).update(timestamp + body).digest("base64"),
+    },
+  }));
+}
+
+const payload = {
+  subscriptionPlan: "monthly", studentName: "Subscription learner", parentName: "Fixture parent",
+  parentPhone: "9876543210", parentEmail: "subscription@example.test", grade: 6,
+  schoolUid: "DPS-PUN-01", termsAccepted: true, courseId: "robotics-starter",
+};
+
+function request(body: object, headers?: Headers) {
+  return new Request(endpoint, { method: "POST", body: JSON.stringify(body), headers });
+}
+
+async function verifiedProgress(headers: Headers, studentId: string, courseId = payload.courseId) {
+  const query = new URLSearchParams({ studentId, courseId });
+  const response = await getProgress(new NextRequest("https://sandbox.example.test/api/learning/progress?" + query, { headers }));
+  expect(response.status).toBe(200);
+  return response.json();
+}
+
+describe("learner subscription checkout", () => {
+  it("prices on the server, gates learning until verified and renews manually after expiration", async () => {
+    await seedDynamicTestData();
+    const { orders, attempts } = gateway();
+    const first = request({ ...payload, returnUrl: "https://sandbox.example.test/admin?role=admin", parentPhone: "+91 98765 43210" });
+    await authenticateParent(first, "usr_parent_01");
+    const headers = first.headers;
+    const initialOrderCount = await dbRouter.count("orders", {}, "commerce");
+    for (const fields of [{ parentName: " " }, { parentEmail: "invalid" }, { parentPhone: "123" }, { schoolUid: "" }]) {
+      expect((await checkout(request({ ...payload, ...fields }, headers))).status).toBe(422);
+    }
+    expect(orders.size).toBe(0);
+    expect(await dbRouter.count("orders", {}, "commerce")).toBe(initialOrderCount);
+    expect((await checkout(request({ ...payload, amountInRupees: 1 }, headers))).status).toBe(400);
+    const response = await checkout(first);
+    const a = await response.json();
+    expect(response.status, JSON.stringify(a)).toBe(200);
+    expect(a.amount).toBe(349);
+    expect(orders.get(a.orderId)).toMatchObject({
+      order_amount: 349, order_currency: "INR",
+      order_meta: { return_url: "https://sandbox.example.test/confirmation?order_id=" + a.orderId },
+      customer_details: { customer_name: payload.parentName, customer_email: payload.parentEmail, customer_phone: "9876543210" },
+    });
+    expect((await checkout(request({ ...payload, courseId: "ai-study-helper", studentId: a.studentId }, headers))).status).toBe(409);
+    const admin = await createTestSession({ userId: "fixture-admin", email: "admin@example.test",
+      fullName: "Test admin", username: "admin", role: "SUPER_ADMIN" });
+    const staff = new Headers({ authorization: "Bearer " + admin });
+    expect((await checkout(request(payload, staff))).status).toBe(403);
+    expect((await verify(new Request(endpoint + "?studentId=" + a.studentId, { headers: staff }))).status).toBe(403);
+    expect((await deliver(a.orderId, 349, false)).status).toBe(200);
+    expect(await getLearnerSubscription(a.studentId)).toBeNull();
+    expect(await verifiedProgress(headers, a.studentId)).toMatchObject({ isEnrolled: false, progress: null });
+    attempts.set(a.orderId, [attempt(a.orderId, 349)]);
+    const verification = () => verify(new Request(endpoint + "?orderId=" + a.orderId, { headers }));
+    const [lookup, callback] = await Promise.all([verification(), deliver(a.orderId, 349)]);
+    expect(await lookup.json()).toMatchObject({ isPaid: true, subscriptionPlan: "monthly" });
+    expect(callback.status).toBe(200);
+    expect(await dbRouter.count("subscription_applied_orders", { studentId: a.studentId }, "commerce")).toBe(1);
+    expect(await verifiedProgress(headers, a.studentId)).toMatchObject({ isEnrolled: true });
+
+    const other = await checkout(request({ ...payload, courseId: "ai-study-helper", studentId: a.studentId, joinOnly: true }, headers));
+    expect(await other.json()).toMatchObject({ covered: true });
+    expect(orders.size).toBe(1);
+    expect(await verifiedProgress(headers, a.studentId, "ai-study-helper")).toMatchObject({ isEnrolled: true });
+    const sessionBeforeExpiry = await getSession(new NextRequest("https://sandbox.example.test/api/auth/me", { headers }));
+    expect((await sessionBeforeExpiry.json()).students).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: a.studentId, activeCourseIds: expect.arrayContaining(["robotics-starter", "ai-study-helper"]) }),
+    ]));
+
+    const expired = new Date(Date.now() - 1000);
+    await dbRouter.update("learner_subscriptions", a.studentId, { expiresAt: expired }, "commerce");
+    const terms = await dbManager.commerce.getEnrollmentsByStudentId(a.studentId);
+    for (const term of terms) await dbRouter.update("enrollments", term.id, { subscriptionAccessUntil: expired }, "commerce");
+    expect(await verifiedProgress(headers, a.studentId)).toMatchObject({ isEnrolled: false, progress: null });
+    expect(await verifiedProgress(headers, "stu_01")).toMatchObject({ isEnrolled: true });
+    expect((await checkout(request({ ...payload, studentId: a.studentId, joinOnly: true }, headers))).status).toBe(409);
+
+    await dbRouter.update("batches", "batch_dps_01", { status: "COMPLETED" }, "schools");
+    expect((await checkout(request({ ...payload, studentId: a.studentId }, headers))).status).toBe(409);
+    const beforeRenewal = await dbManager.commerce.getEnrollmentsByStudentId(a.studentId);
+    const renewBody = { ...payload, renewOnly: true, studentId: a.studentId, subscriptionPlan: "yearly", termsAccepted: true };
+    const renewal = () => checkout(request(renewBody, headers));
+    const [b, duplicate] = await Promise.all([renewal(), renewal()].map(async result => (await result).json()));
+    expect(b).toMatchObject({ amount: 2999, enrollmentId: a.enrollmentId });
+    expect(duplicate.orderId).toBe(b.orderId);
+    expect(await dbManager.commerce.getEnrollmentsByStudentId(a.studentId)).toEqual(beforeRenewal);
+    expect(await verifiedProgress(headers, a.studentId)).toMatchObject({ isEnrolled: false, progress: null });
+    expect((await deliver(b.orderId, 2999)).status).toBe(200);
+    const renewed = await getLearnerSubscription(a.studentId);
+    expect(renewed?.plan).toBe("yearly");
+    expect((await renewal()).status).toBe(409);
+    expect((await dbManager.commerce.getEnrollmentsByStudentId(a.studentId)).map(row => row.id))
+      .toEqual(beforeRenewal.map(row => row.id));
+    expect((await deliver(a.orderId, 349)).status).toBe(200);
+    expect(await getLearnerSubscription(a.studentId)).toEqual(renewed);
+    expect(await verifiedProgress(headers, a.studentId, "ai-study-helper")).toMatchObject({ isEnrolled: true });
+    expect(await dbManager.commerce.getOrderById("ord_paid_202")).toMatchObject({ amountInPaise: 300000, status: "PAID" });
+  });
+});
+
+const uri = process.env.THINKOVA_CLASS_TEST_MONGO_URI;
+it.skipIf(!uri)("rolls back every subscription write on failure and serializes paid renewals in MongoDB", async () => {
+  if (!uri?.match(/^mongodb:\/\/127\.0\.0\.1:\d+\/thinkova_class_test\?directConnection=true$/))
+    throw Error("Use disposable local MongoDB.");
+  const driver = new MongoDatabaseDriver(uri.replace("thinkova_class_test", "thinkova_sub_" + randomUUID().replaceAll("-", "").slice(0, 12)));
+  dbRouter.registerDriver("subscription-test", driver);
+  try {
+    await seedDynamicTestData("subscription-test");
+    gateway();
+    const anchor: EnrollmentEntity = {
+      id: "subscription-anchor", studentId: "stu_01", cohortBatchId: "batch_dps_01",
+      courseId: "ai-study-helper", schoolUid: "DPS-PUN-01", paymentPlan: "SUBSCRIPTION",
+      status: "ENROLLED", enrolledAt: new Date(), currentLevel: 1, installment2Paid: false,
+    };
+    const other = { ...anchor, id: "other-term", courseId: "another-course" };
+    await dbManager.commerce.upsertEnrollment(anchor);
+    await dbManager.commerce.upsertEnrollment(other);
+    const order = (id: string): OrderEntity => ({
+      id, enrollmentId: anchor.id, userId: "usr_parent_01", orderType: "FULL_PAYMENT",
+      amountInPaise: 34900, subscriptionPlan: "monthly", subscriptionStudentId: anchor.studentId,
+      status: "AWAITING_PAYMENT", expiresAt: new Date(Date.now() + 300_000), createdAt: new Date(), checkoutUrl: "",
+    });
+    const a = order("fixture-a");
+    const b = order("fixture-b");
+    const c = order("fixture-c");
+    for (const row of [a, b, c]) await dbManager.commerce.upsertOrder(row);
+    const confirm = (row: OrderEntity) => confirmCashfreePayment({
+      orderId: row.id, paymentId: "gateway-" + row.id, amountInPaise: row.amountInPaise,
+    });
+    const upsert = dbRouter.upsert.bind(dbRouter);
+    const write = dbRouter.update.bind(dbRouter);
+    const breakAtExpiry = vi.spyOn(dbRouter, "upsert").mockImplementation(async (...args) => {
+      if (args[0] === "learner_subscriptions") throw Error("injected expiry write failure");
+      return upsert(...args);
+    });
+    await expect(confirm(a)).rejects.toThrow("injected expiry write failure");
+    breakAtExpiry.mockRestore();
+    expect(await dbRouter.get("subscription_applied_orders", a.id, "commerce")).toBeNull();
+
+    const breakAtCourse = vi.spyOn(dbRouter, "update").mockImplementation(async (...args) => {
+      if (args[0] === "enrollments" && args[1] === anchor.id) throw Error("injected entitlement failure");
+      return write(...args);
+    });
+    await expect(confirm(a)).rejects.toThrow("injected entitlement failure");
+    breakAtCourse.mockRestore();
+    expect(await getLearnerSubscription(anchor.studentId)).toBeNull();
+    expect(await dbRouter.get("subscription_applied_orders", a.id, "commerce")).toBeNull();
+    expect((await dbManager.commerce.getEnrollmentById(other.id))?.subscriptionAccessUntil).toBeUndefined();
+    expect(await dbRouter.count("payments", { orderId: a.id }, "commerce")).toBe(0);
+    expect((await dbManager.commerce.getOrderById(a.id))?.status).toBe("AWAITING_PAYMENT");
+
+    await confirm(a);
+    const first = (await getLearnerSubscription(anchor.studentId))!;
+    await Promise.all([confirm(b), confirm(c), confirm(b)]);
+    const after = (await getLearnerSubscription(anchor.studentId))!;
+    expect(after.expiresAt).toEqual(subscriptionPeriodEnd(subscriptionPeriodEnd(first.expiresAt, "monthly"), "monthly"));
+    // Exercise the durable application guard as well as the caller's PAID short circuit.
+    await dbRouter.commerceTransaction(() => activateLearnerSubscription(a, anchor, new Date()));
+    await confirm(a);
+    expect(await getLearnerSubscription(anchor.studentId)).toEqual(after);
+    expect(await dbRouter.count("subscription_applied_orders", { studentId: anchor.studentId }, "commerce")).toBe(3);
+    for (const term of [anchor, other]) {
+      expect((await dbManager.commerce.getEnrollmentById(term.id))?.subscriptionAccessUntil).toEqual(after.expiresAt);
+    }
+  } finally {
+    await driver.withDatabase(db => db.dropDatabase());
+    await driver.disconnect();
+    for (const domain of ["schools", "commerce", "default"] as const) dbRouter.setDomainRoute(domain, "memory");
+  }
+}, 60000);

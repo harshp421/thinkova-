@@ -6,7 +6,7 @@ import { dbManager } from "@backend/database/client";
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 function sanitizeUser(u: any) {
   if (!u) return u;
-  const { passwordHash, resetPasswordToken, resetPasswordExpires, ...safe } = u;
+  const { passwordHash, adminPasswordHistory, resetPasswordToken, resetPasswordExpires, ...safe } = u;
   return safe;
 }
 

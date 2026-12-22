@@ -14,24 +14,43 @@ const send = (data: object, status = 200) =>
 export async function GET(req: NextRequest) {
   try {
     const session = await getSessionFromRequest(req);
-    if (!session?.userId || session.role !== "TUTOR")
+    if (!session?.userId || !["TUTOR", "SUPER_ADMIN"].includes(session.role))
       return send({ error: "Tutor access required." }, session ? 403 : 401);
-    const { tutor, pairs = [] } = await assignedRecordingCourses(session);
-    if (!tutor) return send({ error: "Active tutor access required." }, 403);
-    if (!pairs.length) return send({ recordings: [] });
+    const isAdmin = session.role === "SUPER_ADMIN";
+    const { tutor, pairs = [] } = isAdmin ? { tutor: null, pairs: [] } : await assignedRecordingCourses(session);
+    if (!isAdmin && !tutor) return send({ error: "Active tutor access required." }, 403);
+    if (!isAdmin && !pairs.length) return send({ recordings: [], reviews: [] });
     return await recordingDriver().withDatabase(async (db) => {
+      const pubFilter = isAdmin
+        ? { unpublishedAt: { $exists: false } }
+        : {
+            tutorId: tutor!.id,
+            unpublishedAt: { $exists: false },
+            $or: pairs.flatMap(({ batchId, courseId }) => [
+              { batchId, courseId },
+              { courseId, batchId: { $exists: false } },
+            ]),
+          };
       const rows = await publications(db)
-        .find({
-          tutorId: tutor.id,
-          unpublishedAt: { $exists: false },
-          $or: pairs.flatMap(({ batchId, courseId }) => [
-            { batchId, courseId },
-            { courseId, batchId: { $exists: false } },
-          ]),
-        })
+        .find(pubFilter)
         .sort({ publishedAt: -1 })
+        .limit(100)
         .toArray();
-      const [uploads, classes] = await Promise.all([
+      const batchIds = [...new Set(rows.flatMap((r) => (r.batchId ? [r.batchId] : [])))];
+      const reviewFilter = isAdmin
+        ? {
+            approvalRequired: true,
+            supersededBy: { $exists: false },
+            status: { $in: ["REJECTED", "PENDING_REVIEW", "UPLOADING", "STAGED"] as VideoUploadEntity["status"][] },
+          }
+        : {
+            tutorId: tutor!.id,
+            approvalRequired: true,
+            supersededBy: { $exists: false },
+            status: { $in: ["REJECTED", "PENDING_REVIEW", "UPLOADING", "STAGED"] as VideoUploadEntity["status"][] },
+            $or: pairs.map((pair) => ({ batchId: pair.batchId, courseId: pair.courseId })),
+          };
+      const [uploads, classes, reviews, adminBatches] = await Promise.all([
         db
           .collection<VideoUploadEntity>("video_uploads")
           .find(
@@ -49,14 +68,41 @@ export async function GET(req: NextRequest) {
         tutorDashboardDb(db)
           .collection("class_sessions")
           .find(
-            { tutorId: tutor.id, id: { $in: rows.flatMap((r) => (r.classId ? [r.classId] : [])) } },
+            {
+              ...(isAdmin ? {} : { tutorId: tutor!.id }),
+              id: { $in: rows.flatMap((r) => (r.classId ? [r.classId] : [])) },
+            },
             { projection: { id: 1, title: 1, startsAt: 1, courseId: 1, batchId: 1 } },
           )
           .toArray(),
+        db
+          .collection<VideoUploadEntity>("video_uploads")
+          .find(reviewFilter, {
+            projection: {
+              _id: 0, id: 1, status: 1, title: 1, originalFileName: 1, courseId: 1, courseTitle: 1, batchId: 1,
+              classId: 1, weekNumber: 1, description: 1, review: 1, replacesId: 1, "job.state": 1, "job.progress": 1,
+            },
+          })
+          .sort({ createdAt: -1 })
+          .limit(100)
+          .toArray(),
+        isAdmin && batchIds.length
+          ? db
+              .collection<{ id: string; batchCode?: string }>("batches")
+              .find({ id: { $in: batchIds } }, { projection: { id: 1, batchCode: 1 } })
+              .toArray()
+          : Promise.resolve([]),
       ]);
       const ready = new Map(uploads.map((u) => [u.id, u]));
       const sessions = new Map(classes.map((c) => [c.id, c]));
+      const batchCodes = new Map(
+        isAdmin
+          ? adminBatches.map((b) => [b.id, b.batchCode || b.id])
+          : pairs.map((p) => [p.batchId, p.batchCode]),
+      );
       return send({
+        reviews: reviews.filter(row => !reviews.some(candidate => candidate.replacesId === row.id && candidate.job?.state !== "failed"))
+          .map(row => ({ ...row, review: row.review ? { checks: row.review.checks, note: row.review.note, reviewedAt: row.review.reviewedAt } : undefined })),
         recordings: rows.flatMap((row) => {
           const upload = ready.get(row._id);
           if (
@@ -67,9 +113,10 @@ export async function GET(req: NextRequest) {
           )
             return [];
           if (
-            upload.uploadedByAdmin
-              ? !upload.batchId || upload.tutorId !== tutor.id
-              : upload.ownerUserId !== session.userId
+            !isAdmin &&
+            (upload.uploadedByAdmin
+              ? !upload.batchId || upload.tutorId !== tutor!.id
+              : upload.ownerUserId !== session.userId)
           )
             return [];
           const linked = row.classId ? sessions.get(row.classId) : null;
@@ -78,11 +125,11 @@ export async function GET(req: NextRequest) {
           return [
             {
               id: row._id,
-              title: lesson?.title || row.title.replace(/\.(mov|mp4|webm)$/i, ""),
+              title: row.title.replace(/\.(mov|mp4|webm)$/i, "") || lesson?.title || "Class recording",
               date: lesson?.startsAt || row.publishedAt,
               publishedAt: row.publishedAt,
               courseTitle: row.courseTitle,
-              batchCode: pairs.find((p) => p.batchId === row.batchId)?.batchCode || "All batches",
+              batchCode: (row.batchId && batchCodes.get(row.batchId)) || "All batches",
               durationSeconds: row.metadata?.durationSeconds,
               videoUrl: videoUploadUrl(row._id),
             },

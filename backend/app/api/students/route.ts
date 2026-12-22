@@ -1,3 +1,4 @@
+import { parentLearnerRoster } from "@backend/lib/student-enrollment";
 import { NextRequest, NextResponse } from "next/server";
 import { getSessionFromRequest } from "@backend/lib/auth-session";
 import { dbManager } from "@backend/database/client";
@@ -12,24 +13,8 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ error: "Unauthorized. Please log in." }, { status: 401 });
     }
 
-    const students = await dbManager.commerce.getStudentsByParentId(parentUserId);
-
-    // Attach active enrollment details for each student
-    const enriched = await Promise.all(
-      students.map(async (student) => {
-        const enrollments = await dbManager.commerce.getEnrollmentsByStudentId(student.id);
-        const activeEnrollment = enrollments.find(
-          (e) => e.status === "ENROLLED" || e.status === "PENDING_PAYMENT"
-        );
-        return {
-          ...student,
-          isEnrolled: Boolean(activeEnrollment && activeEnrollment.status === "ENROLLED"),
-          activeEnrollment: activeEnrollment || null,
-        };
-      })
-    );
-
-    return NextResponse.json({ success: true, students: enriched });
+    const students = await parentLearnerRoster(parentUserId, true);
+    return NextResponse.json({ success: true, students });
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : "Internal server error";
     return NextResponse.json({ error: message }, { status: 500 });

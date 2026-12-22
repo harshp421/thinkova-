@@ -1,8 +1,10 @@
 "use client";
+
+import { useAdminRecordFormat } from "../AdminPreferences";
 import { useState, useEffect } from "react";
 import { useSearchParams } from "next/navigation";
 import { Search, Plus, Download } from "lucide-react";
-import { money, date, type Directory, type Profile, type Option } from "@shared/lib/admin-learners";
+import { type Directory, type Profile, type Option } from "@shared/lib/admin-learners";
 import { Details } from "./Details";
 import { api, request, Avatar, Options, Bar, Badge, Modal } from "./Common";
 import s from "./learners.module.css";
@@ -60,12 +62,13 @@ const descriptions: Record<string, string> = {
   Enrolments: "Courses, batches and certificates for this learner.",
   Payments: "Fees, receipts and refunds for this learner.",
 };
-function recent(value?: string) {
+function recent(date: (value?: string, full?: boolean) => string, value?: string) {
   if (!value) return "—";
   const days = [0, 1].map((i) => date(new Date(Date.now() - 86400000 * i).toISOString(), true));
   return ["Today", "Yesterday"][days.indexOf(date(value, true))] || date(value);
 }
 export default function Learners() {
+  const { date, money } = useAdminRecordFormat();
   const params = useSearchParams();
   const student = params.get("student") || "",
     tab = Object.hasOwn(descriptions, params.get("tab") || "") ? params.get("tab")! : "Profile";
@@ -285,7 +288,7 @@ export default function Learners() {
                         <td data-label="Status">
                           <Badge value={r.status} />
                         </td>
-                        <td data-label="Last active">{recent(r.last)}</td>
+                        <td data-label="Last active">{recent(date, r.last)}</td>
                         <td data-label="">
                           <button className={s.link} onClick={() => select(r.id)}>
                             View →

@@ -8,6 +8,14 @@ export function normalisePhone(value: string): string {
   return digits;
 }
 
+export const checkoutParentSchema = z.object({
+  parentName: z.string().trim().min(2, "Enter the parent's full name.").max(100),
+  parentEmail: z.string().trim().email("Enter a valid parent email address.").max(254),
+  parentPhone: z.string().trim().regex(/^[+\d\s()-]+$/, "Enter a valid WhatsApp number.")
+    .refine(value => /^[6-9]\d{9}$/.test(normalisePhone(value)), "Enter a valid 10-digit WhatsApp number.")
+    .transform(normalisePhone),
+});
+
 export const schoolPackSchema = z.object({
   registrationKey: z.string().trim().regex(/^[\w-]{1,100}$/).optional(),
   name: z.string().trim().min(2, "Please enter your name").max(80, "That name is too long"),

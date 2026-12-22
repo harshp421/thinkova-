@@ -22,12 +22,13 @@ export async function cleanExpiredRecordingStaging(now = new Date()) {
       { status: "UPLOADING" as const, job: { $exists: false }, chunkSize: { $exists: false }, expiresAt: { $lt: cutoff } },
       { status: { $in: ["UPLOADING", "STAGED"] as const }, "job.state": "failed" as const, "job.retryAt": { $lt: cutoff } },
       { status: { $in: ["READY", "UNPUBLISHED"] as const }, chunkSize: { $exists: true }, completedAt: { $lt: cutoff } },
+      { status: { $in: ["PENDING_REVIEW", "REJECTED"] as const }, approvalRequired: true, uploadedAt: { $lt: cutoff } },
     ],
   };
   const stale = await collection.find(eligible).limit(20).toArray();
   for (const recording of stale) {
-    const published = recording.status === "READY" || recording.status === "UNPUBLISHED";
-    if (!published && recording.status !== "EXPIRED") {
+    const settled = ["READY", "UNPUBLISHED", "PENDING_REVIEW", "REJECTED"].includes(recording.status);
+    if (!settled && recording.status !== "EXPIRED") {
       const result = await collection.updateOne(
         { $and: [{ id: recording.id, status: recording.status }, eligible] },
         { $set: { status: "EXPIRED" } },
@@ -53,7 +54,7 @@ export async function cleanExpiredRecordingStaging(now = new Date()) {
         }
       }
       await collection.updateOne(
-        { id: recording.id, status: { $in: ["EXPIRED", "READY", "UNPUBLISHED"] } },
+        { id: recording.id, status: { $in: ["EXPIRED", "READY", "UNPUBLISHED", "PENDING_REVIEW", "REJECTED"] } },
         { $set: { stagingCleanedAt: now } },
       );
     } catch {

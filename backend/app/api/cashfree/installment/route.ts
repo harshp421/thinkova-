@@ -29,7 +29,7 @@ export async function GET(request: Request) {
     {
       amount: result.amountInPaise / 100,
       studentName: result.student.fullName,
-      dueDate: batch?.level5Date,
+      dueDate: result.enrollment.installment2DueAt ?? batch?.level5Date,
     },
     { headers: { "Cache-Control": "private, no-store" } },
   );

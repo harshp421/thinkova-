@@ -7,20 +7,24 @@
     sans-serif;
   min-height: 100dvh;
 }
+
 .wait {
   display: grid;
   place-items: center;
 }
+
 .shell {
   display: grid;
-  grid-template-columns: 248px minmax(0, 1fr);
+  grid-template-columns: 350px minmax(0, 1fr);
   --accent: #ff6b2c;
   --line: #e5e1d8;
   --muted: #595f6f;
 }
+
 .shell button {
   cursor: pointer;
 }
+
 .shell aside {
   position: sticky;
   top: 0;
@@ -33,41 +37,50 @@
   color: #ffffffb3;
   padding: 36px 12px 20px;
 }
+
 .logo {
   display: flex;
   align-items: center;
   gap: 8px;
   margin: 2px 25px 10px;
 }
+
 .shell nav,
 .shell footer {
   display: grid;
   gap: 4px;
 }
-.shell aside :is(nav, footer) > :is(a, button):not(.today) {
+
+.shell aside :is(nav, footer)> :is(a, button):not(.today) {
   display: flex;
   align-items: center;
   gap: 10px;
-  padding: 0 12px;
+  padding: 0 14px;
   height: 44px;
   border-radius: 12px;
   font-weight: 500;
   font-size: 15px;
   text-align: left;
+  white-space: nowrap;
 }
-.shell aside :is(nav, footer) > :is(a, button):hover,
+
+.shell aside :is(nav, footer)> :is(a, button):hover,
 .shell nav [aria-current] {
   background: #1c1e23;
   color: #fffc;
 }
+
 .shell nav [aria-current] svg {
   color: var(--accent);
 }
+
 .shell aside svg {
   width: 20px;
   height: 20px;
+  flex-shrink: 0;
   stroke-width: 1.65;
 }
+
 .shell nav b {
   margin-left: auto;
   background: var(--accent);
@@ -76,9 +89,11 @@
   border-radius: 20px;
   font-size: 11px;
 }
+
 .shell footer {
   margin-top: auto;
 }
+
 .today {
   display: grid;
   gap: 6px;
@@ -89,34 +104,41 @@
   font-size: 13px;
   color: #ffffff99;
 }
+
 .today small {
   font-size: 10px;
   color: var(--accent);
   letter-spacing: 0.07em;
 }
+
 .today strong {
   color: white;
   font-size: 15px;
 }
-.shell footer button:last-child {
+
+.shell footer .account {
   margin-top: 10px;
   color: white;
 }
+
 .shell footer span {
   font-size: 14px;
   overflow-wrap: anywhere;
 }
+
 .shell footer span small {
   display: block;
   font-size: 12px;
   color: #fff8;
 }
+
 .shell main {
   display: grid;
   align-content: start;
   gap: 28px;
   padding: 36px 48px 48px;
 }
+
 .shell header,
 .shell article,
 .dialog dl div {
@@ -125,6 +147,7 @@
   justify-content: space-between;
   gap: 14px;
 }
+
 .shell h1,
 .shell h2,
 .metrics strong,
@@ -133,20 +156,24 @@
   font-weight: 500;
   letter-spacing: -0.025em;
 }
+
 .shell h1 {
   font-size: 32px;
   line-height: 39px;
   margin-bottom: 4px;
 }
+
 .shell h2 {
   font-size: 20px;
   line-height: 24px;
 }
+
 .shell p,
 .metrics section,
 .search {
   color: var(--muted);
 }
+
 .search {
   position: relative;
   display: flex;
@@ -159,14 +186,17 @@
   background: white;
   border: 1px solid var(--line);
 }
+
 .search input {
   width: 100%;
   min-width: 0;
 }
+
 .search input::placeholder {
   color: inherit;
 }
-.search > div {
+
+.search>div {
   position: absolute;
   top: 100%;
   left: 0;
@@ -179,15 +209,18 @@
   box-shadow: 0 8px 20px #0002;
   z-index: 2;
 }
+
 .search button {
   text-align: left;
   padding: 10px;
   width: 100%;
   overflow-wrap: anywhere;
 }
+
 .search button:hover {
   background: #f4f3ee;
 }
+
 .shell section,
 .dialog {
   padding: 20px 24px;
@@ -196,16 +229,19 @@
   box-shadow: 0 10px 28px #16181b0a;
   min-width: 0;
 }
+
 .metrics {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 16px;
 }
+
 .metrics section {
   padding: 16px;
   font-size: 12px;
   min-height: 135px;
 }
+
 .shell i,
 .avatar,
 .date {
@@ -221,11 +257,13 @@
   font-size: 14px;
   font-weight: 600;
 }
+
 .metrics i {
   border-radius: 10px;
   width: 32px;
   height: 32px;
 }
+
 .metrics strong {
   display: block;
   color: #15181d;
@@ -234,33 +272,40 @@
   margin: 10px 0 1px;
   overflow-wrap: anywhere;
 }
+
 .shell section header {
   margin-bottom: 12px;
 }
+
 .shell section header :is(a, button),
 .alerts article button,
 .dialog a {
   color: #f65a19;
   font-weight: 500;
 }
+
 .shell article {
   justify-content: flex-start;
   min-height: 82px;
   border-top: 1px solid var(--line);
   padding: 12px 0;
 }
-.shell article > div:nth-child(2) {
+
+.shell article>div:nth-child(2) {
   flex: 1;
   min-width: 0;
   overflow-wrap: anywhere;
 }
+
 .shell article p {
   font-size: 12px;
   margin-top: 2px;
 }
+
 .shell article strong {
   font-weight: 600;
 }
+
 .shell article span {
   display: inline-block;
   background: #f4f3ee;
@@ -269,11 +314,13 @@
   padding: 4px 10px;
   white-space: nowrap;
 }
+
 .shell article .warn,
 .date[data-today="true"] {
   background: #ffe4d5;
   color: #fc5718;
 }
+
 .avatar,
 .date {
   width: 52px;
@@ -281,6 +328,7 @@
   border-radius: 12px;
   background: #f4f3ee;
 }
+
 .shell article :is(button, a),
 .dialog form button {
   border: 1px solid var(--line);
@@ -290,31 +338,38 @@
   font-size: 13px;
   font-weight: 600;
 }
+
 .shell article :is(button, a):hover,
 .dialog button:hover {
   border-color: var(--accent);
 }
+
 .shell .orange {
   background: var(--accent);
   color: white;
   border: none;
 }
+
 .shell .recent {
   min-height: 322px;
 }
+
 .bottom {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 34.67%;
   gap: 20px;
   min-height: 404px;
 }
+
 .bottom article {
   gap: 8px;
   min-height: 88px;
 }
+
 .bottom article:first-of-type {
   border: none;
 }
+
 .date {
   height: 48px;
   width: 48px;
@@ -324,62 +379,76 @@
   line-height: 1.1;
   margin-right: 8px;
 }
+
 .date small {
   text-transform: uppercase;
   font-size: 10px;
   color: var(--muted);
 }
+
 .date[data-today="true"] {
   color: #15181d;
 }
+
 .date[data-today="true"] small {
   color: var(--accent);
 }
+
 .alerts article {
   font-size: 13px;
   align-items: flex-start;
   min-height: 76px;
   gap: 12px;
 }
+
 .shell .alerts article button {
   border: none;
   padding: 0;
   align-self: flex-end;
 }
+
 .shell .alerts article p {
   color: inherit;
 }
+
 .dialog {
   margin: auto;
   width: min(540px, 92vw);
   max-height: 85dvh;
   color: inherit;
 }
+
 .dialog::backdrop {
   background: #0b0c0f88;
 }
+
 .dialog header {
   margin-bottom: 20px;
 }
+
 .dialog form,
 .dialog dl {
   display: grid;
   gap: 12px;
   margin: 12px 0;
 }
+
 .dialog dl {
   padding: 16px;
   background: #f4f3ee;
   border-radius: 14px;
 }
+
 .dialog dt {
   text-transform: capitalize;
   color: var(--muted);
 }
+
 .dialog dd {
   overflow-wrap: anywhere;
   text-align: right;
 }
+
 .dialog input {
   width: 100%;
   border: 1px solid var(--line);
@@ -387,87 +456,125 @@
   margin-top: 6px;
   border-radius: 12px;
 }
+
 @media (max-width: 1320px) {
   .shell main {
     padding: 30px;
   }
+
   .bottom {
     grid-template-columns: 1fr;
   }
+
   .bottom section {
     min-height: 200px;
   }
 }
+
 @media (max-width: 1050px) {
   .shell {
-    grid-template-columns: 208px minmax(0, 1fr);
+    grid-template-columns: 244px minmax(0, 1fr);
   }
-  .shell aside :is(nav, footer) > :is(a, button):not(.today) {
+
+  .shell aside :is(nav, footer)> :is(a, button):not(.today) {
     font-size: 13px;
   }
+
   .metrics {
     grid-template-columns: 1fr 1fr;
   }
+
   .shell article {
     flex-wrap: wrap;
   }
-  .shell article > div:nth-child(2) {
+
+  .shell article>div:nth-child(2) {
     min-width: 44%;
   }
-  .shell main > header {
+
+  .shell main>header {
     flex-direction: column;
     align-items: stretch;
   }
+
   .search {
     width: 100%;
   }
 }
+
 @media (max-width: 780px) {
   .shell {
     display: block;
   }
+
   .shell aside {
     position: static;
     height: auto;
     gap: 10px;
     padding: 16px;
   }
+
   .shell nav,
   .shell footer {
     display: flex;
     overflow: auto;
     white-space: nowrap;
   }
+
   .shell .today,
-  .shell footer button:last-child {
+  .shell footer .account {
     display: none;
   }
+
   .shell main {
     padding: 20px 14px;
     gap: 16px;
   }
+
   .shell h1 {
     font-size: 27px;
   }
+
   .shell h2 {
     font-size: 17px;
   }
+
   .shell section {
     padding: 16px;
   }
+
   .shell .recent {
     min-height: auto;
   }
+
   .metrics {
     gap: 10px;
   }
+
   .metrics strong {
     font-size: 26px;
   }
-  .shell article > div:nth-child(2) {
+
+  .shell article>div:nth-child(2) {
     min-width: 60%;
   }
+
   .shell section header {
     flex-wrap: wrap;
   }
+}
+
+/* The settings workspace uses the narrower administration rail from the settings design. */
+.settingsShell { background: #f2f1eb; grid-template-columns: minmax(215px, 248px) minmax(0, 1fr); }
+.settingsShell aside { padding-top: 37px; gap: 27px; background-color: #0d0e11; }
+.settingsShell aside :is(nav, footer)> :is(a, button):not(.today) { height: 44px; padding-inline: 12px; }
+.settingsShell aside footer > [aria-current="page"] { background: #1c1e23; color: white; }
+.settingsShell aside footer > [aria-current="page"] svg { color: var(--accent); }
+.settingsShell .account i { width: 36px; height: 36px; overflow: hidden; }
+.account img { width: 100%; height: 100%; object-fit: cover; border-radius: 50%; }
+@media (max-width: 1050px) {
+  .settingsShell { grid-template-columns: 212px minmax(0, 1fr); }
+}
+@media (max-width: 780px) {
+  .settingsShell aside { padding-top: 16px; gap: 10px; }
 }

@@ -22,6 +22,10 @@ const uploadRequest = z.object({
   weekNumber: z.number().int().min(1).max(16),
   batchId: z.string().trim().min(1).max(100).optional(),
   fileName: z.string().min(1).max(255),
+  title: z.string().trim().min(1).max(200).optional(),
+  description: z.string().trim().max(1500).optional(),
+  approvalRequired: z.boolean().optional(),
+  replacesId: z.string().uuid().optional(),
   contentType: z.string().max(100),
   sizeBytes: z.number().int().positive(),
   transfer: z.enum(["backend", "chunks"]).optional(),
@@ -39,7 +43,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Authentication required" }, { status: 401 });
     }
 
-    if (session.role !== "SUPER_ADMIN") {
+    if (session.role !== "SUPER_ADMIN" && session.role !== "TUTOR") {
       return NextResponse.json({ error: "Forbidden" }, { status: 403 });
     }
 
@@ -94,6 +98,13 @@ export async function POST(req: NextRequest) {
     const {classId}=parsed.data;
     const batch=batchId?await dbManager.schools.getBatch(batchId):null;
     const tutor=batch?.tutorId?await dbManager.schools.getTutor(batch.tutorId):null;
+    const replacement = parsed.data.replacesId ? await dbManager.schools.getVideoUpload(parsed.data.replacesId) : null;
+    if (parsed.data.replacesId && (!replacement || replacement.status !== "REJECTED" || replacement.supersededBy ||
+      replacement.courseId !== courseId || replacement.batchId !== batchId || replacement.classId !== classId ||
+      replacement.weekNumber !== weekNumber || replacement.tutorId !== tutor?.id))
+      return NextResponse.json({ error: "The requested recording revision is unavailable." }, { status: 409 });
+    if (session.role === "TUTOR" && (!replacement || !tutor || tutor.userId !== session.userId))
+      return NextResponse.json({ error: "A requested recording correction is required." }, { status: 403 });
     if(batchId&&(!tutor||tutor.status!=="ACTIVE"||!(await dbRouter.find("batch_course_assignments",{batchId,courseId,status:"ACTIVE"},{limit:1},"schools")).length))
       return NextResponse.json({error:"Check the active course assignment."},{status:403});
     if(classId&&(!batchId||!tutor||!await database("schools").withDatabase(db=>tutorDashboardDb(db).collection("class_sessions").findOne({id:classId,batchId,courseId,weekNumber,tutorId:tutor.id,status:"COMPLETED"}))))
@@ -112,18 +123,20 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Private Azure storage is unavailable." }, { status: 503 });
     }
     const { upload } = await createVideoUpload({
-      classId,uploadedByAdmin:true,ownerUserId: session.userId, courseId, weekNumber, batchId, originalFileName: fileName,
+      classId,uploadedByAdmin:session.role === "SUPER_ADMIN",ownerUserId: session.userId, courseId, weekNumber, batchId, originalFileName: fileName,
+      title: parsed.data.title, description: parsed.data.description,
+      approvalRequired: session.role === "TUTOR", replacesId: replacement?.id,
       sizeBytes, ext: chunked || validation.ext === ".mov" ? ".mp4" : validation.ext, contentType: validation.contentType,
       tutorId: tutor?.id, tutorName: tutor?.fullName || session.fullName, courseTitle: course.title,
       ...(chunked ? { chunkSize: VIDEO_SOURCE_CHUNK_BYTES, sourceIdentity: parsed.data.sourceIdentity } : {}),
     }, false, true);
-    if (fileEntry) await publishRecording(upload, req.signal, fileEntry.stream());
+    const status = fileEntry ? await publishRecording(upload, req.signal, fileEntry.stream()) : "UPLOADING";
     return NextResponse.json({
       success: true, videoId: upload.id, uploadId: upload.id, method: "PUT",
       uploadUrl: `/api/tutor/videos/upload/${upload.id}`, headers: { "Content-Type": upload.contentType },
-      status: fileEntry ? "READY" : "UPLOADING", expiresAt: upload.expiresAt,
+      status, expiresAt: upload.expiresAt,
       ...(upload.chunkSize ? { chunkSize: upload.chunkSize } : {}),
-      ...(fileEntry ? { videoUrl: videoUploadUrl(upload.id), storage: upload.storage } : {}),
+      ...(fileEntry ? { ...(status === "READY" ? { videoUrl: videoUploadUrl(upload.id) } : {}), storage: upload.storage } : {}),
     }, { headers: { "Cache-Control": "private, no-store" } });
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : "Failed to upload video";

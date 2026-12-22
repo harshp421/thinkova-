@@ -1,4 +1,4 @@
-import { destination, schedule } from "./learner-seats";
+import { currentBatchForResume, destination, learnerBatchTargets, schedule } from "./learner-seats";
 import { paused } from "@backend/lib/enrolment-access";
 import type { Db, Document } from "mongodb";
 import { DashboardError } from "./access";
@@ -251,28 +251,22 @@ export async function profile(db: Db, schools: Db, studentId: string) {
       ]);
       const state = status(e, p, b || undefined),
         name = course?.title || p?.courseTitle || courseId || "Course unavailable";
-      const [present, tutor, assignments] = await Promise.all([
+      const [present, tutor, targets, resumeBatch] = await Promise.all([
         held.length
           ? dash
               .collection("class_attendance")
               .distinct("classId", { ...scope, studentId, classId: { $in: held }, status: "PRESENT" })
           : [],
         b?.tutorId ? schools.collection("tutors").findOne({ id: b.tutorId }) : null,
-        b?.schoolId && courseId && ["Active", "Paused", "Upcoming"].includes(state)
-          ? schools.collection("batch_course_assignments").distinct("batchId", { courseId, status: "ACTIVE" })
+        ["Active", "Paused", "Upcoming"].includes(state)
+          ? learnerBatchTargets(schools, e, student, b)
           : [],
+        paused({ pause: e.pause }) ? currentBatchForResume(schools, batchId) : null,
       ]);
-      const targets = assignments.length
-        ? await schools
-            .collection("batches")
-            .find({
-              id: { $in: assignments, $ne: batchId },
-              schoolId: b!.schoolId,
-              gradeLevels: student.currentGrade,
-              status: { $in: ["UPCOMING", "RUNNING"] },
-            })
-            .toArray()
-        : [];
+      const moves = await Promise.all(targets.map(t => destination(db, schools, e, t)));
+      const resumeOptions = paused({ pause: e.pause })
+        ? [...(resumeBatch ? [await destination(db, schools, e, resumeBatch)] : []), ...moves]
+        : undefined;
       const certificate = certs.find(
         (x) =>
           x.enrollmentId === e.id &&
@@ -325,10 +319,11 @@ export async function profile(db: Db, schools: Db, studentId: string) {
           !!course &&
           !!p &&
           !certs.some((x) => x.enrollmentId === e.id),
-        certificate: certificate ? { id: certificate.id, date: certificate.issuedAt } : undefined,
+        certificate: certificate ? { id: certificate.id, date: certificate.issuedAt, title: certificate.title } : undefined,
         schedule: schedule(b),
         pause: e.pause,
-        moves: await Promise.all(targets.map((t) => destination(db, schools, e, t))),
+        moves,
+        resumeOptions,
         metrics: [
           { label: name, detail: details.join(" · ") || "No progress recorded", percent: percentage(p) },
           {

@@ -1,7 +1,8 @@
 "use client";
 
-import React, { createContext, useContext, useEffect, useState, useRef } from "react";
+import React, { createContext, useCallback, useContext, useEffect, useState, useRef } from "react";
 import { useRouter } from "next/navigation";
+import { loadSession } from "./load-session";
 
 export interface StudentProfile {
   id: string;
@@ -14,6 +15,7 @@ export interface StudentProfile {
   preferredTrack?: string;
   priorExperience?: string;
   isEnrolled?: boolean;
+  activeCourseIds?: string[];
   activeEnrollment?: {
     id: string;
     courseId?: string;
@@ -37,6 +39,8 @@ interface AuthContextType {
   students: StudentProfile[];
   activeStudent: StudentProfile | null;
   isLoading: boolean;
+  sessionError: boolean;
+  retrySession: () => Promise<void>;
   login: (identifier: string, password?: string, portal?: "student" | "tutor" | "admin") => Promise<{ success: boolean; redirectTo: string; error?: string }>;
   signup: (payload: { fullName: string; email: string; phone: string; role: "student" | "tutor"; password?: string; whatsappUpdates?: boolean }) => Promise<{ success: boolean; redirectTo: string; error?: string }>;
   logout: () => Promise<void>;
@@ -57,27 +61,37 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [students, setStudents] = useState<StudentProfile[]>([]);
   const [activeStudent, setActiveStudentState] = useState<StudentProfile | null>(null);
   const [isLoading, setIsLoading] = useState(true);
+  const [sessionError, setSessionError] = useState(false);
   const router = useRouter();
   const initialRequest = useRef<AbortController | null>(null);
+
+  const retrySession = useCallback(async () => {
+    initialRequest.current?.abort();
+    const controller = new AbortController();
+    initialRequest.current = controller;
+    setSessionError(false);
+    setIsLoading(true);
+    try {
+      const data = await loadSession(controller.signal);
+      if (controller.signal.aborted) return;
+      const roster: StudentProfile[] = data?.students || [];
+      setUser(data?.user || null);
+      setStudents(roster);
+      setActiveStudentState(current => roster.find(student => student.id === current?.id) || roster[0] || null);
+    } catch {
+      if (controller.signal.aborted) return;
+      setUser(null);
+      setStudents([]);
+      setActiveStudentState(null);
+      setSessionError(true);
+    } finally {
+      if (!controller.signal.aborted) setIsLoading(false);
+    }
+  }, []);
 
   useEffect(() => {
     for (const key of Object.keys(localStorage)) {
       if ([LOCAL_STORAGE_USER_KEY, LOCAL_STORAGE_STUDENTS_KEY, LOCAL_STORAGE_ACTIVE_STUDENT_KEY, "thinkova_enrolled_courses"].includes(key) || key.startsWith("thinkova_sub_")) localStorage.removeItem(key);
-    }
-    const controller = new AbortController();
-    initialRequest.current = controller;
-    async function load() {
-      try {
-        const res = await fetch("/api/auth/me", { cache: "no-store", signal: controller.signal });
-        const data = res.ok ? await res.json() : null;
-        if (controller.signal.aborted) return;
-        const roster: StudentProfile[] = data?.students || [];
-        setUser(data?.user || null);
-        setStudents(roster);
-        setActiveStudentState(roster[0] || null);
-      } finally {
-        if (!controller.signal.aborted) setIsLoading(false);
-      }
     }
     const reloadSession = (event: StorageEvent) => {
       if (event.key === "thinkova_session_change") window.location.reload();
@@ -85,13 +99,13 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     const restorePage = (event: PageTransitionEvent) => { if (event.persisted) window.location.reload(); };
     window.addEventListener("pageshow", restorePage);
     window.addEventListener("storage", reloadSession);
-    void load().catch(() => {});
+    void retrySession();
     return () => {
-      controller.abort();
+      initialRequest.current?.abort();
       window.removeEventListener("storage", reloadSession);
       window.removeEventListener("pageshow", restorePage);
     };
-  }, []);
+  }, [retrySession]);
 
   const setActiveStudent = (student: StudentProfile | null) => {
     setActiveStudentState(student);
@@ -121,7 +135,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       if (res.ok) {
         const data = await res.json();
         if (data.students) {
-          setStudents(data.students);
+          const roster: StudentProfile[] = data.students;
+          setStudents(roster);
+          setActiveStudentState(current => roster.find(student => student.id === current?.id) || roster[0] || null);
         }
       }
     } catch (e) {
@@ -131,6 +147,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
 
   const login = async (identifier: string, password?: string, portal?: "student" | "tutor" | "admin") => {
     initialRequest.current?.abort();
+    setSessionError(false);
     setIsLoading(true);
     try {
       const res = await fetch("/api/auth/login", {
@@ -248,6 +265,8 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         students,
         activeStudent,
         isLoading,
+        sessionError,
+        retrySession,
         login,
         signup,
         logout,

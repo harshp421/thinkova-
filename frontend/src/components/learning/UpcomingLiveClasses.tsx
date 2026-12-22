@@ -1,14 +1,17 @@
 "use client";
 import {AdaptiveVideo} from "./AdaptiveVideo";
+import { ClassFeedback } from "./ClassFeedback";
 
 import { useEffect, useState } from "react";
 
 const endpoint = "/api/learning/class-sessions";
+type LearnerClass = {
+  id: string; status: string; title: string; startsAt: string; endsAt: string; timezone: string; provider?: string;
+};
 
 export function UpcomingLiveClasses({ studentId }: { studentId: string }) {
-  const [classes, setClasses] = useState<
-    { id: string; status: string; title: string; startsAt: string; timezone: string; provider: string }[]
-  >([]);
+  const [classes, setClasses] = useState<LearnerClass[]>([]);
+  const [completedClasses, setCompletedClasses] = useState<LearnerClass[]>([]);
   const [replays, setReplays] = useState<
     Array<{ _id: string; title: string; courseTitle: string; weekNumber: number; videoUrl: string }>
   >([]);
@@ -18,13 +21,22 @@ export function UpcomingLiveClasses({ studentId }: { studentId: string }) {
   const [joining, setJoining] = useState(false);
   useEffect(() => {
     const controller = new AbortController();
-    const load = () =>
-      fetch(endpoint + "?studentId=" + encodeURIComponent(studentId), { signal: controller.signal })
+    let pending = false;
+    let lastFull = 0;
+    const load = () => {
+      if (pending || document.hidden || !navigator.onLine) return;
+      pending = true;
+      const recordingsOnly = Date.now() - lastFull < 15000;
+      return fetch(endpoint + "?studentId=" + encodeURIComponent(studentId) + (recordingsOnly ? "&recordings=1" : ""), { signal: controller.signal, cache: "no-store" })
         .then(async (res) => {
           const data = await res.json();
           if (!res.ok) throw new Error(data.error);
           if (!controller.signal.aborted) {
-            setClasses(data.classes);
+            if (!recordingsOnly) {
+              lastFull = Date.now();
+              setClasses(data.classes);
+              setCompletedClasses(data.completedClasses ?? []);
+            }
             setReplays(data.replays ?? []);
             setError("");
           }
@@ -33,15 +45,21 @@ export function UpcomingLiveClasses({ studentId }: { studentId: string }) {
           if (!controller.signal.aborted) setError(err.message);
         })
         .finally(() => {
+          pending = false;
           if (!controller.signal.aborted) setLoading(false);
         });
+    };
     void load();
     const timer = setInterval(() => {
       if (!document.hidden) void load();
-    }, 15000);
+    }, 5000);
+    document.addEventListener("visibilitychange", load);
+    window.addEventListener("online", load);
     return () => {
       controller.abort();
       clearInterval(timer);
+      document.removeEventListener("visibilitychange", load);
+      window.removeEventListener("online", load);
     };
   }, [studentId]);
 
@@ -99,7 +117,7 @@ export function UpcomingLiveClasses({ studentId }: { studentId: string }) {
                 </div>
                 <button
                   type="button"
-                  disabled={joining || item.status !== "ONGOING"}
+                  disabled={joining || item.status !== "ONGOING" || Date.parse(item.endsAt) <= Date.now()}
                   onClick={() => void join(item.id)}
                   className="rounded-full bg-orange-700 px-4 py-2 text-sm font-semibold disabled:opacity-50"
                 >
@@ -115,6 +133,20 @@ export function UpcomingLiveClasses({ studentId }: { studentId: string }) {
           </p>
         )}
       </section>
+      <section className="rounded-3xl border border-stone-200 bg-white p-6">
+        <h2 className="text-xl font-semibold">Completed classes</h2>
+        {!loading && !completedClasses.length && <p className="mt-3 text-sm">No completed classes to show.</p>}
+        {!!completedClasses.length && <ul className="mt-3 divide-y divide-stone-200">
+          {completedClasses.map(item => <li key={item.id} className="flex items-center justify-between gap-4 py-3">
+            <div>
+              <p className="font-semibold">{item.title}</p>
+              <p className="text-sm text-stone-600">{new Date(item.startsAt).toLocaleString(undefined, { timeZone: item.timezone })}</p>
+            </div>
+            <span className="text-sm font-semibold text-green-800">Completed</span>
+          </li>)}
+        </ul>}
+      </section>
+      <ClassFeedback key={studentId} studentId={studentId} />
       <section className="rounded-3xl border border-stone-200 bg-white p-6">
         <h2 className="text-xl font-semibold">Class recordings</h2>
         {!loading && !replays.length && <p className="mt-3 text-sm">No recordings published yet.</p>}

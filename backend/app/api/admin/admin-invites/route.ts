@@ -1,7 +1,7 @@
 import type { NextRequest } from "next/server";
 import { z } from "zod";
 import { dashboardRequest, DashboardError, readBody } from "@backend/admin/access";
-import { dbManager } from "@backend/database/client";
+import { dbManager, dbRouter } from "@backend/database/client";
 import { digest, mail, redis, secretToken, throttle } from "@backend/lib/admin-challenge";
 
 export function POST(req: NextRequest) {
@@ -11,6 +11,9 @@ export function POST(req: NextRequest) {
       .parse(await readBody(req));
     if (await dbManager.commerce.getUserByEmail(email))
       throw new DashboardError(409, "This email already has an account.");
+    const inviter = await dbRouter.get<{ adminRole?: string }>("users", actor, "commerce");
+    if (inviter?.adminRole)
+      throw new DashboardError(403, "Your role cannot invite administrators.");
     const origin = new URL(
       process.env.DASHBOARD_ORIGIN || process.env.NEXT_PUBLIC_SITE_URL || "https://www.thinkova.ai",
     );
@@ -40,6 +43,10 @@ export function POST(req: NextRequest) {
       );
       throw new DashboardError(503, "Invitation could not be sent.");
     }
+    const createdAt = new Date();
+    await dbRouter.upsert("admin_pending_invites", {
+      id: digest(email), email, createdAt, expiresAt: new Date(+createdAt + 86400_000),
+    }, "commerce");
     return { success: true };
   });
 }

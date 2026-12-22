@@ -44,7 +44,7 @@ export function Options({ items }: { items: Option[] }) {
     </>
   );
 }
-export function Modal({ title, close, children }: { title: string; close: () => void; children: ReactNode }) {
+export function Modal({ title, close, children, className }: { title: string; close: () => void; children: ReactNode; className?: string }) {
   const ref = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const dialog = ref.current!;
@@ -54,7 +54,7 @@ export function Modal({ title, close, children }: { title: string; close: () => 
   return (
     <dialog
       ref={ref}
-      className={s.modal}
+      className={className ? s.modal + " " + className : s.modal}
       aria-label={title}
       onCancel={(e) => {
         e.preventDefault();

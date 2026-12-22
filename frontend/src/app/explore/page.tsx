@@ -1,5 +1,7 @@
 "use client";
 
+import { subscriptionPriceLabels, subscriptionGstLabel } from "@shared/lib/subscription-pricing";
+
 import React, { useState, useMemo, useEffect } from "react";
 import Image from "next/image";
 import Link from "next/link";
@@ -285,19 +287,17 @@ export default function ExplorePage() {
         {/* Grid of Course Cards (matching Image 2) */}
         <div className="mt-6 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
           {filteredCourses.map((course, idx) => {
-            const isEnrolled = activeStudent?.activeEnrollment?.status === "ENROLLED" && activeStudent.activeEnrollment.courseId === course.id;
+            const isEnrolled = activeStudent?.activeCourseIds?.includes(course.id) ??
+              (activeStudent?.activeEnrollment?.status === "ENROLLED" && activeStudent.activeEnrollment.courseId === course.id);
+            const courseHref = isEnrolled && activeStudent
+              ? `/learning/${encodeURIComponent(activeStudent.id)}?${new URLSearchParams({ courseId: course.id })}`
+              : `/courses/${encodeURIComponent(course.id)}`;
             const isPopular = course.id === "robotics-starter";
 
             return (
               <div
                 key={course.id}
-                onClick={() => {
-                  if (isEnrolled && activeStudent?.id) {
-                    router.push(`/learning/${activeStudent.id}`);
-                  } else {
-                    router.push(`/courses/${course.id}`);
-                  }
-                }}
+                onClick={() => router.push(courseHref)}
                 className="group relative flex flex-col justify-between overflow-hidden rounded-[24px] border border-[#EAE6DE] bg-white shadow-sm transition-all duration-300 hover:border-[#FF6026] hover:shadow-md cursor-pointer"
               >
                 {/* Top Badge */}
@@ -364,7 +364,7 @@ export default function ExplorePage() {
                   <div className="mt-6 flex items-center justify-between border-t border-[#F0ECE1] pt-4">
                     <div className="flex items-baseline gap-1.5">
                       <span className="text-base font-bold text-[#0B0C0F]">
-                        {course.priceFormatted}{course.parts&&<small className="block">or {course.twoPartsPriceFormatted} in two parts</small>}
+                        {subscriptionPriceLabels.monthly} <small className="block">or {subscriptionPriceLabels.yearly} · {subscriptionGstLabel}</small>
                       </span>
                       <span className="text-xs text-[#8F94A0]">
                         {course.nextBatch}
@@ -373,13 +373,7 @@ export default function ExplorePage() {
 
                     <button
                       type="button"
-                      onClick={() => {
-                        if (isEnrolled && activeStudent?.id) {
-                          router.push(`/learning/${activeStudent.id}`);
-                        } else {
-                          router.push(`/courses/${course.id}`);
-                        }
-                      }}
+                      onClick={event => { event.stopPropagation(); router.push(courseHref); }}
                       className="flex items-center gap-1 text-xs font-bold text-[#FF6026] hover:underline"
                     >
                       <span>{isEnrolled ? "Open" : "View"}</span>

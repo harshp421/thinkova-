@@ -1,7 +1,7 @@
-import {activeSeat} from "@backend/lib/enrolment-access";
+import {activePaidSeat} from "@backend/lib/enrolment-access";
 import { database, DashboardError } from "@backend/admin/access";
 import { NextResponse } from "next/server";
-import { TASK_DEFINITIONS, type BuildSubmissionRecord } from "@shared/data/learning-tasks";
+import { finalPortfolioTask, finalPortfolioTaskId, TASK_DEFINITIONS, type BuildSubmissionRecord } from "@shared/data/learning-tasks";
 import type { Db } from "mongodb";
 
 export const ok = (data: object) =>
@@ -119,7 +119,7 @@ export async function roster(filter: {
       .collection("enrollments")
       .find(
         {
-          status: "ENROLLED", ...activeSeat(),
+          status: "ENROLLED", ...activePaidSeat(),
           ...(filter.studentId ? { studentId: filter.studentId } : {}),
           ...(filter.termId ? { id: filter.termId } : {}),
           cohortBatchId: { $in: groups.batches.map((b) => b.id) },
@@ -160,7 +160,7 @@ export async function roster(filter: {
   return { terms, batches: groups.batches };
 }
 export const definition = (id: string) =>
-  Object.hasOwn(TASK_DEFINITIONS, id) ? TASK_DEFINITIONS[id] : undefined;
+  id === finalPortfolioTaskId ? finalPortfolioTask : Object.hasOwn(TASK_DEFINITIONS, id) ? TASK_DEFINITIONS[id] : undefined;
 export async function submissions(terms: Term[], userId?: string) {
   const map = new Map(terms.map((t) => [t.termId, t]));
   if (!terms.length) return [];

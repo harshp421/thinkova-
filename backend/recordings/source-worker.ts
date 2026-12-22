@@ -1,4 +1,4 @@
-import {encodeTracks} from "./adaptive";
+import { adaptiveDurationLimit, encodeTracks, type Track } from "./adaptive";
 import { spawn } from "node:child_process";
 import { createReadStream, createWriteStream } from "node:fs";
 import { link, readFile, readdir, rmdir, stat, unlink, writeFile } from "node:fs/promises";
@@ -11,6 +11,7 @@ import { inspectPlaybackFormat, probeRecording } from "./probe";
 import { chunkCount, sourceDigest, sourceDirectory } from "./source-chunks";
 import { publishRecording, recordingDriver, stagingPath } from "./review";
 import { cleanExpiredRecordingStaging } from "./staging-cleanup";
+import { processRecordingDeletions } from "./delete";
 
 const leaseMs = 60_000;
 const profile = "h264-crf24-yuv420p-v2";
@@ -131,8 +132,11 @@ async function prepareRecording(upload: VideoUploadEntity, token: string, signal
     const clamped = Math.min(95, Math.max(0, Math.floor(percent)));
     if (clamped <= latestPercent) return;
     latestPercent = clamped;
-    void collection.updateOne(fenced(), { $max: { "job.progress": clamped } }).catch(() => undefined);
+    void collection.updateOne(fenced(), { $max: { "job.progress": clamped }, $set: { "job.updatedAt": new Date() } }).catch(() => undefined);
   };
+  const phase = (value: NonNullable<NonNullable<VideoUploadEntity["job"]>["phase"]>) =>
+    collection.updateOne(fenced(), { $set: { "job.phase": value, "job.updatedAt": new Date() } });
+  await phase("assembling");
   const directory = sourceDirectory(upload.id);
   const source = await assembleSource(upload, directory, token, signal);
   const sourceType = upload.contentType;
@@ -163,90 +167,106 @@ async function prepareRecording(upload: VideoUploadEntity, token: string, signal
   if (!videoTotal || videoTotal <= 0 || !media?.width || !media.height) {
     throw new Error("The source has no readable video track or duration.");
   }
-  const segmentSetting = Number(process.env.VIDEO_SEGMENT_SECONDS ?? 60);
-  const segmentSeconds = Number.isInteger(segmentSetting) && segmentSetting >= 1 && segmentSetting <= 120 ? segmentSetting : 60;
-  if (Math.ceil(videoTotal / segmentSeconds) > 2_000) throw new Error("The recording is too long to process.");
-  const targetFps = Math.max(15, Math.min(60, Math.round(sourceInspection?.frameRate ?? 24)));
-  const demuxer = sourceType === "video/webm" ? "matroska" : "mov";
-  const inputs = ["-protocol_whitelist", "file", "-f", demuxer];
-  const files: string[] = [];
-  for (let start = 0, index = 0; start < videoTotal; index++) {
-    signal.throwIfAborted();
-    const remaining = videoTotal - start;
-    // MP4 track durations can extend past the last video frame. Keep a tiny tail in the preceding segment.
-    const isFinal = remaining <= segmentSeconds + 0.25;
-    const duration = isFinal ? remaining : segmentSeconds;
-    const saved = upload.job?.segments?.[index];
-    if (saved && await validSegment(directory, saved, start, duration)) {
-      files.push(saved.file);
+  const expectedFinalDuration = Math.max(videoTotal, audioTotal ?? 0, containerTotal ?? 0);
+  // Preserve a compatible MP4 regardless of bitrate or resolution. An in-progress
+  // transcode with saved checkpoints still resumes its original encoding path.
+  let candidate: string | undefined;
+  if (sourceType === "video/mp4" &&
+    !Object.keys(upload.job?.segments || {}).length && (sourceInspection?.isBrowserPlayable || sourceInspection?.needsFastStartRemux)) {
+    candidate = sourceInspection.isBrowserPlayable
+      ? source
+      : await ensureFastStartMp4(source, path.join(directory, token + ".direct-faststart.mp4"), signal);
+  }
+  const passthrough = candidate !== undefined;
+  if (candidate) {
+    reportProgress(88);
+  } else {
+    await phase("encoding");
+    const segmentSetting = Number(process.env.VIDEO_SEGMENT_SECONDS ?? 60);
+    const segmentSeconds = Number.isInteger(segmentSetting) && segmentSetting >= 1 && segmentSetting <= 120 ? segmentSetting : 60;
+    if (Math.ceil(videoTotal / segmentSeconds) > 2_000) throw new Error("The recording is too long to process.");
+    const targetFps = Math.max(15, Math.min(60, Math.round(sourceInspection?.frameRate ?? 24)));
+    const demuxer = sourceType === "video/webm" ? "matroska" : "mov";
+    const inputs = ["-protocol_whitelist", "file", "-f", demuxer];
+    const files: string[] = [];
+    for (let start = 0, index = 0; start < videoTotal; index++) {
+      signal.throwIfAborted();
+      const remaining = videoTotal - start;
+      // MP4 track durations can extend past the last video frame. Keep a tiny tail in the preceding segment.
+      const isFinal = remaining <= segmentSeconds + 0.25;
+      const duration = isFinal ? remaining : segmentSeconds;
+      const saved = upload.job?.segments?.[index];
+      if (saved && await validSegment(directory, saved, start, duration)) {
+        files.push(saved.file);
+        start += duration;
+        reportProgress(88 * start / videoTotal);
+        continue;
+      }
+      const name = `${token}.${index}.mp4`;
+      const file = path.join(directory, name);
+      await ffmpeg([
+        ...inputs, "-ss", String(start), "-accurate_seek", "-i", workingSource,
+        ...(!isFinal ? ["-frames:v", String(Math.round(duration * targetFps))] : []),
+        "-map", "0:v:0", "-an", "-filter_threads", "1", "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2",
+        "-fps_mode", "cfr", "-r", String(targetFps), "-video_track_timescale", "90000", "-avoid_negative_ts", "make_zero",
+        "-c:v", "libx264", "-threads", "2", "-preset", "veryfast", "-crf", "24", "-pix_fmt", "yuv420p", file,
+      ], signal, info => {
+        const elapsed = info.seconds ?? (info.frame !== undefined ? info.frame / targetFps : undefined);
+        if (elapsed !== undefined) {
+          reportProgress(88 * (start + Math.min(elapsed, duration)) / videoTotal);
+        }
+      });
+      const checked = await probeRecording(file, "video/mp4", signal);
+      const segmentOk = isFinal
+        ? Boolean(checked?.durationSeconds && checked.durationSeconds >= Math.max(0.04, duration - 1.0) && checked.durationSeconds <= duration + 1.0)
+        : Boolean(checked?.durationSeconds && Math.abs(checked.durationSeconds - duration) <= 0.25);
+      if (!segmentOk) throw new Error("Encoded segment duration failed verification.");
+      const segment: Segment = { start, duration, profile, file: name, bytes: (await stat(file)).size, sha256: await digest(file) };
+      const segmentPercent = Math.min(88, Math.floor(88 * (start + duration) / videoTotal));
+      latestPercent = Math.max(latestPercent, segmentPercent);
+      const checkpoint = await collection.updateOne(fenced(), {
+        $set: { [`job.segments.${index}`]: segment },
+        $max: { "job.progress": segmentPercent },
+      });
+      if (!checkpoint.matchedCount) throw new Error("Recording worker lease expired.");
+      files.push(name);
       start += duration;
-      reportProgress(88 * start / videoTotal);
-      continue;
     }
-    const name = `${token}.${index}.mp4`;
-    const file = path.join(directory, name);
+    const list = path.join(directory, token + ".concat");
+    await writeFile(list, files.map(file => `file '${file}'`).join("\n"), { flag: "wx", mode: 0o600 });
+    const output = path.join(directory, token + ".final.mp4");
+    // Keep one continuous audio encode to avoid inserting AAC priming at segment boundaries.
     await ffmpeg([
-      ...inputs, "-ss", String(start), "-accurate_seek", "-i", workingSource,
-      ...(!isFinal ? ["-frames:v", String(Math.round(duration * targetFps))] : []),
-      "-map", "0:v:0", "-an", "-filter_threads", "1", "-vf", "scale=trunc(iw/2)*2:trunc(ih/2)*2",
-      "-fps_mode", "cfr", "-r", String(targetFps), "-video_track_timescale", "90000", "-avoid_negative_ts", "make_zero",
-      "-c:v", "libx264", "-threads", "2", "-preset", "veryfast", "-crf", "24", "-pix_fmt", "yuv420p", file,
+      "-protocol_whitelist", "file", "-f", "concat", "-safe", "1", "-i", list,
+      ...inputs, "-i", workingSource, "-map", "0:v:0", "-map", "1:a?", "-map_metadata", "1", "-map_chapters", "1",
+      "-c:v", "copy",
+      ...(media.hasAudio ? ["-af", "aresample=async=1:first_pts=0", "-c:a", "aac", "-b:a", "96k"] : ["-an"]),
+      "-movflags", "+faststart", output,
     ], signal, info => {
       const elapsed = info.seconds ?? (info.frame !== undefined ? info.frame / targetFps : undefined);
       if (elapsed !== undefined) {
-        reportProgress(88 * (start + Math.min(elapsed, duration)) / videoTotal);
+        reportProgress(88 + 2 * Math.min(elapsed, expectedFinalDuration) / expectedFinalDuration);
       }
     });
-    const checked = await probeRecording(file, "video/mp4", signal);
-    const segmentOk = isFinal
-      ? Boolean(checked?.durationSeconds && checked.durationSeconds >= Math.max(0.04, duration - 1.0) && checked.durationSeconds <= duration + 1.0)
-      : Boolean(checked?.durationSeconds && Math.abs(checked.durationSeconds - duration) <= 0.25);
-    if (!segmentOk) throw new Error("Encoded segment duration failed verification.");
-    const segment: Segment = { start, duration, profile, file: name, bytes: (await stat(file)).size, sha256: await digest(file) };
-    const segmentPercent = Math.min(88, Math.floor(88 * (start + duration) / videoTotal));
-    latestPercent = Math.max(latestPercent, segmentPercent);
-    const checkpoint = await collection.updateOne(fenced(), {
-      $set: { [`job.segments.${index}`]: segment },
-      $max: { "job.progress": segmentPercent },
-    });
-    if (!checkpoint.matchedCount) throw new Error("Recording worker lease expired.");
-    files.push(name);
-    start += duration;
-  }
-  const list = path.join(directory, token + ".concat");
-  await writeFile(list, files.map(file => `file '${file}'`).join("\n"), { flag: "wx", mode: 0o600 });
-  const output = path.join(directory, token + ".final.mp4");
-  const expectedFinalDuration = Math.max(videoTotal, audioTotal ?? 0, containerTotal ?? 0);
-  // Keep one continuous audio encode to avoid inserting AAC priming at segment boundaries.
-  await ffmpeg([
-    "-protocol_whitelist", "file", "-f", "concat", "-safe", "1", "-i", list,
-    ...inputs, "-i", workingSource, "-map", "0:v:0", "-map", "1:a?", "-map_metadata", "1", "-map_chapters", "1",
-    "-c:v", "copy",
-    ...(media.hasAudio ? ["-af", "aresample=async=1:first_pts=0", "-c:a", "aac", "-b:a", "96k"] : ["-an"]),
-    "-movflags", "+faststart", output,
-  ], signal, info => {
-    const elapsed = info.seconds ?? (info.frame !== undefined ? info.frame / targetFps : undefined);
-    if (elapsed !== undefined) {
-      reportProgress(88 + 6 * Math.min(elapsed, expectedFinalDuration) / expectedFinalDuration);
-    }
-  });
-  let candidate = output;
-  if (sourceType === "video/mp4" && (await stat(output)).size >= upload.sizeBytes) {
-    const sourceFormat = await inspectPlaybackFormat(source, "video/mp4", signal);
-    if (sourceFormat?.isBrowserPlayable) {
-      candidate = source;
-    } else if (sourceFormat?.needsFastStartRemux) {
-      const faststartFile = path.join(directory, token + ".faststart.mp4");
-      try {
-        await ensureFastStartMp4(source, faststartFile, signal);
-        if ((await stat(faststartFile)).size < (await stat(output)).size) {
-          candidate = faststartFile;
+    candidate = output;
+    if (sourceType === "video/mp4" && (await stat(output)).size >= upload.sizeBytes) {
+      const sourceFormat = await inspectPlaybackFormat(source, "video/mp4", signal);
+      if (sourceFormat?.isBrowserPlayable) {
+        candidate = source;
+      } else if (sourceFormat?.needsFastStartRemux) {
+        const faststartFile = path.join(directory, token + ".faststart.mp4");
+        try {
+          await ensureFastStartMp4(source, faststartFile, signal);
+          if ((await stat(faststartFile)).size < (await stat(output)).size) {
+            candidate = faststartFile;
+          }
+        } catch {
+          // Keep the validated transcoded output if lossless faststart remux fails.
         }
-      } catch {
-        // Keep the validated transcoded output if lossless faststart remux fails.
       }
     }
   }
+  await phase("validating");
   const result = await inspectPlaybackFormat(candidate, "video/mp4", signal);
   if (
     !result?.metadata.durationSeconds ||
@@ -256,16 +276,31 @@ async function prepareRecording(upload: VideoUploadEntity, token: string, signal
   ) {
     throw new Error("Final recording duration, audio, or playback format failed verification.");
   }
-  reportProgress(95);
+  reportProgress(90);
   await ffmpeg(["-protocol_whitelist", "file", "-f", "mov", "-threads", "2", "-i", candidate,
-    "-map", "0:v:0", "-map", "0:a?", "-f", "null", "-"], signal);
+    "-map", "0:v:0", "-map", "0:a?", "-f", "null", "-"], signal, info => {
+      if (info.seconds !== undefined) reportProgress(90 + 2 * Math.min(info.seconds, expectedFinalDuration) / expectedFinalDuration);
+    });
   signal.throwIfAborted();
   if (!await collection.findOne(fenced(), { projection: { _id: 1 } })) throw new Error("Recording worker lease expired.");
   await createOnce(candidate, stagingPath(upload.id));
   const storedSizeBytes = (await stat(stagingPath(upload.id))).size;
-  const renditions=await encodeTracks(stagingPath(upload.id),directory,token,result.metadata.height||0,result.metadata.durationSeconds,signal,ffmpeg);
+  let renditions: Track[] = [];
+  if (!passthrough && result.metadata.durationSeconds <= adaptiveDurationLimit()) {
+    await phase("adaptive");
+    const adaptiveDeadline = AbortSignal.timeout(5 * 60_000);
+    try {
+      renditions = await encodeTracks(stagingPath(upload.id), directory, token, result.metadata.height || 0,
+        result.metadata.durationSeconds, AbortSignal.any([signal, adaptiveDeadline]), ffmpeg,
+        fraction => reportProgress(92 + 3 * fraction));
+    } catch (error) {
+      signal.throwIfAborted();
+      console.warn("Adaptive recording encoding failed. Continuing with the validated MP4.", upload.id,
+        adaptiveDeadline.aborted ? "time limit reached" : error instanceof Error ? error.message : "unknown error");
+    }
+  }
   const staged = await collection.updateOne(fenced(), {
-    $set: { status: "STAGED", renditions, contentType: "video/mp4", storedSizeBytes, "job.progress": 96,
+    $set: { status: "STAGED", renditions, contentType: "video/mp4", storedSizeBytes, "job.progress": 96, "job.phase": "uploading", "job.updatedAt": new Date(),
       "job.state": "queued", "job.retryAt": new Date(), "job.attempts": 0 },
     $unset: { "job.token": "", "job.leaseUntil": "", "job.error": "" },
   });
@@ -284,12 +319,13 @@ async function publishStagedRecording(upload: VideoUploadEntity, token: string, 
 
 type RecordingStage = "encode" | "publish";
 
-export async function runNextRecording(stage: RecordingStage, shutdown?: AbortSignal) {
+export async function runNextRecording(stage: RecordingStage, shutdown?: AbortSignal, recordingId?: string) {
   shutdown?.throwIfAborted();
   const collection = await rows();
   const now = new Date();
   const token = randomUUID();
-  const upload = await collection.findOneAndUpdate({ chunkSize: { $exists: true }, status: stage === "encode" ? "UPLOADING" : "STAGED", $or: [
+  const upload = await collection.findOneAndUpdate({ ...(recordingId ? { id: recordingId } : {}),
+    chunkSize: { $exists: true }, status: stage === "encode" ? "UPLOADING" : "STAGED", $or: [
     { "job.state": "queued", "job.retryAt": { $lte: now } },
     { "job.state": "running", "job.leaseUntil": { $lte: now } },
   ] }, { $set: { "job.state": "running", "job.token": token, "job.leaseUntil": new Date(now.getTime() + leaseMs) },
@@ -346,10 +382,14 @@ export function startRecordingWorker() {
     return;
   }
   const stages: RecordingStage[] = configured === "all" ? ["encode", "publish"] : [configured];
+  const requestedPollMs = Number(process.env.RECORDING_WORKER_POLL_MS || 2000);
+  const pollMs = Number.isInteger(requestedPollMs) && requestedPollMs >= 1000 && requestedPollMs <= 15000 ? requestedPollMs : 2000;
   const active = new Set<RecordingStage>();
   const delays = new Map<RecordingStage, { until: number; delay: number }>();
   let nextCleanup = 0;
   let cleaning = false;
+  let nextDeletion = 0;
+  let deleting = false;
   timers[key] = setInterval(() => {
     if (!cleaning && Date.now() >= nextCleanup) {
       cleaning = true;
@@ -357,6 +397,13 @@ export function startRecordingWorker() {
       void cleanExpiredRecordingStaging()
         .catch(() => console.error("Recording staging cleanup failed."))
         .finally(() => { cleaning = false; });
+    }
+    if (!deleting && Date.now() >= nextDeletion) {
+      deleting = true;
+      nextDeletion = Date.now() + 15000;
+      void processRecordingDeletions()
+        .catch(() => console.error("Recording deletion cleanup failed."))
+        .finally(() => { deleting = false; });
     }
     for (const stage of stages) {
       if (active.has(stage) || (delays.get(stage)?.until ?? 0) > Date.now()) continue;
@@ -372,6 +419,6 @@ export function startRecordingWorker() {
         })
         .finally(() => active.delete(stage));
     }
-  }, 5_000);
+  }, pollMs);
   timers[key].unref();
 }

@@ -1,5 +1,7 @@
 "use client";
 
+import { subscriptionPriceLabels, subscriptionGstLabel } from "@shared/lib/subscription-pricing";
+
 import { useEffect, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
@@ -16,7 +18,7 @@ import {
 } from "lucide-react";
 import { AppSidebar } from "@/components/layout/AppSidebar";
 import { useAuth } from "@/lib/auth-context";
-import {useEnrollmentPricing} from "@/lib/use-enrollment-pricing";
+import { useEnrollmentPricing } from "@/lib/use-enrollment-pricing";
 import { getCourseById } from "@shared/data/tracks";
 import { cn } from "@/lib/utils";
 import { LoadingSessionOverlay } from "@/components/ui/LoadingSessionOverlay";
@@ -27,8 +29,8 @@ export default function CourseDetailsPage() {
   const { user, students, activeStudent, setActiveStudent, isLoading: authLoading } = useAuth();
 
   const courseId = (params?.courseId as string) || "robotics-starter";
-  const {course:live,unavailable}=useEnrollmentPricing(courseId);
-  const course=live??getCourseById(courseId);
+  const { course: live, unavailable } = useEnrollmentPricing(courseId);
+  const course = live ?? getCourseById(courseId);
 
   // Task 2: Mandatory login or signup to explore course details
   useEffect(() => {
@@ -43,7 +45,7 @@ export default function CourseDetailsPage() {
   const [activeTab, setActiveTab] = useState<"plan" | "tests" | "kit" | "tutor" | "faq">("plan");
   const [openWeek, setOpenWeek] = useState<number | null>(1);
 
-  if(course.id!==courseId)return <main className="p-10">{unavailable?"Course unavailable":"Loading course..."}</main>;
+  if (course.id !== courseId) return <main className="p-10">{unavailable ? "Course unavailable" : "Loading course..."}</main>;
   const weeklyPlan = course.weeklyPlan || [
     {
       week: 1,
@@ -313,18 +315,18 @@ export default function CourseDetailsPage() {
             {/* Black Pricing Card matching Image 3 */}
             <div className="rounded-[28px] bg-[#0E1015] p-7 text-white shadow-xl">
               <span className="text-[11px] font-bold uppercase tracking-wider text-white/50">
-                {course.duration} {course.kitIncluded?"with kit":""}
+                {course.duration} {course.kitIncluded ? "with kit" : ""}
               </span>
 
               <div className="mt-3 flex items-baseline gap-2">
                 <span className="font-display text-[32px] sm:text-[36px] font-bold text-white leading-none">
-                  {course.priceFormatted}
+                  {subscriptionPriceLabels.monthly}
                 </span>
-                <span className="text-xs text-white/60">in full</span>
+                <span className="text-xs text-white/60">per learner</span>
               </div>
 
               <div className="mt-1 text-xs text-white/50">
-                {course.parts!==null&&<>or {course.twoPartsPriceFormatted} in two parts</>}
+                or {subscriptionPriceLabels.yearly} · {subscriptionGstLabel}
               </div>
 
               {/* Big Orange Enrol Button with Active Student Name */}

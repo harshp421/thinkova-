@@ -62,6 +62,12 @@ export interface CashfreeRefundResult {
 }
 
 export class CashfreeOrderNotFound extends Error {}
+export class CashfreeRefundNotFound extends Error {}
+
+function idempotencyKey(value: string) {
+  const key = crypto.createHash("sha256").update(value).digest("hex");
+  return [key.slice(0, 8), key.slice(8, 12), "4" + key.slice(13, 16), "8" + key.slice(17, 20), key.slice(20, 32)].join("-");
+}
 
 export class CashfreeClient {
   /**
@@ -170,8 +176,6 @@ export class CashfreeClient {
       order_note: input.orderNote || "ThinkOva AI Program Admission",
     };
 
-    const key = crypto.createHash("sha256").update(input.orderId).digest("hex");
-    const idempotencyKey = [key.slice(0,8), key.slice(8,12), "4" + key.slice(13,16), "8" + key.slice(17,20), key.slice(20,32)].join("-");
     const res = await fetch(url, {
       method: "POST",
       signal: AbortSignal.timeout(8000),
@@ -180,7 +184,7 @@ export class CashfreeClient {
         "x-client-id": process.env.CASHFREE_APP_ID || "",
         "x-client-secret": process.env.CASHFREE_SECRET_KEY || "",
         "Content-Type": "application/json",
-        "x-idempotency-key": idempotencyKey,
+        "x-idempotency-key": idempotencyKey(input.orderId),
       },
       body: JSON.stringify(payload),
     });
@@ -321,8 +325,10 @@ export class CashfreeClient {
 
     const res = await fetch(url, {
       method: "POST",
+      signal: AbortSignal.timeout(5000),
       headers: {
         "x-api-version": this.getApiVersion(),
+        "x-idempotency-key": idempotencyKey(JSON.stringify([input.orderId, input.refundId])),
         "x-client-id": process.env.CASHFREE_APP_ID || "",
         "x-client-secret": process.env.CASHFREE_SECRET_KEY || "",
         "Content-Type": "application/json",
@@ -381,6 +387,7 @@ export class CashfreeClient {
 
     if (!res.ok) {
       const errText = await res.text();
+      if (res.status === 404) throw new CashfreeRefundNotFound("Cashfree refund not found.");
       throw new Error(`Cashfree Get Refund Failed (${res.status}): ${errText}`);
     }
 

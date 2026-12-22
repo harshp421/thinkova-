@@ -17,7 +17,12 @@ export const pauseInput = z.object({
   keepRecordings: z.boolean(),
   notify: z.boolean(),
 });
-export const resumeInput = z.object({ kind: z.literal("resume"), student: key, id: key, pauseId: key });
+export const resumeInput = z.object({ kind: z.literal("resume"), student: key, id: key, pauseId: key, batch: key.optional() });
+const openBatch = () => ({
+  status: { $in: ["UPCOMING", "RUNNING"] },
+  maxCapacity: { $gt: 0 },
+  $or: [{ scheduleManaged: { $ne: true } }, { endsAt: { $gt: new Date() } }],
+});
 const conflict = (msg: string): never => {
   throw new DashboardError(409, msg);
 };
@@ -81,11 +86,29 @@ export async function destination(db: Db, schools: Db, e: Document, target: Docu
       .join(" · "),
   };
 }
+
+export async function learnerBatchTargets(schools: Db, e: Document, student: Document, current: Document | null) {
+  const schoolUid = e.schoolUid || student.schoolUid;
+  const schoolId = current?.schoolId || (schoolUid
+    ? (await schools.collection("schools").findOne({ schoolUid }))?.id
+    : undefined);
+  if (!schoolId || !e.courseId || !Number.isInteger(student.currentGrade)) return [];
+  const batches = await schools.collection("batch_course_assignments").distinct("batchId", {
+    courseId: e.courseId, status: "ACTIVE",
+  });
+  return schools.collection("batches").find({
+    ...openBatch(), id: { $in: batches, $ne: e.cohortBatchId },
+    schoolId, gradeLevels: student.currentGrade,
+  }).sort({ startDate: 1, id: 1 }).toArray();
+}
+
+export function currentBatchForResume(schools: Db, batchId: string | undefined) {
+  return batchId ? schools.collection("batches").findOne({ id: batchId, ...openBatch() }) : null;
+}
+
 export async function claimSeat(tx: Db, schools: Db, e: Document, batchId: string, session?: ClientSession) {
-  const target = await schools
-    .collection("batches")
-    .findOne({ id: batchId, status: { $in: ["UPCOMING", "RUNNING"] } });
-  if (!target || !target.maxCapacity) return conflict("Choose an open batch to resume.");
+  const target = await currentBatchForResume(schools, batchId);
+  if (!target) return conflict("This batch is closed. Choose another eligible batch.");
   for (const [collection, id] of [
     ["seat_reservation_locks", batchId],
     ["learner_action_locks", e.studentId],
@@ -166,8 +189,28 @@ export async function resumeCourse(a: z.infer<typeof resumeInput>, actor: string
       const e = await db.collection("enrollments").findOne(where, { session });
       if (!e) return conflict("The pause is no longer current.");
       const active = paused({ pause: e.pause });
-      if (active) await claimSeat(db, schools, e, e.cohortBatchId, session);
-      await db.collection("enrollments").updateOne(where, { $unset: { pause: "" } }, { session });
+      const batch = a.batch || e.cohortBatchId;
+      const moved = active && batch !== e.cohortBatchId;
+      if (moved) {
+        const student = await db.collection("students").findOne({ id: a.student }, { session });
+        if (!student) return conflict("Learner unavailable.");
+        const current = e.cohortBatchId ? await schools.collection("batches").findOne({ id: e.cohortBatchId }) : null;
+        const targets = await learnerBatchTargets(schools, e, student, current);
+        if (!targets.some(row => row.id === batch))
+          return conflict("Choose an open batch for the learner’s school, grade and course.");
+      }
+      if (active) await claimSeat(db, schools, e, batch, session);
+      const update = await db.collection("enrollments").updateOne(
+        { ...where, cohortBatchId: e.cohortBatchId ?? null },
+        { $unset: { pause: "" }, ...(moved ? { $set: { cohortBatchId: batch } } : {}) }, { session },
+      );
+      if (update.modifiedCount !== 1) return conflict("The enrolment changed. Refresh and try again.");
+      if (moved) {
+        await db.collection("learner_batch_moves").insertOne({
+          actor, studentId: a.student, enrollmentId: a.id, from: e.cohortBatchId ?? null, to: batch,
+          reason: "Resumed paused enrolment", at: new Date(),
+        }, { session });
+      }
       await db.collection("learner_actions").insertOne(
         {
           kind: active ? "resume" : "cancelPause",
@@ -175,6 +218,7 @@ export async function resumeCourse(a: z.infer<typeof resumeInput>, actor: string
           studentId: a.student,
           enrollmentId: a.id,
           pause: e.pause,
+          ...(active ? { batchId: batch } : {}),
           at: new Date(),
         },
         { session },

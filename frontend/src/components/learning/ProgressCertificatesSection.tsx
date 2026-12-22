@@ -8,71 +8,60 @@ import {
   TaskReviewRowItem,
   CertificateItem,
 } from "@shared/components/learning/types";
-import {
-  getStudentProgressData,
-  CANONICAL_COURSES_PROGRESS,
-} from "@shared/data/progress-data";
 import { CertificateModal } from "./CertificateModal";
 import { TaskFeedbackModal } from "./TaskFeedbackModal";
 
 export interface ProgressCertificatesSectionProps {
   studentId?: string;
   studentName?: string;
+  courseId?: string;
   onNavigateBuildTask?: (taskId?: string) => void;
+  onOpenPortfolio?: (courseId: string, termId: string) => void;
   onNavigateLesson?: (lessonId?: string) => void;
 }
 
 export function ProgressCertificatesSection({
-  studentId = "aarav",
-  studentName = "Aarav Sharma",
+  studentId = "",
+  studentName = "Learner",
+  courseId,
   onNavigateBuildTask,
+  onOpenPortfolio,
   onNavigateLesson,
 }: ProgressCertificatesSectionProps) {
-  const [selectedCourseId, setSelectedCourseId] = useState<string>("ai-for-young-creators");
-  const [progressData, setProgressData] = useState<StudentProgressSummary>(() =>
-    getStudentProgressData(studentId, selectedCourseId, studentName)
-  );
+  const [progressData, setProgressData] = useState<(StudentProgressSummary & { portfolioTermId?: string }) | null>(null);
+  const [courses, setCourses] = useState<{ id: string; title: string }[]>([]);
+  const [selectedCourse, selectCourse] = useState(courseId);
+  const [error, setError] = useState("");
   const [selectedTaskFeedback, setSelectedTaskFeedback] = useState<TaskReviewRowItem | null>(null);
   const [isCertModalOpen, setIsCertModalOpen] = useState(false);
   const [downloadingBadgeId, setDownloadingBadgeId] = useState<string | null>(null);
 
-  // Sync with API or fallback to canonical data
   useEffect(() => {
-    async function loadProgress() {
-      try {
-        const res = await fetch(
-          `/api/learning/certificates?studentId=${studentId}&courseId=${selectedCourseId}&studentName=${encodeURIComponent(studentName)}`
-        );
-        if (res.ok) {
-          const apiData = await res.json();
-          if (apiData.summary) {
-            setProgressData((prev) => ({
-              ...prev,
-              lessonsDone: apiData.summary.lessonsDone ?? prev.lessonsDone,
-              totalLessons: apiData.summary.totalLessons ?? prev.totalLessons,
-              levelsDone: apiData.summary.levelsDone ?? prev.levelsDone,
-              totalLevels: apiData.summary.totalLevels ?? prev.totalLevels,
-              timeLearning: apiData.summary.timeLearning ?? prev.timeLearning,
-              overallPercentage: apiData.summary.overallPercentage ?? prev.overallPercentage,
-              buildTasksReviewed: apiData.summary.buildTasksReviewed ?? prev.buildTasksReviewed,
-              certificate: apiData.certificate ?? prev.certificate,
-              badges: apiData.badges ?? prev.badges,
-              skills: apiData.skills ?? prev.skills,
-            }));
-          }
-        }
-      } catch {
-        // Safe fallback
+    const controller = new AbortController();
+    setProgressData(null);
+    setIsCertModalOpen(false);
+    setError("");
+    if (!studentId) return;
+    const query = new URLSearchParams({ studentId, ...(selectedCourse ? { courseId: selectedCourse } : {}) });
+    void fetch("/api/learning/certificates?" + query, {
+      cache: "no-store", signal: AbortSignal.any([controller.signal, AbortSignal.timeout(12000)]),
+    }).then(async (response) => {
+      const data = await response.json();
+      if (!response.ok) throw Error(data.error || "Progress unavailable.");
+      if (!controller.signal.aborted) {
+        setProgressData(data.summary);
+        setCourses(data.summary.courses || []);
       }
-    }
-    loadProgress();
-  }, [studentId, selectedCourseId, studentName]);
+    }).catch((error) => {
+      if (!controller.signal.aborted) setError(error.name === "Error" ? error.message : "Progress is temporarily unavailable.");
+    });
+    return () => controller.abort();
+  }, [studentId, selectedCourse]);
 
-  const handleCourseChange = (newCourseId: string) => {
-    setSelectedCourseId(newCourseId);
-    setProgressData(getStudentProgressData(studentId, newCourseId, studentName));
-  };
-
+  if (!progressData || progressData.certificate.studentId !== studentId) {
+    return <p role={error ? "alert" : "status"}>{error || "Loading course progress…"}</p>;
+  }
+  const escapeXml = (value: string) => value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;");
   const handleDownloadBadge = (badgeTitle: string, badgeId: string) => {
     setDownloadingBadgeId(badgeId);
     setTimeout(() => {
@@ -87,9 +76,9 @@ export function ProgressCertificatesSection({
         <rect width="300" height="300" rx="30" fill="#0B0C0F" />
         <circle cx="150" cy="120" r="60" fill="url(#grad)" />
         <path d="M150 90 L160 115 L185 115 L165 130 L172 155 L150 140 L128 155 L135 130 L115 115 L140 115 Z" fill="#FFFFFF" />
-        <text x="150" y="215" font-family="system-ui, sans-serif" font-size="14" font-weight="bold" fill="#FFFFFF" text-anchor="middle">${badgeTitle}</text>
+        <text x="150" y="215" font-family="system-ui, sans-serif" font-size="14" font-weight="bold" fill="#FFFFFF" text-anchor="middle">${escapeXml(badgeTitle)}</text>
         <text x="150" y="235" font-family="system-ui, sans-serif" font-size="11" fill="#FF6B2C" text-anchor="middle">ThinkOva Verified Badge</text>
-        <text x="150" y="255" font-family="system-ui, sans-serif" font-size="10" fill="#A7ACB8" text-anchor="middle">Learner: ${studentName}</text>
+        <text x="150" y="255" font-family="system-ui, sans-serif" font-size="10" fill="#A7ACB8" text-anchor="middle">Learner: ${escapeXml(studentName)}</text>
       </svg>`;
 
       const blob = new Blob([svgBadge], { type: "image/svg+xml" });
@@ -109,26 +98,16 @@ export function ProgressCertificatesSection({
     <div className="space-y-6 animate-fade-in">
       {/* Optional Course Switcher if multiple courses enrolled */}
       <div className="flex items-center justify-between">
-        <div className="flex items-center gap-2">
-          {Object.values(CANONICAL_COURSES_PROGRESS).map((c) => (
-            <button
-              key={c.courseId}
-              type="button"
-              onClick={() => handleCourseChange(c.courseId)}
-              className={cn(
-                "rounded-full px-4 py-1.5 text-xs font-semibold transition cursor-pointer",
-                selectedCourseId === c.courseId
-                  ? "bg-[#0B0C0F] text-white shadow-xs"
-                  : "bg-white border border-[#E3E0D9] text-[#5A5F6B] hover:text-[#0B0C0F]"
-              )}
-            >
-              {c.courseTitle}
-            </button>
-          ))}
-        </div>
+        {courses.length > 1 ? <label className="text-sm font-semibold">Course
+          <select className="ml-2 rounded border border-stone-300 bg-white p-2" value={progressData.courseId}
+            onChange={(event) => selectCourse(event.target.value)}>
+            {courses.map((course) => <option key={course.id} value={course.id}>{course.title}</option>)}
+          </select>
+        </label> : <h2 className="text-sm font-semibold">{progressData.courseTitle}</h2>}
 
         <button
           type="button"
+          disabled={!progressData.certificate.isUnlocked}
           onClick={() => setIsCertModalOpen(true)}
           className="text-xs font-semibold text-[#FF6026] hover:underline cursor-pointer flex items-center gap-1"
         >
@@ -136,6 +115,12 @@ export function ProgressCertificatesSection({
           <ExternalLink className="size-3" />
         </button>
       </div>
+
+      {progressData.portfolioTermId && !progressData.certificate.isUnlocked && onOpenPortfolio && <div className="rounded-2xl border border-stone-200 bg-white p-4">
+        <p className="text-sm">Submit your final course portfolio for tutor review. Eligible learners appear automatically in Admin Certification.</p>
+        <button type="button" className="mt-2 font-semibold text-[#a23913] underline"
+          onClick={() => onOpenPortfolio(progressData.courseId, progressData.portfolioTermId!)}>Open final portfolio</button>
+      </div>}
 
       {/* TOP ROW: 4 STATS METRIC CARDS (Exact match to Figma Image) */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-5">
@@ -333,26 +318,27 @@ export function ProgressCertificatesSection({
             </h3>
 
             {/* Certificate Box */}
-            <div
+            <button type="button"
+              disabled={!progressData.certificate.isUnlocked}
               onClick={() => setIsCertModalOpen(true)}
               className="rounded-2xl border border-[#E3E0D9] bg-[#FAF9F5] p-5 space-y-1.5 transition hover:border-[#FF6026] hover:bg-[#FFFDFB] cursor-pointer group shadow-xs"
               title="Click to preview & download certificate"
             >
-              <div className="flex items-center justify-between">
+              <span className="flex items-center justify-between">
                 <span className="text-[10px] font-bold uppercase tracking-wider text-[#5A5F6B] group-hover:text-[#FF6026] transition">
                   CERTIFICATE OF COMPLETION
                 </span>
                 <span className="text-[10px] font-semibold text-[#FF6026] underline">
                   View →
                 </span>
-              </div>
-              <h4 className="text-base font-bold text-[#0B0C0F]">
+              </span>
+              <span className="block text-base font-bold text-[#0B0C0F]">
                 {progressData.certificate.courseTitle}
-              </h4>
-              <p className="text-xs text-[#5A5F6B] leading-relaxed">
+              </span>
+              <span className="block text-xs text-[#5A5F6B] leading-relaxed">
                 {progressData.certificate.unlockedText}
-              </p>
-            </div>
+              </span>
+            </button>
 
             {/* Badges List (Image exact matching) */}
             <div className="space-y-3 pt-1">

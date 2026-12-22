@@ -5,6 +5,7 @@ import { preAggregators } from "../aggregators";
 import { dbManager } from "../database/client";
 import { emailTemplates } from "../templates/email-templates";
 import { defaultDispatcher } from "../notifications/dispatcher";
+import { ruleDefaults, type RuleValues } from "@shared/lib/admin-settings";
 
 async function sendReminderOnce(id: string, send: () => Promise<{ status: string }>) {
   const claimed = await dbRouter.commerceTransaction(async () => {
@@ -21,8 +22,8 @@ async function sendReminderOnce(id: string, send: () => Promise<{ status: string
 
 export const installmentDueJob: JobDefinition<InstallmentDueRecord> = {
   id: "job.installment_due_reminder",
-  name: "Installment 2 Reminder (3 Days Prior)",
-  description: "Detects students approaching Level 5 and reminds parents to pay the outstanding installment.",
+  name: "Installment 2 Reminder",
+  description: "Reminds parents before the learner's outstanding installment comes due.",
   trigger: {
     type: "cron",
     expression: "0 9 * * *", // Runs every morning at 09:00 AM
@@ -32,7 +33,11 @@ export const installmentDueJob: JobDefinition<InstallmentDueRecord> = {
   preventOverlap: true,
   retryLimit: 3,
   retryDelayMs: 5000,
-  preAggregator: () => preAggregators.installmentDues(3),
+  preAggregator: async () => {
+    const policy = await dbRouter.get<{ values: RuleValues }>("admin_platform_rules", "commerce", "commerce");
+    const daysAhead = Number.parseInt(String(policy?.values.reminder ?? ruleDefaults("commerce").reminder), 10);
+    return preAggregators.installmentDues(daysAhead);
+  },
   handler: async (records, context) => {
     let sentCount = 0;
 
@@ -56,7 +61,7 @@ export const installmentDueJob: JobDefinition<InstallmentDueRecord> = {
       const whatsappSent = !record.parentPhone || await sendReminderOnce(record.enrollmentId + ":whatsapp", () => defaultDispatcher.sendWhatsApp({
         to: record.parentPhone,
         templateName: "thinkova_installment_due_v1",
-        fallbackText: `Hi ${record.parentName}, ${record.studentName} is reaching Level 5! Installment 2 (${record.installmentAmount}) is due by ${record.dueDate}. Pay online: ${record.paymentUrl}`,
+        fallbackText: `Hi ${record.parentName}, installment 2 for ${record.studentName} (${record.installmentAmount}) is due by ${record.dueDate}. Pay online: ${record.paymentUrl}`,
         metadata: {
           enrollmentId: record.enrollmentId,
           dueDate: record.dueDate,
@@ -71,7 +76,7 @@ export const installmentDueJob: JobDefinition<InstallmentDueRecord> = {
 
     return {
       recordsProcessed: sentCount,
-      details: { runId: context.runId, daysAhead: 3 },
+      details: { runId: context.runId },
     };
   },
 };

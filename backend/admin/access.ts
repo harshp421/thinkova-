@@ -42,7 +42,7 @@ export async function readBody(req: NextRequest, limit=16384) {
   catch { throw new DashboardError(400, "Invalid JSON."); }
 }
 
-export async function dashboardRequest(req: NextRequest, role: "SUPER_ADMIN" | "TUTOR",
+export async function dashboardRequest(req: NextRequest, role: "SUPER_ADMIN" | "TUTOR" | "PARENT",
   action: (userId: string) => Promise<unknown>, schoolRegistration = false) {
   const respond = (body: unknown, init: ResponseInit) => schoolRegistration
     ? registrationResponse(body as Record<string, unknown>, init)

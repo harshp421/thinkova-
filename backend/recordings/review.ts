@@ -10,12 +10,15 @@ import { dbRouter } from "../database/client";
 import type { MongoDatabaseDriver } from "../database/drivers/mongo-driver";
 import type { CourseVideoEntity, VideoUploadEntity } from "../database/types";
 import { getAzureVideoProperties, getLocalVideoDir } from "../lib/video-storage";
-import { requireAzureVideoStorage, videoUploadUrl } from "../lib/video-uploads";
+import { azureRecordingUrl, requireAzureVideoStorage, videoUploadUrl } from "../lib/video-uploads";
 import { limitedBody } from "./store-video";
 import { smallerMp4 } from "./compress";
 import { probeRecording } from "./probe";
 import { transferRecordingBlocks } from "./azure-blocks";
 import { publications } from "./library";
+import { writeWorkflow } from "../database/admin-dashboard";
+import { DashboardError } from "../admin/access";
+import { recordingChecklist, type RecordingReview } from "@shared/lib/recording-review";
 
 export function recordingDriver() {
   const db = dbRouter.getDriverForDomain("schools");
@@ -61,7 +64,7 @@ async function stageRecording(upload: VideoUploadEntity, body: ReadableStream<Ui
 
 export async function publishRecording(upload: VideoUploadEntity, signal: AbortSignal, body?: ReadableStream<Uint8Array>, token?: string) {
   const { id } = upload;
-  if (upload.status === "READY") return "READY";
+  if (upload.status === "READY" || (upload.approvalRequired && upload.status === "PENDING_REVIEW")) return upload.status;
   const mongo = recordingDriver();
   if (upload.status === "UPLOADING" && body) {
     await stageRecording(upload, body, signal);
@@ -69,7 +72,7 @@ export async function publishRecording(upload: VideoUploadEntity, signal: AbortS
     if (!current) throw new Error("Recording unavailable.");
     upload = current;
   }
-  if (upload.status === "READY") return "READY";
+  if (upload.status === "READY" || (upload.approvalRequired && upload.status === "PENDING_REVIEW")) return upload.status;
   // Previously staged files can be resumed by the owner without an approval action.
   const publishable: VideoUploadEntity["status"][] = ["STAGED", "PENDING_REVIEW", "APPROVED"];
   if (!publishable.includes(upload.status)) throw new Error("Recording is unavailable or the upload is incomplete.");
@@ -94,7 +97,7 @@ export async function publishRecording(upload: VideoUploadEntity, signal: AbortS
             ).catch(() => undefined);
           }
         : undefined;
-      await transferRecordingBlocks(config, upload.blobName, file, sizeBytes, upload.contentType, signal, onTransferProgress);
+      await transferRecordingBlocks(config, upload.blobName, file, sizeBytes, upload.contentType, signal, onTransferProgress, token ? 3 : 1);
       properties = await getAzureVideoProperties(config, upload.blobName);
     } catch {
       // A retry may race a successful commit or lose the commit response.
@@ -104,9 +107,42 @@ export async function publishRecording(upload: VideoUploadEntity, signal: AbortS
     }
   }
   if (!properties?.etag || properties.sizeBytes !== sizeBytes || properties.contentType !== upload.contentType) throw new Error("Azure verification failed.");
-  await publishTracks(config,upload,file+".source",signal);
   const etag = properties.etag;
+  const videoUrl = videoUploadUrl(id);
+  const blobUrl = azureRecordingUrl(config, upload.blobName);
+  // The private blob location is durable even if the worker stops before publication.
+  await mongo.withDatabase(db => db.collection<VideoUploadEntity>("video_uploads").updateOne(
+    { id, status: { $in: publishable }, ...(token ? { "job.token": token, "job.leaseUntil": { $gt: new Date() } } : {}) },
+    { $set: { blobUrl, videoUrl, etag }, $min: { uploadedAt: new Date() } },
+  ));
+  await publishTracks(config,upload,file+".source",signal);
   const metadata = await probeRecording(file, upload.contentType, signal);
+  const verified = { ...upload, etag, videoUrl, blobUrl, ...(metadata ? { metadata } : {}) };
+  if (upload.approvalRequired) {
+    const staged = await mongo.withDatabase(db => db.collection<VideoUploadEntity>("video_uploads").updateOne(
+      { id, status: "STAGED", ...(token ? { "job.token": token, "job.leaseUntil": { $gt: new Date() } } : {}) },
+      { $set: { status: "PENDING_REVIEW", etag, videoUrl, blobUrl, ...(metadata ? { metadata } : {}),
+        ...(token ? { "job.state": "done" as const, "job.progress": 100 } : {}) } },
+    ));
+    if (!staged.modifiedCount) {
+      const latest = await mongo.withDatabase(db => db.collection<VideoUploadEntity>("video_uploads").findOne({ id }));
+      if (latest?.status !== "PENDING_REVIEW") throw new Error("Recording stage changed. Reload the recording.");
+    }
+    await unlink(file).catch(err => { if (err.code !== "ENOENT") throw err; });
+    return "PENDING_REVIEW";
+  }
+  await finalizeRecording(verified, token);
+  await unlink(file).catch(err => { if (err.code !== "ENOENT") throw err; });
+  return "READY";
+}
+
+async function finalizeRecording(upload: VideoUploadEntity, token?: string, review?: RecordingReview) {
+  const mongo = recordingDriver();
+  const { id, etag, blobUrl, metadata } = upload;
+  const videoUrl = videoUploadUrl(id);
+  if (!etag || !blobUrl) throw new DashboardError(409, "The verified Azure recording is unavailable.");
+  if (upload.approvalRequired && (!review || !recordingChecklist.every(item => review.checks.includes(item.key))))
+    throw new DashboardError(422, "Complete all five review checks before publishing.");
   await mongo.transaction(() => mongo.withDatabase(async (db, session) => {
     const now = new Date();
     if (upload.tutorId) {
@@ -119,13 +155,26 @@ export async function publishRecording(upload: VideoUploadEntity, signal: AbortS
       const course = await db.collection("courses").findOne({ id: upload.courseId, status: "ACTIVE" }, { session });
       if (!tutor || !assignment || !course) throw new Error("The tutor course assignment is no longer active.");
     }
-    const updated = await db.collection<VideoUploadEntity>("video_uploads").updateOne({ id, status: { $in: publishable },
+    const uploads = db.collection<VideoUploadEntity>("video_uploads");
+    const updated = await uploads.updateOne({ id,
+      ...(review ? { status: "PENDING_REVIEW", etag, approvalRequired: true } : { status: { $in: ["STAGED", "PENDING_REVIEW", "APPROVED"] }, approvalRequired: { $ne: true } }),
       ...(token ? { "job.token": token, "job.leaseUntil": { $gt: now } } : {}) },
-      { $set: { status: "READY", etag, completedAt: now, ...(metadata ? { metadata } : {}),
+      { $set: { status: "READY", etag, videoUrl, blobUrl, completedAt: now, ...(metadata ? { metadata } : {}),
+        ...(review ? { review: { ...review, reviewedAt: now }, reviewedAt: now, reviewedBy: review.reviewer } : {}),
         ...(token ? { "job.state": "done" as const, "job.progress": 100 } : {}) } }, { session });
     if (!updated.modifiedCount) {
       if (token) throw new Error("Recording worker lease expired.");
+      if (review && !await uploads.findOne({ id, status: "READY", approvalRequired: true }, { session })) throw new DashboardError(409, "Recording review changed. Reload the recording.");
       return;
+    }
+    if (upload.replacesId) {
+      const replaced = await uploads.updateOne({ id: upload.replacesId, status: "REJECTED", supersededBy: { $exists: false } },
+        { $set: { supersededBy: id } }, { session });
+      if (!replaced.modifiedCount) throw new DashboardError(409, "Another correction already replaced this recording.");
+    }
+    if (review) {
+      await writeWorkflow(db, { id: randomUUID(), action: "RECORDING_APPROVED", targetId: id,
+        actorUserId: review.reviewer!, occurredAt: now }, { session });
     }
     const { courseId, batchId, weekNumber } = upload;
     const videoId = batchId ? `vid_${courseId}_${batchId}_w${weekNumber}` : `vid_${courseId}_w${weekNumber}`;
@@ -137,8 +186,9 @@ export async function publishRecording(upload: VideoUploadEntity, signal: AbortS
           courseId,
           ...(batchId ? { batchId } : {}),
           weekNumber,
-          title: upload.originalFileName,
-          videoUrl: videoUploadUrl(id),
+          title: upload.title || upload.originalFileName,
+          ...(upload.description ? { notes: upload.description } : {}),
+          videoUrl,
           updatedAt: now,
         },
         $setOnInsert: { _id: videoId, createdAt: now },
@@ -149,12 +199,39 @@ export async function publishRecording(upload: VideoUploadEntity, signal: AbortS
       ...(upload.classId?{classId:upload.classId}:{}), uploadedBy:upload.ownerUserId,
       tutorId: upload.tutorId || upload.ownerUserId, tutorName: upload.tutorName || "ThinkOva tutor",
       courseId, courseTitle: upload.courseTitle || courseId, ...(batchId ? { batchId } : {}),
-      weekNumber, title: upload.originalFileName, videoUrl: videoUploadUrl(id),
+      weekNumber, title: upload.title || upload.originalFileName, ...(upload.description ? { description: upload.description } : {}), videoUrl,
       ...(metadata ? { metadata } : {}), publishedAt: now,
     } }, { upsert: true, session });
   }));
-  await unlink(file).catch(err => { if (err.code !== "ENOENT") throw err; });
-  return "READY";
+}
+
+export async function decideRecording(id: string, actor: string, action: "approve" | "changes", checks: RecordingReview["checks"], note: string) {
+  const mongo = recordingDriver();
+  const upload = await mongo.withDatabase(db => db.collection<VideoUploadEntity>("video_uploads").findOne({ id, approvalRequired: true }));
+  if (!upload) throw new DashboardError(404, "Recording review unavailable.");
+  if (action === "approve" && upload.status === "READY") return { success: true, status: "READY" };
+  if (action === "changes" && upload.status === "REJECTED") return { success: true, status: "REJECTED" };
+  if (upload.status !== "PENDING_REVIEW") throw new DashboardError(409, "Recording is still processing or has already been reviewed.");
+  if (action === "approve") {
+    if (!recordingChecklist.every(item => checks.includes(item.key))) throw new DashboardError(422, "Complete all five review checks before publishing.");
+    const config = requireAzureVideoStorage();
+    if (config.accountName !== upload.storageAccount || config.containerName !== upload.containerName) throw new DashboardError(409, "Recording storage changed.");
+    const properties = await getAzureVideoProperties(config, upload.blobName);
+    if (!properties || properties.etag !== upload.etag || properties.sizeBytes !== (upload.storedSizeBytes ?? upload.sizeBytes)
+      || properties.contentType !== upload.contentType || !upload.metadata) throw new DashboardError(409, "The verified Azure recording changed or is unavailable.");
+    await finalizeRecording(upload, undefined, { checks, note, reviewer: actor });
+    return { success: true, status: "READY" };
+  }
+  if (!note.trim()) throw new DashboardError(422, "Explain what the tutor needs to change.");
+  await mongo.transaction(() => mongo.withDatabase(async (db, session) => {
+    const now = new Date();
+    const changed = await db.collection<VideoUploadEntity>("video_uploads").updateOne({ id, status: "PENDING_REVIEW", approvalRequired: true },
+      { $set: { status: "REJECTED", review: { checks, note, reviewer: actor, reviewedAt: now }, reviewedAt: now, reviewedBy: actor } }, { session });
+    if (!changed.modifiedCount) throw new DashboardError(409, "Recording review changed. Reload the recording.");
+    await writeWorkflow(db, { id: randomUUID(), action: "RECORDING_CHANGES_REQUESTED", targetId: id,
+      actorUserId: actor, occurredAt: now }, { session });
+  }));
+  return { success: true, status: "REJECTED" };
 }
 
 export function stagedPreview(upload: VideoUploadEntity) {

@@ -4,10 +4,11 @@ import type Hls from "hls.js";
 
 type Props = Omit<ComponentPropsWithRef<"video">, "src" | "ref"> & {
   src: string;
+  adaptive?: boolean;
   ref?: RefObject<HTMLVideoElement | null>;
 };
 
-export function AdaptiveVideo({ src, ref, ...props }: Props) {
+export function AdaptiveVideo({ src, adaptive, ref, ...props }: Props) {
   const local = useRef<HTMLVideoElement>(null);
   const target = ref || local;
   useEffect(() => {
@@ -76,11 +77,13 @@ export function AdaptiveVideo({ src, ref, ...props }: Props) {
       { signal },
     );
     async function start() {
-      if (!video || !protectedSource) return direct();
+      if (!video || !protectedSource || adaptive === false) return direct();
       const url = new URL(src, location.origin);
-      url.searchParams.set("stream", "info");
-      const response = await fetch(url, { signal, cache: "no-store" });
-      if (!response.ok || !(await response.json()).adaptive) return direct();
+      if (adaptive === undefined) {
+        url.searchParams.set("stream", "info");
+        const response = await fetch(url, { signal: AbortSignal.any([signal, AbortSignal.timeout(4000)]), cache: "no-store" });
+        if (!response.ok || !(await response.json()).adaptive) return direct();
+      }
       if (signal.aborted) return;
       url.searchParams.set("stream", "master");
       if (!window.MediaSource && video.canPlayType("application/vnd.apple.mpegurl")) {
@@ -111,6 +114,6 @@ export function AdaptiveVideo({ src, ref, ...props }: Props) {
       video.removeAttribute("src");
       video.load();
     };
-  }, [src, target]);
+  }, [src, adaptive, target]);
   return <video {...props} ref={target} />;
 }

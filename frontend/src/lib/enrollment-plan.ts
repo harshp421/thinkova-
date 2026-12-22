@@ -1,9 +1,9 @@
-export type EnrollmentPlan = "full" | "installments";
+import { isSubscriptionPlan, type SubscriptionPlan } from "@shared/lib/subscription-pricing";
+export type EnrollmentPlan = SubscriptionPlan;
 
 export function readEnrollmentPlan(params: Pick<URLSearchParams, "get">): EnrollmentPlan | null {
   const value = params.get("enrolPlan") ?? params.get("plan");
-  if (value === "parts" || value === "installments") return "installments";
-  return value === "full" ? "full" : null;
+  return isSubscriptionPlan(value) ? value : null;
 }
 
 export function enrollmentLink(courseId: string, enrolPlan: EnrollmentPlan, anchor: string) {

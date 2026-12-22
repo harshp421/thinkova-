@@ -1,5 +1,7 @@
 "use client";
 
+import { subscriptionPriceSummary } from "@shared/lib/subscription-pricing";
+
 import { useState, useMemo } from "react";
 import Image from "next/image";
 import { useRouter } from "next/navigation";
@@ -234,7 +236,7 @@ export function HeroSection() {
                       </h4>
                       <p className="mt-0.5 text-xs text-white/50">
                         {matchedFinderCourse.grades} · {matchedFinderCourse.duration} · from{" "}
-                        {matchedFinderCourse.priceFormatted} · next batch {matchedFinderCourse.nextBatch}
+                        {subscriptionPriceSummary} · next batch {matchedFinderCourse.nextBatch}
                       </p>
                     </div>
                     {/* Hover on button turns "See the course" into "Enrol now" */}

@@ -1,5 +1,5 @@
 import { authenticateParent } from "./fixtures";
-import { dbManager } from "../backend/database/client";
+import { dbManager, dbRouter } from "../backend/database/client";
 import { describe, it, expect } from "vitest";
 import { getStudentProgressData, CANONICAL_COURSES_PROGRESS } from "@shared/data/progress-data";
 import { GET as getCertificates, POST as postCertificates } from "../backend/app/api/learning/certificates/route";
@@ -44,63 +44,61 @@ describe("Progress & Certificates Engine and API", () => {
     expect(progress.skills.find((s) => s.name === "Safety")?.percentage).toBe(90);
   });
 
-  it("2. GET /api/learning/certificates returns progress summary and certificate metadata", async () => {
-    const req = new NextRequest("http://localhost:3000/api/learning/certificates?studentId=aarav&courseId=ai-for-young-creators&studentName=Aarav%20Sharma");
+  async function learnerFixture() {
+    const studentId = "certificate-learner";
+    const courseId = "ai-study-helper";
+    const enrollmentId = "certificate-enrolment";
+    await dbManager.commerce.upsertStudent({ id: studentId, parentUserId: "fixture-parent", fullName: "Aarav & Sharma", schoolUid: "TEST", currentGrade: 6, createdAt: new Date() });
+    await dbManager.commerce.upsertEnrollment({ id: enrollmentId, studentId, courseId, cohortBatchId: "batch", schoolUid: "TEST", status: "ENROLLED", paymentPlan: "FULL", currentLevel: 1, enrolledAt: new Date() });
+    await dbRouter.upsert("courses", { id: courseId, title: "AI for Young Creators" }, "schools");
+    return { studentId, courseId, enrollmentId };
+  }
+
+  it("loads actual course progress and withholds an unissued certificate", async () => {
+    const { studentId } = await learnerFixture();
+    const req = new NextRequest("http://localhost/api/learning/certificates?studentId=" + studentId + "&courseId=ai-for-young-creators&studentName=Untrusted");
     await authenticateParent(req);
-    await dbManager.commerce.upsertStudent({ id: "aarav", parentUserId: "fixture-parent", fullName: "Aarav Sharma", schoolUid: "TEST", currentGrade: 6, createdAt: new Date() });
     const res = await getCertificates(req);
-    const data = await res.json();
-
     expect(res.status).toBe(200);
-    expect(data.success).toBe(true);
-    expect(data.summary.lessonsDone).toBe(27);
-    expect(data.summary.levelsDone).toBe(5);
-    expect(data.certificate.courseTitle).toBe("AI for Young Creators");
-    expect(data.certificate.studentName).toBe("Aarav Sharma");
-    expect(data.verificationCode).toBe("THINKOVA-CERT-2026-AI-84920");
-    expect(data.downloadUrl).toContain("/api/learning/certificates/download");
+    expect(await res.json()).toMatchObject({ courseId: "ai-study-helper", summary: { levelsDone: 0 }, certificate: { studentName: "Aarav & Sharma", isUnlocked: false }, downloadUrl: null });
   });
 
-  it("3. POST /api/learning/certificates allows unlocking demo or claiming certificate", async () => {
-    const req = new NextRequest("http://localhost:3000/api/learning/certificates", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        studentId: "aarav",
-        courseId: "ai-for-young-creators",
-        studentName: "Aarav Sharma",
-        action: "unlock_demo",
-      }),
-    });
-
-    await authenticateParent(req);
-    await dbManager.commerce.upsertStudent({ id: "aarav", parentUserId: "fixture-parent", fullName: "Aarav Sharma", schoolUid: "TEST", currentGrade: 6, createdAt: new Date() });
-    const res = await postCertificates(req);
-    const data = await res.json();
-
-    expect(res.status).toBe(200);
-    expect(data.success).toBe(true);
-    expect(data.certificate.isUnlocked).toBe(true);
-    expect(data.certificate.unlockedText).toContain("Issued on Demo Day");
+  it("requires an issued record for claiming or downloading a certificate", async () => {
+    const { studentId, courseId } = await learnerFixture();
+    const claim = new NextRequest("http://localhost/api/learning/certificates", { method: "POST", body: JSON.stringify({ studentId, courseId, action: "claim" }) });
+    await authenticateParent(claim);
+    expect((await postCertificates(claim)).status).toBe(409);
+    const download = new NextRequest("http://localhost/api/learning/certificates/download?studentId=" + studentId + "&courseId=" + courseId);
+    await authenticateParent(download);
+    expect((await downloadCertificate(download)).status).toBe(404);
   });
 
-  it("4. GET /api/learning/certificates/download generates an official SVG certificate", async () => {
-    const req = new NextRequest("http://localhost:3000/api/learning/certificates/download?studentId=aarav&courseId=ai-for-young-creators&studentName=Aarav%20Sharma");
+  it("exports the exact credential stored by the admin workflow", async () => {
+    const { studentId, courseId, enrollmentId } = await learnerFixture();
+    await dbRouter.upsert("certificates", { id: "CERT-ISSUED-FIXTURE", studentId, courseId, enrollmentId, status: "ISSUED", issuedAt: new Date("2026-04-12T00:00:00Z") }, "commerce");
+    const req = new NextRequest("http://localhost/api/learning/certificates/download?studentId=" + studentId + "&courseId=" + courseId);
     await authenticateParent(req);
-    await dbManager.commerce.upsertStudent({ id: "aarav", parentUserId: "fixture-parent", fullName: "Aarav Sharma", schoolUid: "TEST", currentGrade: 6, createdAt: new Date() });
     const res = await downloadCertificate(req);
-
     expect(res.status).toBe(200);
-    expect(res.headers.get("Content-Type")).toContain("image/svg+xml");
-    expect(res.headers.get("Content-Disposition")).toContain("attachment; filename=");
-
+    expect(res.headers.get("Cache-Control")).toBe("private, no-store");
     const text = await res.text();
     expect(text).toContain("<svg");
-    expect(text).toContain("THINKOVA LEARNING LABS");
-    expect(text).toContain("Certificate of Achievement");
-    expect(text).toContain("Aarav Sharma");
+    expect(text).toContain("Aarav &amp; Sharma");
     expect(text).toContain("AI for Young Creators");
-    expect(text).toContain("THINKOVA-CERT-2026-AI-84920");
+    expect(text).toContain("CERT-ISSUED-FIXTURE");
+    expect(text).toContain("12 Apr 2026");
+
+    const record = { id: "CERT-ISSUED-FIXTURE", studentId, courseId, enrollmentId, status: "ISSUED", issuedAt: new Date("2026-04-12T00:00:00Z") };
+    await dbRouter.upsert("certificates", { ...record, showOnProfile: false }, "commerce");
+    expect((await downloadCertificate(req)).status).toBe(404);
+    await dbRouter.upsert("certificates", { ...record, showOnProfile: true, status: "REVOKED", revokedAt: new Date() }, "commerce");
+    expect((await downloadCertificate(req)).status).toBe(404);
+    await dbRouter.upsert("certificates", { ...record, showOnProfile: true, revokedAt: null }, "commerce");
+    await dbManager.commerce.upsertEnrollment({ id: "new-certification-term", studentId, courseId,
+      cohortBatchId: "new-batch", schoolUid: "TEST", status: "ENROLLED", paymentPlan: "FULL", currentLevel: 1,
+      enrolledAt: new Date(Date.now() + 60_000) });
+    expect((await downloadCertificate(req)).status).toBe(404);
+    expect(await (await getCertificates(req)).json()).toMatchObject({ summary: { portfolioTermId: "new-certification-term" } });
   });
 
   it("5. Supports multiple enrolled courses dynamically", () => {

@@ -2,6 +2,9 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { ArrowRight, Maximize, Minimize, Pause, Play, Search, X, Volume2, VolumeX } from "lucide-react";
 import { AdaptiveVideo } from "../learning/AdaptiveVideo";
+import { useAuth } from "@/lib/auth-context";
+import { uploadSourceRecording, queueRecording } from "@/lib/chunked-video-client";
+import type { RecordingReview } from "@shared/lib/recording-review";
 import s from "./RecordingLibrary.module.css";
 
 type Recording = {
@@ -12,6 +15,11 @@ type Recording = {
   courseTitle: string;
   durationSeconds?: number;
   videoUrl: string;
+};
+type ReviewStatus = {
+  id: string; title?: string; originalFileName: string; description?: string; status: string; courseId: string;
+  courseTitle?: string; batchId?: string; classId?: string; weekNumber: number; replacesId?: string;
+  review?: RecordingReview; job?: { state: string; progress: number };
 };
 function subscribe(sync: () => void) {
   window.addEventListener("hashchange", sync);
@@ -197,32 +205,56 @@ function Player({ recording: r }: { recording: Recording }) {
 }
 
 export function RecordingLibrary() {
+  const { user } = useAuth();
   const hash = useSyncExternalStore(subscribe, getPath, () => "");
   const id = hash.split("/")[1];
   const [rows, setRows] = useState<Recording[]>();
+  const [reviews, setReviews] = useState<ReviewStatus[]>([]);
+  const [uploading, setUploading] = useState("");
+  const [uploadMessage, setUploadMessage] = useState("");
   const [query, setQuery] = useState("");
   const [limit, setLimit] = useState(3);
   const [error, setError] = useState(false);
   const [refresh, setRefresh] = useState(0);
   useEffect(() => {
     const controller = new AbortController();
-    setError(false);
-    fetch("/api/tutor/recordings", { cache: "no-store", signal: controller.signal })
+    let pending = false;
+    function load() {
+      if (pending || document.hidden || !navigator.onLine) return;
+      pending = true;
+      void fetch("/api/tutor/recordings", { cache: "no-store", signal: controller.signal })
       .then(async (response) => {
         if (!response.ok) throw Error();
         const body = await response.json();
-        if (!controller.signal.aborted) setRows(body.recordings);
+        if (!controller.signal.aborted) { setRows(body.recordings); setReviews(body.reviews || []); setError(false); }
       })
       .catch(() => {
         if (!controller.signal.aborted) setError(true);
-      });
-    return () => controller.abort();
+      }).finally(() => { pending = false; });
+    }
+    load();
+    const timer = setInterval(load, 5000);
+    document.addEventListener("visibilitychange", load);
+    window.addEventListener("online", load);
+    return () => { controller.abort(); clearInterval(timer); document.removeEventListener("visibilitychange", load); window.removeEventListener("online", load); };
   }, [refresh]);
   const selected = rows?.find((r) => r.id === id);
   const matches = (rows || []).filter((r) =>
     (r.title + " " + details(r)).toLowerCase().includes(query.trim().toLowerCase()),
   );
   const recent = matches.slice(0, limit);
+  async function resubmit(row: ReviewStatus, file: File) {
+    if (!user || uploading || !row.batchId) return;
+    setUploading(row.id); setUploadMessage("Uploading corrected recording…");
+    try {
+      await uploadSourceRecording({ owner: user.id, file, courseId: row.courseId, batchId: row.batchId,
+        classId: row.classId, weekNumber: row.weekNumber, title: row.title, description: row.description,
+        approvalRequired: true, replacesId: row.status === "REJECTED" ? row.id : row.replacesId,
+        onProgress: percent => setUploadMessage("Uploading " + percent + "%") });
+      setUploadMessage("Correction submitted for review."); setRefresh(value => value + 1);
+    } catch (err) { setUploadMessage((err as Error).message || "Upload failed. Select the file to resume."); }
+    finally { setUploading(""); }
+  }
   return (
     <div className={s.library}>
       <nav>
@@ -230,6 +262,24 @@ export function RecordingLibrary() {
       </nav>
       <h1>Class Recordings</h1>
       <p>Manage the class videos available to your students.</p>
+      {reviews.length > 0 && <section>
+        <h2>Recording review status</h2>
+        {reviews.map(row => <article key={row.id}>
+          <span><Play size={20} fill="#ff6c26" strokeWidth={0} /></span>
+          <div><strong>{row.title || row.originalFileName}</strong><p>{row.courseTitle || row.courseId} · Level {row.weekNumber}</p>
+            {row.review?.note && <p>Admin note: {row.review.note}</p>}
+            {(row.status === "REJECTED" || row.status === "UPLOADING" && row.replacesId && !row.job) && <label>
+              {row.status === "REJECTED" ? "Upload corrected recording" : "Resume corrected recording"}
+              <input type="file" accept=".mp4,.mov,.webm,.m4v" disabled={!!uploading} onChange={event => {
+                const file = event.target.files?.[0]; if (file) void resubmit(row, file); event.target.value = "";
+              }} /></label>}
+            {row.job?.state === "failed" && row.replacesId && <button disabled={!!uploading} onClick={() => void queueRecording(row.id)
+              .then(() => setRefresh(value => value + 1)).catch(err => setUploadMessage(err.message))}>Retry processing</button>}
+          </div>
+          <small>{row.status === "REJECTED" ? "Changes requested" : row.status === "PENDING_REVIEW" ? "In review" : row.job?.state === "failed" ? "Processing failed" : "Processing"}</small>
+        </article>)}
+        {uploadMessage && <p role="status">{uploadMessage}</p>}
+      </section>}
       <section>
         <h2>My Recording library</h2>
         <label>

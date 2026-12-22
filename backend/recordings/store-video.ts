@@ -47,7 +47,7 @@ export async function storeVideoStream(upload: VideoUploadEntity, body: Readable
       await closed;
       await unlink(temp).catch(err => { if (err.code !== "ENOENT") throw err; });
     }
-    const ready = { ...upload, status: "READY" as const, completedAt: new Date() };
+    const ready = { ...upload, status: "READY" as const, videoUrl: `/api/learning/videos/stream/${upload.blobName}`, completedAt: new Date() };
     await dbManager.schools.upsertVideoUpload(ready);
     return ready;
   }

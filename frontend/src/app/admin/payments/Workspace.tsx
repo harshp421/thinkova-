@@ -1,4 +1,6 @@
 "use client";
+
+import { useAdminRecordFormat, useAdminFormat } from "../AdminPreferences";
 import { useEffect, useState, useRef, type ReactNode } from "react";
 import Link from "next/link";
 import { useSearchParams, useRouter } from "next/navigation";
@@ -8,7 +10,7 @@ import { Avatar, Badge, Modal } from "../learners/Common";
 import s from "../learners/learners.module.css";
 import css from "../batches/batches.module.css";
 import drawer from "../learners/actions.module.css";
-import { money, date, indiaDay, type Profile } from "@shared/lib/admin-learners";
+import { indiaDay, type Profile } from "@shared/lib/admin-learners";
 import {
   failedPayment,
   paidPayment,
@@ -114,6 +116,8 @@ function Pager({
 }
 type Save = (body: object) => Promise<boolean>;
 function Overview({ data, save, busy }: { data: PaymentDirectory; save: Save; busy: boolean }) {
+  const { date, money } = useAdminRecordFormat();
+  const { date: timestamp } = useAdminFormat();
   const params = useSearchParams();
   const [q, setQ] = useState(params.get("q") || ""),
     [course, setCourse] = useState(""),
@@ -298,7 +302,7 @@ function Overview({ data, save, busy }: { data: PaymentDirectory; save: Save; bu
         <Pager page={current} setPage={setPage} total={filtered.length} />
       </section>
       <small>
-        MongoDB ledger · Updated {new Date(data.checkedAt).toLocaleTimeString("en-IN")} ·{" "}
+        MongoDB ledger · Updated {timestamp(data.checkedAt, { timeStyle: "medium" })} ·{" "}
         {data.gatewayConfigured ? "Cashfree configured" : "Cashfree unavailable"}
       </small>
     </>
@@ -425,6 +429,7 @@ function ReminderControls({
   );
 }
 function Pending({ data, save, busy }: { data: PaymentDirectory; save: Save; busy: boolean }) {
+  const { date, money } = useAdminRecordFormat();
   const [tab, setTab] = useState("All pending"),
     [page, setPage] = useState(0),
     [ids, setIds] = useState<string[]>([]);
@@ -534,6 +539,7 @@ function Review({
   save: Save;
   busy: boolean;
 }) {
+  const { date, money } = useAdminRecordFormat();
   const ref = useRef<HTMLDialogElement>(null),
     [decision, decide] = useState("approve"),
     [amount, setAmount] = useState(row.amount / 100),
@@ -658,6 +664,7 @@ function Review({
   );
 }
 function Refunds({ data, save, busy }: { data: PaymentDirectory; save: Save; busy: boolean }) {
+  const { date, money } = useAdminRecordFormat();
   const [tab, setTab] = useState("Requests"),
     [page, setPage] = useState(0),
     [row, setRow] = useState<RefundRow>();
@@ -757,6 +764,7 @@ function PaymentDetail({
   busy: boolean;
   revision: number;
 }) {
+  const { date, money } = useAdminRecordFormat();
   const [detail, setDetail] = useState<Detail>(),
     [error, setError] = useState("");
   useEffect(() => {

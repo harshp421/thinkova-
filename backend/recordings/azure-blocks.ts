@@ -6,7 +6,7 @@ const blockBytes = 2 * 1024 * 1024;
 
 export async function transferRecordingBlocks(
   config: AzureBlobConfig, blobName: string, file: string, size: number, contentType: string, signal: AbortSignal,
-  onProgress?: (fraction: number) => void,
+  onProgress?: (fraction: number) => void, concurrency = 1,
 ) {
   // The 2021-12-02 service version requires write for Put Block and read for Get Block List.
   const sas = generateBlobSas(config, blobName, "rw", new Date(Date.now() + 30 * 60_000));
@@ -36,7 +36,8 @@ export async function transferRecordingBlocks(
     }
 
     const ids: string[] = [];
-    for (let offset = 0; offset < size; offset += blockBytes) {
+    let transferred = 0;
+    async function transferBlock(offset: number) {
       signal.throwIfAborted();
       const length = Math.min(blockBytes, size - offset);
       const block = new Uint8Array(length);
@@ -50,17 +51,24 @@ export async function transferRecordingBlocks(
       position.writeUInt32BE(offset / blockBytes);
       const digest = createHash("sha256").update(block).digest();
       const id = Buffer.concat([position, digest]).toString("base64");
-      ids.push(id);
-      if (confirmed.get(id) === length) {
-        onProgress?.((offset + length) / size);
-        continue;
+      ids[offset / blockBytes] = id;
+      if (confirmed.get(id) !== length) {
+        const response = await request({ comp: "block", blockid: id }, {
+          method: "PUT", body: block, headers: { "Content-MD5": createHash("md5").update(block).digest("base64") },
+        });
+        await response.body?.cancel();
+        if (!response.ok) throw new Error("Azure block transfer failed.");
       }
-      const response = await request({ comp: "block", blockid: id }, {
-        method: "PUT", body: block, headers: { "Content-MD5": createHash("md5").update(block).digest("base64") },
-      });
-      await response.body?.cancel();
-      if (!response.ok) throw new Error("Azure block transfer failed.");
-      onProgress?.((offset + length) / size);
+      transferred += length;
+      onProgress?.(transferred / size);
+    }
+    const parallel = Math.max(1, Math.min(4, Math.floor(concurrency)));
+    for (let offset = 0; offset < size; offset += parallel * blockBytes) {
+      const batch = Array.from({ length: Math.min(parallel, Math.ceil((size - offset) / blockBytes)) },
+        (_, index) => transferBlock(offset + index * blockBytes));
+      const results = await Promise.allSettled(batch);
+      const failed = results.find(result => result.status === "rejected");
+      if (failed?.status === "rejected") throw failed.reason;
     }
 
     const commit = await request({ comp: "blocklist" }, {

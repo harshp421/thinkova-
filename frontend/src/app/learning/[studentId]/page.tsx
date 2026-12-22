@@ -9,7 +9,7 @@ import { BookOpen, ArrowRight } from "lucide-react";
 import { AppSidebar } from "@/components/layout/AppSidebar";
 import { useAuth } from "@/lib/auth-context";
 import { cn } from "@/lib/utils";
-import { TASK_DEFINITIONS } from "@shared/data/learning-tasks";
+import { finalPortfolioTaskId, TASK_DEFINITIONS } from "@shared/data/learning-tasks";
 import {
   BEFORE_YOU_JOIN_ITEMS,
   BeforeJoinCheckItem,
@@ -27,24 +27,26 @@ import {
   AskTutorModal,
 } from "@/components/learning";
 import { LoadingSessionOverlay } from "@/components/ui/LoadingSessionOverlay";
+import { ClassFeedback } from "@/components/learning/ClassFeedback";
 
 export default function MyLearningPage() {
   const router = useRouter();
   const params = useParams();
   const searchParams = useSearchParams();
-  const { user, activeStudent, isLoading: authLoading } = useAuth();
+  const { user, activeStudent, isLoading: authLoading, sessionError, retrySession } = useAuth();
 
   // Authentication Guard: require login to view learning content
   useEffect(() => {
-    if (!authLoading && !user) {
-      router.replace("/login?redirectTo=/learning");
+    if (!authLoading && !user && !sessionError) {
+      router.replace("/login?" + new URLSearchParams({ redirect: location.pathname + location.search + location.hash }));
     }
-  }, [authLoading, user, router]);
+  }, [authLoading, user, router, sessionError]);
 
   const studentId = String(params?.studentId || activeStudent?.id || "");
   const studentName = activeStudent?.fullName || user?.fullName || "Learner";
   const studentFirstName = studentName.split(" ")[0] || "Learner";
   const studentGrade = activeStudent?.currentGrade || 6;
+  const requestedCourse = searchParams.get("courseId");
 
   const [completedLevels, setCompletedLevels] = useState<number>(0);
   const [isEnrolled, setIsEnrolled] = useState<boolean>(Boolean(activeStudent?.isEnrolled));
@@ -67,13 +69,17 @@ export default function MyLearningPage() {
   }>>([]);
 
   useEffect(() => {
+    const controller = new AbortController();
     async function fetchStudentProgress() {
       if (!studentId) return;
       try {
+        const course = requestedCourse ? "&courseId=" + encodeURIComponent(requestedCourse) : "";
+        const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(12000)]);
         const [progressRes, studentDetailRes] = await Promise.all([
-          fetch(`/api/learning/progress?studentId=${encodeURIComponent(studentId)}`),
-          fetch(`/api/learning/student/${encodeURIComponent(studentId)}`),
+          fetch(`/api/learning/progress?studentId=${encodeURIComponent(studentId)}${course}`, { signal }),
+          fetch(`/api/learning/student/${encodeURIComponent(studentId)}?${course.slice(1)}`, { signal }),
         ]);
+        if (controller.signal.aborted) return;
 
         if (progressRes.ok) {
           const data = await progressRes.json();
@@ -117,7 +123,8 @@ export default function MyLearningPage() {
       }
     }
     fetchStudentProgress();
-  }, [studentId]);
+    return () => controller.abort();
+  }, [studentId, requestedCourse]);
 
   const totalLevels = dynamicLevels.length > 0 ? dynamicLevels.length : 8;
   const currentLevel = Math.min(totalLevels, completedLevels + 1);
@@ -178,6 +185,8 @@ export default function MyLearningPage() {
       lessonId?: string;
       quizId?: string;
       weekNumber?: number;
+      courseId?: string;
+      termId?: string;
     }
   ) => {
     setActiveView(view);
@@ -194,6 +203,9 @@ export default function MyLearningPage() {
 
     // Synchronize URL query params so each state has a unique address
     const sp = new URLSearchParams();
+    const courseId = opts?.courseId || requestedCourse;
+    if (courseId) sp.set("courseId", courseId);
+    if (opts?.termId) sp.set("termId", opts.termId);
     if (view !== "course") {
       sp.set("view", view);
     }
@@ -231,7 +243,7 @@ export default function MyLearningPage() {
         setActiveWeekNumber(wk);
         setHasExplicitWeekSelection(true);
       }
-      if (tid && TASK_DEFINITIONS[tid]) {
+      if (tid === finalPortfolioTaskId || TASK_DEFINITIONS[tid]) {
         setActiveTaskId(tid);
       }
     };
@@ -247,6 +259,13 @@ export default function MyLearningPage() {
       )
     );
   };
+
+  if (sessionError && !user) {
+    return <main className="grid min-h-screen place-content-center gap-4 text-center" role="alert">
+      <p>Your learning session could not be checked.</p>
+      <button type="button" className="underline" onClick={() => void retrySession()}>Try again</button>
+    </main>;
+  }
 
   if (authLoading && !user) {
     return (
@@ -336,7 +355,7 @@ export default function MyLearningPage() {
               </div>
 
               {!isEnrolled ? (
-                <div className="rounded-[28px] border border-dashed border-[#DCD8CF] bg-white p-8 text-center sm:p-14 shadow-sm">
+                <><div className="rounded-[28px] border border-dashed border-[#DCD8CF] bg-white p-8 text-center sm:p-14 shadow-sm">
                   <div className="mx-auto flex size-14 items-center justify-center rounded-2xl bg-[#FFF2EB] text-[#FF6026]">
                     <BookOpen className="size-7" />
                   </div>
@@ -371,7 +390,7 @@ export default function MyLearningPage() {
                       Return to Dashboard
                     </button>
                   </div>
-                </div>
+                </div>{courseSubTab === "live" && studentId && <ClassFeedback key={studentId} studentId={studentId} />}</>
               ) : (
                 <>
                   {courseSubTab==="doubts"&&<section className="rounded-3xl bg-white p-6">
@@ -408,8 +427,11 @@ export default function MyLearningPage() {
                   {/* Subtab 3: Progress and Certificates */}
                   {courseSubTab === "progress" && (
                     <ProgressCertificatesSection
+                      key={studentId + ":" + activeCourseId}
+                      courseId={activeCourseId || undefined}
                       studentId={studentId}
                       studentName={studentName}
+                      onOpenPortfolio={(courseId, termId) => navigateView("build-task", { taskId: finalPortfolioTaskId, courseId, termId })}
                       onNavigateBuildTask={(tid) =>
                         navigateView("build-task", { taskId: tid || "level-6-memory" })
                       }
@@ -450,6 +472,7 @@ export default function MyLearningPage() {
           {activeView === "quiz" && (
             <QuizSection
               studentId={studentId}
+              courseId={activeCourseId}
               onCloseQuiz={() => navigateView("course")}
               onNextLesson={() => navigateView("course")}
               onReviewLesson={() => navigateView("lesson")}
@@ -461,10 +484,11 @@ export default function MyLearningPage() {
           {/* VIEW D: BUILD TASK WORKSPACE                                              */}
           {/* ========================================================================= */}
           {activeView === "build-task" && (
-            <BuildTaskSection key={studentId+":"+activeTaskId}
+            <BuildTaskSection key={studentId+":"+activeTaskId+":"+(searchParams.get("termId") || "")}
               studentId={studentId}
               activeTaskId={activeTaskId}
-              onCloseTask={() => navigateView("course")}
+              initialTermId={searchParams.get("termId") || undefined}
+              onCloseTask={() => navigateView("course", activeTaskId === finalPortfolioTaskId ? { tab: "progress" } : undefined)}
               onNavigateLive={() => navigateView("course", { tab: "live" })}
             />
           )}

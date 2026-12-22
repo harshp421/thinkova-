@@ -22,6 +22,7 @@ import type { ClassAssignment, TutorClassSession } from "@shared/lib/class-sessi
 import { BatchExplorer, type BatchData } from "./BatchExplorer";
 import { Portfolios } from "./Portfolios";
 import { CourseBuilder } from "./CourseBuilder";
+import { ClassFeedbackInbox } from "./ClassFeedbackInbox";
 import css from "./TutorWorkspace.module.css";
 
 const sections = [
@@ -32,6 +33,7 @@ const sections = [
   ["reviews", "Review Portfolio", Clipboard],
   ["recordings", "Class Recordings", PlayCircle],
   ["builder", "Course Builder", BookOpen],
+  ["feedback", "Class Feedback", MessageSquare],
   ["notifications", "Notifications", Bell],
 ] as const;
 const subpanels = {
@@ -149,6 +151,7 @@ export function TutorWorkspace({
       else if(location.hash==="#doubts"||location.hash.startsWith("#question-")) select("doubts");
       else if (/^#profile(?:\/|$)/.test(location.hash)) select("profile");
       else if (location.hash === "#notifications") select("notifications");
+      else if (location.hash === "#feedback") select("feedback");
       else if (location.hash === "#help") select("help");
       else if (!location.hash) select("dashboard");
     }
@@ -164,9 +167,9 @@ export function TutorWorkspace({
     else if(id==="builder")location.hash="course-builder";
     else if(id==="recordings")location.hash="recordings";
     else if(id==="live-classes")location.hash="calendar";
-    else if(id==="profile"||id==="notifications"||id==="help") location.hash=id;
+    else if(id==="profile"||id==="notifications"||id==="help"||id==="feedback") location.hash=id;
     else if(id==="doubts") location.hash="doubts";
-    else if (location.hash.startsWith("#course-builder")||location.hash.startsWith("#recordings")||location.hash.startsWith("#review-portfolio")||location.hash.startsWith("#calendar")||location.hash.startsWith("#batches")||location.hash.startsWith("#question-")||(location.hash==="#doubts"||location.hash.startsWith("#profile")||location.hash==="#notifications"||location.hash==="#help"))
+    else if (location.hash.startsWith("#course-builder")||location.hash.startsWith("#recordings")||location.hash.startsWith("#review-portfolio")||location.hash.startsWith("#calendar")||location.hash.startsWith("#batches")||location.hash.startsWith("#question-")||(location.hash==="#doubts"||location.hash.startsWith("#profile")||location.hash==="#notifications"||location.hash==="#help"||location.hash==="#feedback"))
       history.replaceState(history.state, "", location.pathname + location.search);
 
     select(id);
@@ -181,24 +184,22 @@ export function TutorWorkspace({
     if (!["dashboard", "batches", "notifications", "reviews", "recordings", "builder"].includes(section)) return;
     const controller = new AbortController();
     async function load(url: string) {
-      const res = await fetch(url, { cache: "no-store", signal: controller.signal });
+      const res = await fetch(url, { cache: "no-store",
+        signal: AbortSignal.any([controller.signal, AbortSignal.timeout(12000)]),
+      });
       const data = await res.json();
       if (!res.ok || !data.success) throw Error(data.error || "Dashboard unavailable.");
       return data;
     }
-    void Promise.all([
-      load("/api/tutor/batches?view=overview"),
-      load("/api/tutor/class-sessions?view=upcoming"),
-    ])
-      .then(([overview, schedule]) => {
-        if (!controller.signal.aborted) {
-          setSummary(overview);
-          setCalendar(schedule);
-        }
-      })
-      .catch((e) => {
-        if (!controller.signal.aborted) setError(e.message);
-      });
+    const report = (section: string) => {
+      if (!controller.signal.aborted) setError((previous) => `${previous}${previous ? " " : ""}${section} is temporarily unavailable.`);
+    };
+    void load("/api/tutor/batches?view=overview").then((data) => {
+      if (!controller.signal.aborted) setSummary(data);
+    }).catch(() => report("Tutor overview"));
+    void load("/api/tutor/class-sessions?view=upcoming").then((data) => {
+      if (!controller.signal.aborted) setCalendar(data);
+    }).catch(() => report("Calendar"));
     return () => controller.abort();
   }, [section]);
   const [profileCard,setProfileCard]=useState<{fullName:string;roleTitle:string;photo:string}>();
@@ -527,6 +528,7 @@ export function TutorWorkspace({
         )}
         {section === "builder" && <CourseBuilder />}
         {section === "help" && <TutorHelp/>}
+        {section === "feedback" && <ClassFeedbackInbox />}
         {(section === "profile" || section === "notifications") && <TutorSettings section={section} signOut={signOut} onProfile={syncProfile} activity={activity} classes={classes} feedError={error || doubtError}/>}
         {children}
         {section==="reviews"&&<Portfolios onReviewed={id=>setSummary(old=>old&&({...old,reviews:old.reviews.filter(w=>w.id!==id)}))}/>}

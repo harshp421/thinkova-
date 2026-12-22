@@ -261,20 +261,17 @@ describe("8 Core Tasks - Verification & Integration Tests", () => {
     process.env.CASHFREE_SITE_URL = "https://sandbox.example.test";
 
     const originalFetch = global.fetch;
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    global.fetch = vi.fn().mockResolvedValue({
-      ok: true,
-      status: 200,
-      json: async () => ({
-        order_id: "ord_reuse_test_101",
-        cf_order_id: "998877",
-        payment_session_id: "session_mock_123",
-        order_status: "ACTIVE",
-        order_amount: 4999,
-        order_currency: "INR",
-      }),
-      text: async () => "",
-    }) as any;
+    const orders = new Map<string, object>();
+    global.fetch = vi.fn<typeof fetch>().mockImplementation(async (url, options) => {
+      if (options?.method === "POST") {
+        const { order_id, order_amount } = JSON.parse(String(options.body));
+        const row = { order_id, order_amount, cf_order_id: "998877", payment_session_id: "session_mock_123", order_status: "ACTIVE", order_currency: "INR" };
+        orders.set(order_id, row);
+        return Response.json(row);
+      }
+      const row = orders.get(String(url).split("/").at(-1) || "");
+      return row ? Response.json(row) : new Response("not found", { status: 404 });
+    });
 
     try {
       const orderReq = new NextRequest("http://localhost:3000/api/cashfree/order", {

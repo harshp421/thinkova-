@@ -1,3 +1,4 @@
+import { hasSubscriptionAccess } from "@backend/lib/enrolment-access";
 import {paused} from "@backend/lib/enrolment-access";
 import { isDashboardOrigin } from "@backend/lib/dashboard-origin";
 import { NextRequest, NextResponse } from "next/server";
@@ -27,13 +28,13 @@ async function handle(req: NextRequest) {
       if (actor.role === "TUTOR")
         row = await drafts(db).findOne({ _id: course, tutorId: await owner(db, actor.userId) });
       else if (actor.role === "SUPER_ADMIN")
-        row = await drafts(db).findOne({ _id: course, status: "Pending" });
+        row = q.get("release") === "1" ? await published(db).findOne({ _id: course }) : await drafts(db).findOne({ _id: course });
       else if (actor.role === "PARENT") {
         const child = q.get("student") || "";
         if (!(await dbManager.commerce.getStudentsByParentId(actor.userId)).some((s) => s.id === child))
           return json({}, 403);
         const enrollment = (await dbManager.commerce.getEnrollmentsByStudentId(child)).find(
-          (e) => e.courseId === course && e.status === "ENROLLED" && !paused(e),
+          (e) => e.courseId === course && e.status === "ENROLLED" && !paused(e) && hasSubscriptionAccess(e),
         );
         if (!enrollment) return json({}, 403);
         row = await published(db).findOne({ _id: course });
@@ -88,9 +89,10 @@ async function handle(req: NextRequest) {
         });
       }
       if (upload) {
+        const adminUpload = actor.role === "SUPER_ADMIN" && row.status === "Pending" && row.requestId === q.get("requestId") &&
+          row.revision === Number(q.get("revision")) && (row.mediaVersion || 0) === Number(q.get("mediaVersion"));
         if (
-          actor.role !== "TUTOR" ||
-          row.status === "Pending" ||
+          !(adminUpload || actor.role === "TUTOR" && row.status !== "Pending") ||
           !req.body ||
           !isDashboardOrigin(req)
         )
@@ -107,6 +109,13 @@ async function handle(req: NextRequest) {
         if (!Object.hasOwn(types, ext)) return json({ error: "Unsupported file." }, 415);
         const id = randomUUID(),
           type = types[ext]!;
+        const target = /^([0-9]{1,2})_([0-9]{1,2})_(video|material)(?:_([0-9]{1,2}))?$/.exec(q.get("target") || "");
+        const levelIndex = Number(target?.[1]), lessonIndex = Number(target?.[2]), slot = target?.[4] === undefined ? undefined : Number(target[4]);
+        const lesson = row.data.levels[levelIndex]?.lessons[lessonIndex];
+        const video = target?.[3] === "video";
+        if (adminUpload && (!target || !lesson || video !== type.startsWith("video") ||
+          (video && slot !== undefined) || (!video && (slot === undefined ? lesson.materials.length >= 20 : !lesson.materials[slot]))))
+          return json({ error: "Choose a valid lesson video or study material." }, 422);
         const max = (type.startsWith("video") ? 256 : 12) * 1024 * 1024;
         let size = 0;
         const stream = bucket.openUploadStream(id, { metadata: { course, asset: id, type } });
@@ -126,7 +135,24 @@ async function handle(req: NextRequest) {
           await bucket.delete(stream.id).catch(() => {});
           return json({ error: "Upload failed. Limit is " + max / 1048576 + " MB." }, 413);
         }
-        return json({ id, name, bytes: size, uploadedAt: new Date().toISOString() });
+        const metadata = { id, name, bytes: size, uploadedAt: new Date().toISOString() };
+        if (!adminUpload) return json(metadata);
+        const field = "data.levels." + levelIndex + ".lessons." + lessonIndex;
+        const version = row.mediaVersion || 0;
+        const update = video ? { $set: { [field + ".video"]: metadata, [field + ".recording"]: name } }
+          : slot !== undefined ? { $set: { [field + ".materials." + slot]: metadata } }
+          : { $push: { [field + ".materials"]: metadata } };
+        const item = video ? "video_" + levelIndex + "_" + lessonIndex : "material_" + levelIndex + "_" + lessonIndex + "_" + slot;
+        const saved = await drafts(db).findOneAndUpdate({ _id: course, status: "Pending", requestId: row.requestId, revision: row.revision,
+          ...(version === 0 ? { $or: [{ mediaVersion: 0 }, { mediaVersion: { $exists: false } }] } : { mediaVersion: version }),
+        }, { ...update, $inc: { mediaVersion: 1 }, $unset: {
+          ["checks." + item]: "", ["checks.lesson_" + levelIndex + "_" + lessonIndex]: "", ["checks.week_" + levelIndex]: "",
+        } }, { returnDocument: "after" });
+        if (!saved) {
+          await bucket.delete(stream.id).catch(() => {});
+          return json({ error: "This review has changed. Reload and retry." }, 409);
+        }
+        return json(saved);
       }
       if (!asset) {
         if (actor.role !== "PARENT") return json({}, 403);
@@ -138,7 +164,7 @@ async function handle(req: NextRequest) {
           })),
         });
       }
-      if (actor.role === "PARENT" && !assets(row.data).some((a) => a.id === asset)) return json({}, 404);
+      if (actor.role !== "TUTOR" && !assets(row.data).some((a) => a.id === asset)) return json({}, 404);
       const file = await bucket.find({ filename: asset, "metadata.course": course }).next();
       if (!file) return json({}, 404);
       const range = req.headers.get("range")?.match(/^bytes=(\d+)-(\d*)$/);

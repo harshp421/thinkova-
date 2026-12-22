@@ -27,7 +27,7 @@ export default function TellUsChildPage() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const checkoutCourse = searchParams.get("courseId");
-  const checkoutPlan = readEnrollmentPlan(searchParams) ?? "full";
+  const checkoutPlan = readEnrollmentPlan(searchParams) ?? "monthly";
   const isAddingSibling =
     searchParams.get("sibling") === "true" ||
     searchParams.get("addSibling") === "true" ||

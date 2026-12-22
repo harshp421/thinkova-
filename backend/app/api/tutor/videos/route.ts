@@ -150,29 +150,16 @@ export async function POST(req: NextRequest) {
     const enrollments = await dbRouter.find<{ studentId: string; id: string }>("enrollments",
       { status: "ENROLLED", courseId, ...(batchId ? { cohortBatchId: batchId } : {}) }, undefined, "commerce");
 
-    const seenStudentIds = new Set<string>();
-    for (const enr of enrollments) {
-      if (seenStudentIds.has(enr.studentId)) continue;
-      seenStudentIds.add(enr.studentId);
-
-      const progress = await dbManager.commerce.getCourseProgressByStudent(enr.studentId, courseId);
-      if (progress?.enrollmentId === enr.id && progress.milestones) {
-        let changed = false;
-        const updatedMilestones = progress.milestones.map((m) => {
-          if (m.weekNumber === weekNumber) {
-            changed = true;
-            return { ...m, videoUrl };
-          }
-          return m;
+    for (const enrollment of enrollments) {
+      await dbRouter.commerceTransaction(async () => {
+        const progress = await dbManager.commerce.getCourseProgressByStudent(enrollment.studentId, courseId, enrollment.id);
+        if (!progress?.milestones.some((milestone) => milestone.weekNumber === weekNumber && milestone.videoUrl !== videoUrl)) return;
+        await dbManager.commerce.upsertCourseProgress({
+          ...progress,
+          milestones: progress.milestones.map((milestone) => milestone.weekNumber === weekNumber ? { ...milestone, videoUrl } : milestone),
+          updatedAt: new Date(),
         });
-        if (changed) {
-          await dbManager.commerce.upsertCourseProgress({
-            ...progress,
-            milestones: updatedMilestones,
-            updatedAt: new Date(),
-          });
-        }
-      }
+      });
     }
 
     return NextResponse.json({

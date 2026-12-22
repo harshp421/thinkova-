@@ -15,19 +15,32 @@ type Context = { params: Promise<{ uploadId: string }> };
 async function handle(req: NextRequest, { params }: Context) {
   const session = await getSessionFromRequest(req);
   if (!session) return NextResponse.json({ error: "Authentication required" }, { status: 401 });
-  if (session.role !== "SUPER_ADMIN") {
+  if (!["SUPER_ADMIN", "TUTOR"].includes(session.role)) {
     return NextResponse.json({ error: "Forbidden" }, { status: 403 });
   }
   const { uploadId } = await params;
   const upload = await dbManager.schools.getVideoUpload(uploadId);
-  if (!upload || (upload.ownerUserId !== session.userId && session.role !== "SUPER_ADMIN")) {
+  if (!upload) {
     return NextResponse.json({ error: "Upload unavailable" }, { status: 404 });
   }
+  if (session.role === "TUTOR" && (!upload.approvalRequired || !upload.replacesId)) {
+    return NextResponse.json({ error: "Forbidden" }, { status: 403 });
+  }
+  if (session.role === "TUTOR" && upload.ownerUserId !== session.userId)
+    return NextResponse.json({ error: "Upload unavailable" }, { status: 404 });
   const access = await verifyTutorVideoAccess(session, upload.batchId);
   if (!access.allowed) return NextResponse.json({ error: access.error }, { status: access.status });
   try {
-    if (upload.status === "EXPIRED") return NextResponse.json({ error: "Upload ticket expired." }, { status: 410 });
+    if (upload.status === "EXPIRED" || upload.status === "DELETED" || upload.status === "DELETING") return NextResponse.json({ error: "Upload ticket expired or deleted." }, { status: 410 });
     if (upload.status === "UNPUBLISHED") return NextResponse.json({ error: "Recording unavailable." }, { status: 404 });
+    if (upload.approvalRequired && ["PENDING_REVIEW", "REJECTED"].includes(upload.status)) {
+      if (req.method === "GET" && !req.nextUrl.searchParams.has("status") && session.role === "SUPER_ADMIN")
+        return new NextResponse(null, { status: 307, headers: { Location: videoUploadUrl(upload.id), "Cache-Control": "private, no-store" } });
+      if (req.method === "PUT") return NextResponse.json({ error: "Recording is closed for uploads." }, { status: 409 });
+      return NextResponse.json({ success: true, videoId: upload.id, status: upload.status, progress: 100,
+        chunkSize: upload.chunkSize, chunks: upload.chunks || {}, sourceIdentity: upload.sourceIdentity },
+      { headers: { "Cache-Control": "private, no-store" } });
+    }
     if (upload.chunkSize && (req.method !== "GET" || req.nextUrl.searchParams.has("status"))) {
       if (!upload.job && upload.status !== "READY" && Date.now() >= new Date(upload.expiresAt).getTime()) {
         return NextResponse.json({ error: "Upload ticket expired." }, { status: 410 });

@@ -43,9 +43,10 @@ export type Course = Option & {
   start?: string;
   info: string;
   status: string;
-  certificate?: { id: string; date: string };
+  certificate?: { id: string; date: string; title?: string };
   metrics: { label: string; detail: string; percent: number | null }[];
   moves: (Option & { detail?: string; clash?: boolean; seats?: number })[];
+  resumeOptions?: (Option & { detail?: string; clash?: boolean; seats?: number })[];
   schedule?: string;
   pause?: Pause;
   canIssue?: boolean;

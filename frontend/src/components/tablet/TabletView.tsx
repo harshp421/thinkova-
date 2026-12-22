@@ -1,7 +1,10 @@
 "use client";
 
+import { checkoutParentSignIn } from "@/lib/auth-redirect";
+
 import { submitSchoolRequest, readCheckout } from "@/lib/registration-client";
 
+import { monthlyCostOverYear, subscriptionPlans, yearlyDiscountPercent, yearlySavings } from "@shared/lib/subscription-pricing";
 import { formatEnrollmentAmount } from "@shared/lib/enrollment-pricing";
 import { useEnrollmentSelection } from "@/lib/enrollment-selection";
 import { enrollmentLink, readEnrollmentPlan } from "@/lib/enrollment-plan";
@@ -195,10 +198,9 @@ export function TabletView() {
       setIsEnrolFormOpen(true);
     }
   }, []);
-  const fullFee = pricing ? formatEnrollmentAmount(pricing.full) : "See checkout";
-  const firstFee = pricing ? formatEnrollmentAmount(pricing.first) : "See checkout";
-  const secondFee = pricing ? formatEnrollmentAmount(pricing.second) : "See checkout";
-  const totalFee = pricing ? formatEnrollmentAmount(pricing.total) : "See checkout";
+  const fullFee = formatEnrollmentAmount(subscriptionPlans.monthly.amountInPaise / 100);
+  const firstFee = formatEnrollmentAmount(subscriptionPlans.yearly.amountInPaise / 100);
+  const totalFee = formatEnrollmentAmount(subscriptionPlans.yearly.amountInPaise / 100);
   const [termsAccepted, setTermsAccepted] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
@@ -236,9 +238,9 @@ export function TabletView() {
     if (!isTabletFormValid || isSubmitting) return;
 
     if (authLoading || !pricing) return;
-    if (!user) {
+    if (user?.role !== "PARENT") {
       const destination = enrollmentLink(courseId, selectedPlan, "tablet-enrol");
-      window.location.assign(`/signup?redirectTo=${encodeURIComponent(destination)}`);
+      window.location.assign(user ? checkoutParentSignIn(destination) : `/signup-student?redirectTo=${encodeURIComponent(destination)}`);
       return;
     }
     if (!childGrade) {
@@ -247,7 +249,7 @@ export function TabletView() {
     }
     setEnrolError("");
     setIsSubmitting(true);
-    const amountInRupees = selectedPlan === "full" ? pricing.full : pricing.first;
+    const amountInRupees = subscriptionPlans[selectedPlan].amountInPaise / 100;
 
     try {
       const res = await fetch("/api/cashfree/order", {
@@ -260,13 +262,17 @@ export function TabletView() {
           parentPhone: mobileNum.trim(),
           schoolUid: schoolCode.trim().toUpperCase(),
           grade: Number(childGrade.replace("Grade ", "")),
-          paymentPlan: selectedPlan === "full" ? "FULL" : "INSTALLMENTS",
+          subscriptionPlan: selectedPlan,
           courseId,
           termsAccepted,
           amountInRupees,
         }),
       });
       const result = await readCheckout(res, refresh);
+      if (result.learningUrl) {
+        window.location.assign(result.learningUrl);
+        return;
+      }
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const loadSdk = (): Promise<any> => {
         return new Promise((resolve, reject) => {
@@ -1510,10 +1516,10 @@ export function TabletView() {
                 </div>
                 <div className="flex w-[145px] flex-col items-start gap-[2px]">
                   <h3 className="font-sans text-[15px] font-semibold leading-[21px] text-white">
-                    Pay in full or in two parts
+                    Choose a subscription
                   </h3>
                   <p className="font-sans text-[13px] font-normal leading-[18px] text-[#A7ACB8]">
-                    {fullFee} in full, or {totalFee} in two parts.
+                    {fullFee}/month or {totalFee}/year.
                   </p>
                 </div>
               </div>
@@ -1590,7 +1596,7 @@ export function TabletView() {
                 One course. Everything included.
               </h2>
               <p className="mt-2 text-[16px] text-[#5A5F6B]">
-                Two ways to pay for the same course. Paying in full costs less.
+                One plan per learner across eligible courses. Both prices include 18% GST.
               </p>
             </div>
           </ScrollReveal>
@@ -1601,22 +1607,22 @@ export function TabletView() {
               {/* Standard fee + discount badge */}
               <div className="flex items-center gap-2 mb-5">
                 <span className="text-[14px] text-white/60">
-                  Standard fee <span className="line-through text-white/40 ml-1">₹15,000</span>
+                  12 monthly payments <span className="ml-1">{formatEnrollmentAmount(monthlyCostOverYear / 100)}</span>
                 </span>
                 <span className="rounded-full bg-[#109E58] px-2.5 py-0.5 text-[11px] font-bold text-white tracking-wide ml-1">
                   Up to 70% off
                 </span>
               </div>
 
-              {/* Pay in full vs Pay in two parts side by side */}
+              {/* Monthly vs Yearly side by side */}
               <div className="grid grid-cols-2 gap-4">
-                {/* Pay in full */}
+                {/* Monthly */}
                 <button
                   type="button"
-                  onClick={() => setSelectedPlan("full")}
+                  onClick={() => setSelectedPlan("monthly")}
                   className={cn(
                     "flex items-center justify-between rounded-[16px] border p-4 text-left transition",
-                    selectedPlan === "full"
+                    selectedPlan === "monthly"
                       ? "border-2 border-[#FF6B2C] bg-[#16181F]"
                       : "border border-[#23262F] bg-[#16181F]/50 opacity-70 hover:opacity-100"
                   )}
@@ -1624,21 +1630,21 @@ export function TabletView() {
                   <div className="flex items-center gap-3">
                     {/* Radio circle */}
                     <div className="flex size-5 shrink-0 items-center justify-center rounded-full border-2 border-[#FF6B2C]">
-                      {selectedPlan === "full" && (
+                      {selectedPlan === "monthly" && (
                         <div className="size-2.5 rounded-full bg-[#FF6B2C]" />
                       )}
                     </div>
                     <div>
                       <div className="flex items-center gap-2">
                         <span className="font-display text-[15px] font-semibold text-white">
-                          Pay in full
+                          Monthly
                         </span>
                         <span className="rounded-full bg-[#109E58] px-2 py-0.5 text-[10px] font-bold text-white">
-                          Save ₹500
+                          Includes 18% GST
                         </span>
                       </div>
                       <p className="text-[12px] text-[#A7ACB8] mt-0.5">
-                        One payment when you enrol
+                        Renews manually
                       </p>
                     </div>
                   </div>
@@ -1647,13 +1653,13 @@ export function TabletView() {
                   </div>
                 </button>
 
-                {/* Pay in two parts */}
+                {/* Yearly */}
                 <button
                   type="button"
-                  onClick={() => setSelectedPlan("installments")}
+                  onClick={() => setSelectedPlan("yearly")}
                   className={cn(
                     "flex items-center justify-between rounded-[16px] border p-4 text-left transition",
-                    selectedPlan === "installments"
+                    selectedPlan === "yearly"
                       ? "border-2 border-[#FF6B2C] bg-[#16181F]"
                       : "border border-[#23262F] bg-[#16181F]/50 opacity-70 hover:opacity-100"
                   )}
@@ -1661,16 +1667,16 @@ export function TabletView() {
                   <div className="flex items-center gap-3">
                     {/* Radio circle */}
                     <div className="flex size-5 shrink-0 items-center justify-center rounded-full border-2 border-white/30">
-                      {selectedPlan === "installments" && (
+                      {selectedPlan === "yearly" && (
                         <div className="size-2.5 rounded-full bg-[#FF6B2C]" />
                       )}
                     </div>
                     <div>
                       <div className="font-display text-[15px] font-semibold text-white">
-                        Pay in two parts
+                        Yearly
                       </div>
                       <p className="text-[12px] text-[#A7ACB8] mt-0.5">
-                        {firstFee} now, {secondFee} by level 5
+                        {yearlyDiscountPercent}% off · save {formatEnrollmentAmount(yearlySavings / 100)}
                       </p>
                     </div>
                   </div>
@@ -1717,7 +1723,7 @@ export function TabletView() {
                 }}
                 className="flex h-[48px] w-full items-center justify-center gap-2 rounded-[10px] bg-gradient-to-r from-[#FF8B4E] via-[#FF6B2C] to-[#F2561A] text-[16px] font-semibold text-[#0B0C0F] shadow-[0px_10px_28px_-8px_rgba(255,107,44,0.35)] transition hover:brightness-105 active:scale-95"
               >
-                <span>Enrol and pay {selectedPlan === "full" ? fullFee : firstFee}</span>
+                <span>Enrol and pay {selectedPlan === "monthly" ? fullFee : firstFee}</span>
                 <ArrowRight className="size-4 stroke-[2.5]" />
               </button>
 
@@ -1735,7 +1741,7 @@ export function TabletView() {
                 Our promise
               </div>
               <p className="mt-2.5 font-display text-[22px] font-normal leading-[1.3] text-[#0B0C0F]">
-                Comes to 6 of 8 classes but can’t show a working AI helper at demo day? We refund ₹2,499.
+                Contact Thinkova about Demo Day refund eligibility.
               </p>
               <p className="mt-2.5 text-[14px] text-[#5A5F6B]">
                 No laptop, kits, subscriptions or certificate fee to pay.
@@ -1795,7 +1801,7 @@ export function TabletView() {
                     Choose how to pay
                   </div>
                   <div className="mt-1 text-[13px] text-[#5A5F6B] leading-relaxed">
-                    {fullFee} in full or {totalFee} in two parts
+                    {fullFee}/month or {totalFee}/year
                   </div>
                 </div>
               </div>

@@ -21,6 +21,8 @@ The Atlas run on 16 December 2026 verified 35 index targets, including two exist
 | thinkova_commerce | Accounts, students, enrollments, assessments, progress, orders, payments, refunds, questions and notification ledger |
 | thinkova_tutor_dashboard | Class sessions, attendance, recording events, activity and publication metadata |
 
+The default dashboard database for `thinkova_schools` is `thinkova_tutor_dashboard`. Other schools database names use `<schools database>_tutor_dashboard` by default. Set `TUTOR_DASHBOARD_DATABASE_NAME` to the existing dashboard database before switching a deployment that already stores records under a different name. Use a unique name and grant the schools MongoDB user access to it for each environment. Integration tests derive their dashboard database from their schools fixture and ignore the override.
+
 ## API checks
 
 All admin endpoints require a SUPER_ADMIN session. Use the existing tutor requests endpoint with a linked tutor login to submit or list that tutor's own requests. Never give students database credentials.

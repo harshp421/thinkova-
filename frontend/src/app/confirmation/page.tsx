@@ -6,17 +6,26 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { Check, Calendar, ArrowRight, Download, Sparkles, AlertCircle, RefreshCw } from "lucide-react";
 import { AppSidebar } from "@/components/layout/AppSidebar";
 import { useAuth } from "@/lib/auth-context";
+import { checkoutParentSignIn } from "@/lib/auth-redirect";
 import { getCourseById } from "@shared/data/tracks";
+import { isSubscriptionPlan } from "@shared/lib/subscription-pricing";
 import { LoadingSessionOverlay } from "@/components/ui/LoadingSessionOverlay";
 
 export default function ConfirmationPage() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const { user } = useAuth();
-  const [receipt, setReceipt] = useState<{ courseId: string; studentName: string; schoolName?: string; enrollmentId?:string; orderType?:string; courseTitle?:string; batchCode?:string; batchStartDate?:string } | null>(null);
+  const [receipt, setReceipt] = useState<{ courseId: string; studentName: string; studentId?: string; subscriptionPlan?: string; schoolName?: string; enrollmentId?:string; orderType?:string; courseTitle?:string; batchCode?:string; batchStartDate?:string } | null>(null);
 
   const courseId = searchParams.get("courseId") || "robotics-starter";
   const course = getCourseById(receipt?.courseId || courseId);
+  const retryParams = new URLSearchParams({ courseId: receipt?.courseId || course.id });
+  const retryStudent = receipt?.studentId || searchParams.get("studentId");
+  const retryPlan = receipt?.subscriptionPlan || searchParams.get("plan");
+  if (retryStudent) retryParams.set("studentId", retryStudent);
+  const isRenewal = searchParams.get("renew") === "1";
+  if (isRenewal) retryParams.set("renew", "1");
+  if (isSubscriptionPlan(retryPlan)) retryParams.set("enrolPlan", retryPlan);
 
   const orderId = searchParams.get("order_id") || searchParams.get("orderId");
   const studentName = receipt?.studentName || user?.fullName || "Learner";
@@ -32,6 +41,7 @@ export default function ConfirmationPage() {
   );
 
   const [statusCheck, setStatusCheck] = useState(0);
+  const [signInRequired, setSignInRequired] = useState(false);
   const [paymentPending, setPaymentPending] = useState(Boolean(orderId));
   useEffect(() => {
     if (!orderId) {
@@ -46,14 +56,21 @@ export default function ConfirmationPage() {
     setIsPaidVerified(false);
     setIsVerifying(true);
     setVerificationError(null);
+    setSignInRequired(false);
     async function check(id: string) {
       try {
         const response = await fetch("/api/cashfree/order?orderId=" + encodeURIComponent(id), {
-          signal: controller.signal,
+          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(12000)]),
           cache: "no-store",
         });
         const data = await response.json();
         if (controller.signal.aborted) return;
+        if (response.status === 401 || response.status === 403) {
+          setSignInRequired(true);
+          setPaymentPending(true);
+          setVerificationError("Sign in with the parent account used for this checkout.");
+          return;
+        }
         if (!response.ok) throw Error(data.error || "Unable to check your payment.");
         setReceipt(data);
         if (data.isPaid) {
@@ -122,16 +139,21 @@ export default function ConfirmationPage() {
             </p>
 
             <div className="mt-8 flex flex-col sm:flex-row items-center justify-center gap-3">
+              {signInRequired && (
+                <Link className="font-semibold underline" href={checkoutParentSignIn("/confirmation?" + searchParams)}>
+                  Sign in as a parent
+                </Link>
+              )}
               {!paymentPending && <button
                 type="button"
-                onClick={() => router.push(receipt?.orderType === "INSTALLMENT_2" && receipt.enrollmentId ? "/parent/payments?enrollmentId=" + encodeURIComponent(receipt.enrollmentId) : "/checkout?courseId=" + encodeURIComponent(receipt?.courseId || course.id) + "&enrolPlan=" + (receipt?.orderType === "INSTALLMENT_1" ? "installments" : "full"))}
+                onClick={() => router.push(receipt?.orderType === "INSTALLMENT_2" && receipt.enrollmentId ? "/parent/payments?enrollmentId=" + encodeURIComponent(receipt.enrollmentId) : "/checkout?" + retryParams)}
                 className="flex w-full sm:w-1/2 items-center justify-center gap-2 rounded-2xl bg-[#FF6026] py-3.5 px-5 text-xs sm:text-sm font-semibold text-white shadow-[0_4px_16px_rgba(255,96,38,0.35)] transition hover:bg-[#E8531C] active:scale-[0.99] cursor-pointer"
               >
                 <span>Retry Payment</span>
                 <ArrowRight className="size-4" />
               </button>}
 
-              {orderId && (
+              {orderId && !signInRequired && (
                 <button
                   type="button"
                   onClick={() => setStatusCheck(check => check + 1)}
@@ -153,7 +175,7 @@ export default function ConfirmationPage() {
 
             {/* Heading */}
             <h1 className="mt-6 font-display text-[28px] sm:text-[34px] font-bold tracking-tight text-[#0B0C0F]">
-              {receipt?.orderType === "INSTALLMENT_2" ? "Second installment paid" : studentFirstName + " is enrolled"}
+              {receipt?.orderType === "INSTALLMENT_2" ? "Second installment paid" : isRenewal ? "Subscription renewed" : studentFirstName + " is enrolled"}
             </h1>
             <p className="mt-2 text-xs sm:text-sm text-[#667085]">
               Enrollment confirmation for{" "}
@@ -222,7 +244,9 @@ export default function ConfirmationPage() {
             <div className="mt-8 flex flex-col sm:flex-row items-center gap-3">
               <button
                 type="button"
-                onClick={() => router.push("/home")}
+                onClick={() => router.push(receipt?.studentId
+                  ? `/learning/${encodeURIComponent(receipt.studentId)}?${new URLSearchParams({ courseId: receipt.courseId })}`
+                  : "/learning")}
                 className="flex w-full sm:w-1/2 items-center justify-center gap-2 rounded-2xl bg-[#FF6026] py-3.5 px-5 text-xs sm:text-sm font-semibold text-white shadow-[0_4px_16px_rgba(255,96,38,0.35)] transition hover:bg-[#E8531C] active:scale-[0.99] cursor-pointer"
               >
                 <span>Go to My learning</span>

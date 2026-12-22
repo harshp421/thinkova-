@@ -15,7 +15,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Test administrator is available only in development." }, { status: 403 });
     }
     if (identifier.toLowerCase() === TEST_TUTOR_EMAIL && !testTutorEnabled()) {
-      return NextResponse.json({ error: "Test tutor is available only in development." }, { status: 403 });
+      return NextResponse.json({ error: "Test tutor is available only in local or development." }, { status: 403 });
     }
 
     if (!identifier) {
@@ -65,6 +65,10 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    if (user.role === "SUPER_ADMIN" && (user as { adminDisabled?: boolean }).adminDisabled) {
+      return NextResponse.json({ error: "Administrator account disabled." }, { status: 403 });
+    }
+
     const isMatch = verifyPassword(password, user.passwordHash);
     if (!isMatch) {
       return NextResponse.json(
@@ -78,8 +82,8 @@ export async function POST(req: NextRequest) {
 
     const portal = body.portal;
     if (isTestTutor(user) && (!testTutorEnabled() || user.id !== TEST_TUTOR_ID ||
-        user.email !== TEST_TUTOR_EMAIL || user.role !== "TUTOR" || portal !== "tutor")) {
-      return NextResponse.json({ error: "Test tutor is available only in development." }, { status: 403 });
+        user.email !== TEST_TUTOR_EMAIL || user.role !== "TUTOR")) {
+      return NextResponse.json({ error: "Test tutor is available only in local or development." }, { status: 403 });
     }
     if (portal !== undefined && !(
       (portal === "student" && user.role === "PARENT") ||

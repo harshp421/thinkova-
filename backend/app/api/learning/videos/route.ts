@@ -4,6 +4,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { dbManager } from "@backend/database/client";
 import { videoUploadId } from "@backend/lib/video-uploads";
 import { listCourseRecordings } from "@backend/recordings/library";
+import { enrollmentProgress, matchesLearningCourse } from "@backend/lib/student-enrollment";
 
 export async function GET(req: NextRequest) {
   try {
@@ -16,14 +17,14 @@ export async function GET(req: NextRequest) {
 
     const enrollments = await dbManager.commerce.getEnrollmentsByStudentId(studentId!);
     const enrolled = enrollments.find(
-      (e) => allowsReplay(e) && e.status === "ENROLLED" && (!requestedCourse || e.courseId === requestedCourse)
+      (e) => allowsReplay(e) && e.status === "ENROLLED" && (!requestedCourse || matchesLearningCourse(e.courseId, requestedCourse))
     );
     if (!enrolled) {
       return NextResponse.json({ error: "Enrollment required" }, { status: 403 });
     }
     const courseId = enrolled.courseId;
     if (!courseId) return NextResponse.json({ error: "Course assignment missing." }, { status: 409 });
-    const studentProgress = await dbManager.commerce.getCourseProgressByStudent(studentId!, courseId);
+    const studentProgress = await enrollmentProgress(enrolled, enrollments);
 
     // Dynamic fetch from thinkova_schools.course_videos & shared curriculum (preferring student's batch, fallback to course-wide)
     const [video, shared, recordings] = await Promise.all([
@@ -66,7 +67,7 @@ export async function GET(req: NextRequest) {
         ({ id: _id, title, videoUrl, metadata, tutorName })),
       weeklyPlan,
       currentMilestone: studentProgress?.milestones.find((m) => m.weekNumber === weekNumber) || null,
-    });
+    }, { headers: { "Cache-Control": "private, no-store", Vary: "Cookie, Authorization" } });
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : "Internal server error";
     return NextResponse.json({ error: message }, { status: 500 });

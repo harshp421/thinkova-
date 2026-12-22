@@ -6,6 +6,9 @@ import { NextRequest } from "next/server";
 import { randomUUID } from "node:crypto";
 import { GET as queue, POST as review } from "../backend/app/api/tutor/portfolios/route";
 import { GET as read, POST as write } from "../backend/app/api/learning/build-task/route";
+import { GET as certification } from "../backend/app/api/admin/certification/route";
+import { finalPortfolioTaskId } from "@shared/data/learning-tasks";
+import { tutorDashboardDb } from "@backend/database/tutor-dashboard";
 import { MongoDatabaseDriver } from "../backend/database/drivers/mongo-driver";
 import { dbRouter } from "../backend/database/router/db-router";
 import { SESSION_COOKIE_NAME, createSessionToken } from "../backend/lib/auth-session";
@@ -158,6 +161,25 @@ it.skipIf(!uri)(
         "Review V2",
       );
       await screen("", "Resubmitted");
+      const enrolledAt = new Date(Date.now() - 60_000);
+      await commerce.withDatabase(async db => {
+        await db.collection("enrollments").updateOne({ id: termId }, { $set: { enrolledAt, paymentPlan: "FULL" } });
+        await db.collection("course_progress").insertOne({ studentId, courseId, enrollmentId: termId,
+          totalWeeks: 1, milestones: [{ weekNumber: 1, completed: true }] });
+      });
+      await schools.withDatabase(async db => {
+        const dash = tutorDashboardDb(db);
+        await dash.collection("class_sessions").insertOne({ id: "cert-class", batchId, courseId, status: "COMPLETED", endsAt: new Date() });
+        await dash.collection("class_attendance").insertOne({ studentId, batchId, courseId, classId: "cert-class", status: "PRESENT" });
+      });
+      const certStatus = async () => (await (await certification(req(admin, undefined, "?" + new URLSearchParams({ studentId, id: termId })))).json()).status;
+      const final = { ...entry, taskId: finalPortfolioTaskId };
+      expect((await write(req(parent, final))).status).toBe(200);
+      expect(await certStatus()).toBe("Waiting for teacher");
+      expect((await review(req(tutor, { ...publish, taskId: finalPortfolioTaskId }))).status).toBe(200);
+      expect(await certStatus()).toBe("Ready to issue");
+      expect((await write(req(parent, { ...final, note: "Revised final work" }))).status).toBe(200);
+      expect(await certStatus()).toBe("Waiting for teacher");
       await commerce.withDatabase(async (db) => {
         const work = db.collection("build_submissions");
         expect((await work.indexes()).some((i) => i.unique && i.name === "portfolio_versions")).toBe(true);

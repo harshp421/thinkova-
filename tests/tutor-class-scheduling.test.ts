@@ -1,3 +1,5 @@
+import { classCompletion } from "../backend/jobs/class-completion";
+import { createTestSession } from "./fixtures";
 import {POST as ticket} from "../backend/app/api/tutor/videos/upload/route";
 import {POST as publish} from "../backend/app/api/tutor/videos/route";
 import { tutorDashboardDb } from "../backend/database/tutor-dashboard";
@@ -16,6 +18,9 @@ import { GET as attendance, PATCH as mark } from "../backend/app/api/tutor/class
 import { GET as studentClasses, POST as join } from "../backend/app/api/learning/class-sessions/route";
 import { createSessionToken, SESSION_COOKIE_NAME } from "../backend/lib/auth-session";
 import { meetingLink } from "@shared/lib/class-session-schema";
+import { GET as feedbackOptions, POST as sendFeedback } from "../backend/app/api/learning/feedback/route";
+import { GET as adminFeedback, PATCH as reviewFeedback } from "../backend/app/api/admin/feedback/route";
+import { GET as tutorFeedback } from "../backend/app/api/tutor/feedback/route";
 
 describe("Meeting link policy", () => {
   it("accepts common provider links and configured custom hosts", () => {
@@ -102,6 +107,113 @@ describe.skipIf(!disposableUri)("Tutor scheduling with a MongoDB replica set", (
   });
 
   afterAll(async () => { await Promise.all([driver?.disconnect(), commerce?.disconnect()]); });
+
+  it("persists elapsed live sessions once and exposes completion to admin, tutor and parent", async () => {
+    const { closeEndedClasses } = await import("../backend/lib/class-completion");
+    const now = new Date();
+    const endsAt = new Date(+now - 1000);
+    const startsAt = new Date(+now - 60_000);
+    const ids = { ended: "ended-" + unique, unopened: "unopened-" + unique, live: "live-" + unique };
+    await driver.withDatabase(async db => {
+      const rows = tutorDashboardDb(db).collection<{ _id: string } & Record<string, unknown>>("class_sessions");
+      await rows.insertMany(Object.entries(ids).map(([state, id]) => ({
+        ...body, _id: id, id, tutorId, startsAt,
+        endsAt: state === "live" ? new Date(+now + 3600_000) : endsAt,
+        status: state === "unopened" ? "SCHEDULED" : "ONGOING", revision: 3,
+        provider: "Google Meet", createdAt: startsAt, updatedAt: startsAt,
+      })));
+    });
+    const testAccount = (role: "PARENT" | "SUPER_ADMIN" | "TUTOR", name: string) => createTestSession({
+      userId: name + unique, email: name.replace(" ", "-").toLowerCase() + unique + "@example.test", fullName: name, username: name, role,
+    });
+    const [admin, parent, other, unrelatedTutor] = await Promise.all([
+      testAccount("SUPER_ADMIN", "Completion admin"), testAccount("PARENT", "Completion parent"),
+      testAccount("PARENT", "Unrelated parent"), testAccount("TUTOR", "Unrelated tutor"),
+    ]);
+    await driver.withDatabase(async db => {
+      await db.collection("tutors").insertOne({ id: "unrelated-tutor-" + unique, userId: "Unrelated tutor" + unique, status: "ACTIVE" });
+      await tutorDashboardDb(db).collection("class_feedback").createIndex({ studentId: 1, classId: 1 }, {
+        name: "feedback_by_learner_class", unique: true,
+      });
+    });
+    const studentId = "completion-" + unique;
+    await commerce.withDatabase(async db => {
+      await db.collection("students").insertOne({ id: studentId, parentUserId: "Completion parent" + unique, fullName: "Fixture Learner", currentGrade: 7 });
+      await db.collection("enrollments").insertOne({
+        id: "term-" + unique, studentId, courseId, cohortBatchId: batchId,
+        paymentPlan: "FULL", status: "ENROLLED", enrolledAt: startsAt,
+      });
+    });
+    const authReq = (path: string, token: string) => new NextRequest("https://thinkova.test" + path, {
+      headers: { authorization: "Bearer " + token },
+    });
+    const tutorUrl = "/api/tutor/class-sessions?batchId=" + batchId;
+    const parentUrl = "/api/learning/class-sessions?studentId=" + studentId;
+    expect((await studentClasses(authReq(parentUrl, other))).status).toBe(404);
+    const [tutorView, adminView, studentView] = await Promise.all([
+      list(req("GET", tutorUrl)), list(authReq(tutorUrl, admin)), studentClasses(authReq(parentUrl, parent)),
+    ]);
+    for (const view of [tutorView, adminView]) {
+      expect(view.status).toBe(200);
+      const data = await view.json();
+      expect(data.classes.find((row: { id: string }) => row.id === ids.ended)).toMatchObject({
+        status: "COMPLETED", revision: 4, completedAt: endsAt.toISOString(),
+      });
+    }
+    const learner = await studentView.json();
+    expect(learner.classes.map((row: { id: string }) => row.id)).toEqual([ids.live]);
+    expect(learner.completedClasses).toEqual([expect.objectContaining({ id: ids.ended, status: "COMPLETED" })]);
+    expect(learner.completedClasses[0]).not.toHaveProperty("meetingUrl");
+    const feedbackPath = "/api/learning/feedback";
+    const input = { studentId, classId: ids.ended, rating: 2, positive: ["Fun activities"], improvements: ["Audio or video"],
+      comment: "=test", recommend: false, shareName: false };
+    const write = (path: string, token: string, method: string, payload: object) => new NextRequest("https://thinkova.test" + path, {
+      method, headers: { authorization: "Bearer " + token, "content-type": "application/json" }, body: JSON.stringify(payload),
+    });
+    expect((await sendFeedback(write(feedbackPath, parent, "POST", input))).status).toBe(404);
+    await driver.withDatabase(db => tutorDashboardDb(db).collection<{ _id: string } & Record<string, unknown>>("class_attendance").insertOne({
+      _id: JSON.stringify([ids.ended, studentId]), classId: ids.ended, studentId, batchId, courseId, tutorId, status: "PRESENT",
+    }));
+    const options = feedbackPath + "?studentId=" + studentId;
+    expect(await (await feedbackOptions(authReq(options, parent))).json()).toEqual([expect.objectContaining({ id: ids.ended, submitted: false })]);
+    expect((await feedbackOptions(authReq(options, other))).status).toBe(404);
+    expect((await sendFeedback(write(feedbackPath, other, "POST", input))).status).toBe(404);
+    expect((await sendFeedback(write(feedbackPath, parent, "POST", { ...input, rating: 6 }))).status).toBe(400);
+    const concurrentSubmissions = await Promise.all(Array.from({ length: 4 }, () => sendFeedback(write(feedbackPath, parent, "POST", input))));
+    expect(concurrentSubmissions.map(response => response.status)).toEqual([200, 200, 200, 200]);
+    expect((await sendFeedback(write(feedbackPath, parent, "POST", { ...input, rating: 5 }))).status).toBe(200);
+    expect(await (await feedbackOptions(authReq(options, parent))).json()).toEqual([expect.objectContaining({ id: ids.ended, submitted: true })]);
+    const directory = "/api/admin/feedback";
+    expect((await adminFeedback(authReq(directory, parent))).status).toBe(403);
+    const listing = await (await adminFeedback(authReq(directory + "?status=attention", admin))).json();
+    expect(listing).toMatchObject({ total: 1, needsAttention: 1, rows: [{ learner: "Fixture Learner", rating: 2 }] });
+    expect(await (await adminFeedback(authReq(directory + "?status=attention&rating=5", admin))).json()).toMatchObject({ total: 0 });
+    const csv = await adminFeedback(authReq(directory + "?export=csv", admin));
+    expect(csv.headers.get("content-type")).toContain("text/csv");
+    expect(await csv.text()).toContain("'=test");
+    const recordId = listing.rows[0].id;
+    expect((await reviewFeedback(write(directory, admin, "PATCH", { id: recordId, action: "message", text: "Please check the microphone." }))).status).toBe(200);
+    const tutorList = await (await tutorFeedback(req("GET", "/api/tutor/feedback"))).json();
+    expect(tutorList[0]).toMatchObject({ learner: "Anonymous learner", rating: 2, messages: [{ text: "Please check the microphone." }] });
+    expect(tutorList[0]).not.toHaveProperty("studentId");
+    expect(await (await tutorFeedback(authReq("/api/tutor/feedback", unrelatedTutor))).json()).toEqual([]);
+    expect((await tutorFeedback(authReq("/api/tutor/feedback", parent))).status).toBe(403);
+    expect((await reviewFeedback(write(directory, parent, "PATCH", { id: recordId, action: "review" }))).status).toBe(403);
+    expect((await reviewFeedback(write(directory, admin, "PATCH", { id: recordId, action: "review" }))).status).toBe(200);
+    expect(await (await adminFeedback(authReq(directory, admin))).json()).toMatchObject({ needsAttention: 0, reviewedCount: 1 });
+    expect(classCompletion.id).toBe("job.class_completion");
+    await driver.withDatabase(async db => {
+      const classes = tutorDashboardDb(db).collection("class_sessions");
+      expect(await classes.findOne({ id: ids.ended })).toMatchObject({ status: "COMPLETED", revision: 4, completionSource: "SCHEDULED_END" });
+      expect(await classes.findOne({ id: ids.unopened })).toMatchObject({ status: "SCHEDULED", revision: 3 });
+      expect(await closeEndedClasses(db, { batchId })).toBe(0);
+      // Leave this fixture's sessions outside the separate manual-hosting case.
+      await classes.deleteMany({ id: { $in: Object.values(ids) } });
+      await tutorDashboardDb(db).collection("class_feedback").deleteMany({ classId: ids.ended });
+      await tutorDashboardDb(db).collection("class_attendance").deleteMany({ classId: ids.ended });
+    });
+    await commerce.withDatabase(db => db.collection("enrollments").deleteOne({ id: "term-" + unique }));
+  });
 
   it("creates and edits an assigned class, enforces revisions, and stores one completion event", async () => {
     const base = "/api/tutor/class-sessions";

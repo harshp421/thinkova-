@@ -1,3 +1,7 @@
+import { createHash } from "node:crypto";
+import { database, DashboardError } from "@backend/admin/access";
+import type { CourseProgressEntity, EnrollmentEntity, StudentEntity } from "@backend/database/types";
+import type { ObjectId } from "mongodb";
 import { getSessionFromRequest } from "@backend/lib/auth-session";
 import { NextRequest, NextResponse } from "next/server";
 import { dbManager, dbRouter } from "@backend/database/client";
@@ -55,7 +59,7 @@ export async function POST(req: NextRequest) {
     const studentId = String(body.studentId || "").trim();
     const cohortBatchId = String(body.cohortBatchId || "").trim();
     const requestedCourseId = String(body.courseId || "").trim();
-    const levelNumber = Number(body.levelNumber || 1);
+    const levelNumber = Number(body.levelNumber ?? 1);
     const levelTitle = String(body.levelTitle || `Level ${levelNumber} Assessment`).trim();
     if (!["ABSENT", "PRESENT"].includes(body.attendance) || !Number.isInteger(body.tutorScore)
       || body.tutorScore < 1 || body.tutorScore > 5 || !Number.isInteger(levelNumber) || levelNumber < 1
@@ -74,70 +78,84 @@ export async function POST(req: NextRequest) {
     }
 
     const { courseIds } = await assignedRecordingCourses(session, cohortBatchId);
-    const enrollments = await dbManager.commerce.getEnrollmentsByStudentId(studentId);
-    const eligible = [...new Set(enrollments.filter(enrollment => enrollment.status === "ENROLLED" &&
-      enrollment.cohortBatchId === cohortBatchId && enrollment.courseId && (!courseIds || courseIds.includes(enrollment.courseId)))
-      .map(enrollment => enrollment.courseId!))];
-    const courseId = requestedCourseId || (eligible.length === 1 ? eligible[0] : undefined);
-    if (!courseId || !eligible.includes(courseId)) {
-      return NextResponse.json({ error: eligible.length > 1 && !courseId ? "Choose the student's course." : "Student is outside the assigned course and batch." },
-        { status: eligible.length > 1 && !courseId ? 400 : 403 });
-    }
-    const assessmentId = `asm_${studentId}_lvl${levelNumber}_${Date.now()}`;
-
-    const assessment: AssessmentEntity = {
-      id: assessmentId,
-      studentId,
-      courseId,
-      cohortBatchId,
-      levelNumber,
-      levelTitle,
-      attendance,
-      projectTitle,
-      projectArtifactUrl,
-      tutorScore,
-      tutorFeedback,
-      safetyPledgeVerified,
-      createdAt: new Date(),
-    };
-
-    // 1. Persist Assessment to MongoDB Atlas
-    await dbManager.commerce.upsertAssessment(assessment);
-
-    // 2. Synchronize Milestone progress with CourseProgress in DB
-    try {
-      const progress = await dbManager.commerce.getCourseProgressByStudent(studentId, courseId);
-      if (progress && attendance === "PRESENT" && tutorScore >= 3) {
-        const updatedMilestones = (progress.milestones || []).map((m) => {
-          if (m.weekNumber === levelNumber) {
-            return {
-              ...m,
-              completed: true,
-              completedAt: new Date(),
-              score: tutorScore,
-              tutorNote: tutorFeedback,
-              artifactUrl: projectArtifactUrl,
-            };
-          }
-          return m;
-        });
-
-        const completedCount = updatedMilestones.filter((m) => m.completed).length;
-        const total = updatedMilestones.length || 6;
-        const pct = Math.round((completedCount / total) * 100);
-
-        await dbManager.commerce.upsertCourseProgress({
-          ...progress,
-          currentWeek: Math.min(total, levelNumber + 1),
-          completionPercentage: pct,
-          milestones: updatedMilestones,
-          lastActiveAt: new Date(),
-          updatedAt: new Date(),
-        });
+    const driver = database("commerce");
+    const assessment = await driver.transaction(() => driver.withDatabase(async (db, transaction) => {
+      if (!transaction) throw new DashboardError(503, "Assessment transactions are unavailable.");
+      const enrollments = db.collection<EnrollmentEntity>("enrollments");
+      const eligible = await enrollments.find({
+        studentId, cohortBatchId, status: "ENROLLED",
+        courseId: courseIds ? { $in: courseIds } : { $type: "string" },
+      }, { session: transaction }).toArray();
+      const courseId = requestedCourseId || (new Set(eligible.map((row) => row.courseId)).size === 1 ? eligible[0]?.courseId : undefined);
+      if (!courseId && eligible.length > 1) throw new DashboardError(400, "Choose the student's course.");
+      const matches = eligible.filter((row) => row.courseId === courseId);
+      if (!courseId || !matches.length) throw new DashboardError(403, "Student is outside the assigned course and batch.");
+      if (matches.length !== 1) throw new DashboardError(409, "More than one active enrolment matches this assessment.");
+      const enrollment = matches[0]!;
+      // Serialize assessments for this enrolment and conflict with concurrent moves or revocations.
+      await enrollments.updateOne({ _id: enrollment._id }, { $inc: { assessmentRevision: 1 } }, { session: transaction });
+      const course = await dbManager.schools.getCourseById(courseId);
+      if (!course) throw new DashboardError(409, "The enrolled course is unavailable.");
+      const scope = { studentId, courseId, enrollmentId: enrollment.id };
+      const onlyEnrollment = await enrollments.countDocuments({ studentId, courseId }, { session: transaction }) === 1;
+      const progressRows = db.collection<Omit<CourseProgressEntity, "enrollmentId"> & {
+        enrollmentId?: string | null; _id: string | ObjectId;
+      }>("course_progress");
+      let progress = await progressRows.findOne(scope, { session: transaction });
+      if (!progress && onlyEnrollment) {
+        const legacy = await progressRows.find({ studentId, courseId, enrollmentId: null }, { session: transaction }).limit(2).toArray();
+        if (legacy.length === 1) progress = legacy[0]!;
       }
-    } catch (progressErr) {
-      console.warn("[Tutor API] Progress sync warning (non-fatal):", progressErr);
-    }
+      const plan = course.weeklyPlan || [];
+      const total = plan.length || progress?.totalWeeks || 6;
+      if (plan.length ? !plan.some((week) => week.week === levelNumber) : levelNumber > total) {
+        throw new DashboardError(422, "The level is outside this course's curriculum.");
+      }
+      const now = new Date();
+      const rows = db.collection<Omit<AssessmentEntity, "enrollmentId"> & { _id: string | ObjectId; enrollmentId?: string | null }>("assessments");
+      let previous = await rows.findOne({ ...scope, levelNumber }, { session: transaction });
+      if (!previous && onlyEnrollment) {
+        previous = await rows.findOne({ studentId, courseId, cohortBatchId, enrollmentId: null, levelNumber,
+          ...(enrollment.enrolledAt ? { createdAt: { $gte: enrollment.enrolledAt } } : {}),
+        }, { sort: { createdAt: -1, _id: -1 }, session: transaction });
+      }
+      const id = previous?.id || "asm_" + createHash("sha256").update(JSON.stringify([enrollment.id, levelNumber])).digest("hex");
+      const record: AssessmentEntity = {
+        ...scope, id, cohortBatchId, levelNumber, levelTitle, attendance, projectTitle, projectArtifactUrl,
+        tutorScore, tutorFeedback, safetyPledgeVerified, createdAt: previous?.createdAt || now,
+      };
+      await rows.updateOne({ _id: previous?._id ?? id }, { $set: record }, { upsert: true, session: transaction });
+      if (attendance === "PRESENT" && tutorScore >= 3) {
+        const learner = await db.collection<StudentEntity>("students").findOne({ id: studentId }, { session: transaction });
+        if (!learner?.parentUserId) throw new DashboardError(409, "The enrolment has no linked learner account.");
+        const curriculum = plan.length ? plan : Array.from({ length: total }, (_, index) => ({
+          week: index + 1, title: `Level ${index + 1}`, subtitle: "",
+        }));
+        const existing = new Map(progress?.milestones?.map((milestone) => [milestone.weekNumber, milestone]));
+        const milestones = curriculum.map((week) => {
+          const milestone = existing.get(week.week) || { id: `m_${week.week}`, weekNumber: week.week, title: week.title, summary: week.subtitle, completed: false };
+          return week.week === levelNumber ? {
+            ...milestone, completed: true, completedAt: milestone.completedAt || now, score: tutorScore,
+            tutorNote: tutorFeedback, artifactUrl: projectArtifactUrl,
+          } : milestone;
+        });
+        const id = `prog_${enrollment.id}`;
+        await progressRows.updateOne({ _id: progress?._id ?? id }, {
+          $set: {
+            ...scope, parentUserId: learner.parentUserId, milestones, totalWeeks: total,
+            currentWeek: Math.max(progress?.currentWeek || 1, Math.min(total, levelNumber + 1)),
+            completionPercentage: Math.round(100 * milestones.filter((week) => week.completed).length / total),
+            lastActiveAt: now, updatedAt: now,
+          },
+          $setOnInsert: {
+            id, courseTitle: course.title, trackId: course.trackId || "general", status: "ACTIVE",
+            frequencyPerWeek: 1, frequencyLabel: "1 live class per week", completedMinutes: 0,
+            totalEstimatedMinutes: total * 90, lengthLeftMinutes: total * 90, streakDays: 0, createdAt: now,
+          },
+        }, { upsert: true, session: transaction });
+      }
+      return record;
+    }));
 
     return NextResponse.json({
       success: true,
@@ -145,7 +163,9 @@ export async function POST(req: NextRequest) {
       assessment,
     });
   } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : "Internal server error";
-    return NextResponse.json({ error: message }, { status: 500 });
+    if (err instanceof SyntaxError) return NextResponse.json({ error: "Invalid assessment request." }, { status: 400 });
+    if (err instanceof DashboardError) return NextResponse.json({ error: err.message }, { status: err.status });
+    console.error("[Tutor API] Could not save assessment and progress.", err instanceof Error ? err.name : "Unknown error");
+    return NextResponse.json({ error: "Assessment could not be saved. Please retry." }, { status: 503 });
   }
 }

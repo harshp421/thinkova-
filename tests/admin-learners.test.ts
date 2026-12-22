@@ -1,6 +1,7 @@
-import { cashfreeClient } from "@backend/payments/cashfree";
+import { cashfreeClient, CashfreeRefundNotFound } from "@backend/payments/cashfree";
 import { recordCashfreeAttempt } from "@backend/payments/attempts";
-import { paymentDirectory } from "@backend/admin/payments";
+import { paymentDirectory, runScheduledPaymentReminders, syncPayments } from "@backend/admin/payments";
+import { GET as home } from "@backend/app/api/admin/home/route";
 import type { OrderEntity } from "@backend/database/types";
 import { allowsLive, allowsReplay, activeSeat } from "@backend/lib/enrolment-access";
 import { resumeDue } from "@backend/admin/learner-seats";
@@ -11,6 +12,9 @@ import { dbRouter } from "@backend/database/client";
 import { MongoDatabaseDriver } from "@backend/database/drivers/mongo-driver";
 import { createTestSession } from "./fixtures";
 import { GET, POST } from "@backend/app/api/admin/learners/route";
+import { GET as getCertification, POST as certify } from "@backend/app/api/admin/certification/route";
+import { GET as verifyCertificate } from "@backend/app/api/certification/verify/route";
+import { finalPortfolioTaskId } from "@shared/data/learning-tasks";
 import { graphMailer } from "@backend/notifications/graph-mailer";
 import { notificationDispatcher } from "@backend/notifications/dispatcher";
 import { tutorDashboardDb } from "@backend/database/tutor-dashboard";
@@ -180,6 +184,7 @@ it.skipIf(!uri)(
         const payments = await paymentDirectory("admin");
         expect(payments.collected).toBe(699900);
         expect(payments.pending).toBe(249900);
+        expect(await (await home(request())).json()).toMatchObject({ revenue: payments.collected, alerts: { ordersDue: payments.failed, refundsDue: payments.awaiting } });
         expect(payments.rows.filter((r) => r.reference === "attempt-distinct")).toHaveLength(1);
         expect(payments.rows.find((r) => r.reference === "attempt-distinct")).toMatchObject({
           studentId: "s",
@@ -209,6 +214,18 @@ it.skipIf(!uri)(
         expect((await post(reminder)).status).toBe(409);
         expect(send).toHaveBeenCalledTimes(1);
         expect(send.mock.calls[0]?.[0].to).toBe("guardian@example.test");
+        const job = "interrupted-reminder";
+        await db.collection<{ _id: string } & Record<string, unknown>>("payment_reminder_queue").insertOne({
+          _id: job, actor: "admin", status: "SENDING", leaseUntil: new Date(0), runAt: new Date(0),
+          input: { kind: "remind", items: [{ studentId: "s", id: reminder.id, preview: reminder.preview }], channels: ["Email"] },
+        });
+        await db.collection<{ _id: string }>("payment_reminder_locks").updateOne({ _id: "guardian" }, { $set: { operationId: job } });
+        await db.collection<{ _id: string } & Record<string, unknown>>("payment_reminder_deliveries").insertOne({
+          _id: JSON.stringify([job, "guardian", "Email"]), status: "sending", createdAt: new Date(0),
+        });
+        await runScheduledPaymentReminders();
+        expect(send).toHaveBeenCalledTimes(1);
+        expect(await db.collection<{ _id: string }>("payment_reminder_queue").findOne({ _id: job })).toMatchObject({ status: "NEEDS_REVIEW" });
         await charge("4", "a", "INSTALLMENT_2", 249900);
         expect((await profile()).due).toBe(0);
         expect((await post(reminder)).status).toBe(409);
@@ -273,11 +290,37 @@ it.skipIf(!uri)(
         expect((await post({ kind: "issue", id: "a" })).status).toBe(409);
         await db
           .collection("course_progress")
-          .updateOne({ enrollmentId: "c" }, { $set: { status: "COMPLETED", completionPercentage: 100 } });
-        expect((await post({ kind: "issue", id: "c" })).status).toBe(200);
+          .updateOne({ enrollmentId: "c" }, { $set: {
+            status: "COMPLETED", completionPercentage: 100, totalWeeks: 1, milestones: [{ weekNumber: 1, completed: true }],
+          } });
+        await db.collection("enrollments").updateOne({ id: "c" }, { $set: { enrolledAt: new Date(+now - 1000) } });
+        await dash.collection("class_sessions").insertOne({ id: "cert-class", courseId: "c", batchId: "one", status: "COMPLETED", endsAt: now });
+        await dash.collection("class_attendance").insertOne({ studentId: "s", classId: "cert-class", courseId: "c", batchId: "one", status: "PRESENT" });
+        const portfolio = { termId: "c", courseId: "c", batchId: "one", taskId: finalPortfolioTaskId, version: 1, taskTitle: "Final project" };
+        await db.collection("build_submissions").insertOne({ ...portfolio, studentId: "empty", status: "reviewed", review: { grade: "Pass", reviewerId: "teacher" } });
+        const detailParams = "?studentId=s&id=c";
+        expect((await getCertification(request(detailParams, undefined, parent))).status).toBe(403);
+        expect((await getCertification(request("?studentId=empty&id=c"))).status).toBe(404);
+        expect((await post({ kind: "issue", id: "c" })).status).toBe(409);
+        await db.collection("build_submissions").insertOne({ ...portfolio, studentId: "s", status: "submitted" });
+        expect((await (await getCertification(request(detailParams))).json()).status).toBe("Waiting for teacher");
+        await db.collection("build_submissions").updateOne({ termId: "c", studentId: "s" }, { $set: { status: "reviewed", review: { grade: "Pass", reviewerId: "teacher" } } });
+        expect((await (await getCertification(request(detailParams))).json()).status).toBe("Ready to issue");
+        const values = { studentId: "s", id: "c", title: "Course award", showOnProfile: false };
+        expect((await certify(request("", { ...values, action: "draft" }))).status).toBe(200);
+        expect((await (await getCertification(request(detailParams))).json()).draft.title).toBe(values.title);
+        const issued = await Promise.all([certify(request("", { ...values, action: "issue" })), post({ kind: "issue", id: "c" })]);
+        expect(issued.map(result => result.status).sort()).toEqual([200, 409]);
         expect((await post({ kind: "issue", id: "c" })).status).toBe(409);
         expect((await post({ kind: "certificate", id: "c" })).status).toBe(200);
         expect(send.mock.calls.at(-1)?.[0].pdf?.content.subarray(0, 4).toString()).toBe("%PDF");
+        const cert = await db.collection("certificates").findOne({ enrollmentId: "c", studentId: "s" });
+        expect(cert).toMatchObject({ status: "ISSUED", showOnProfile: false });
+        const verification = new NextRequest("http://localhost/api/certification/verify?id=" + cert?.id);
+        expect((await verifyCertificate(verification)).status).toBe(200);
+        expect((await certify(request("", { ...values, action: "revoke" }))).status).toBe(200);
+        expect((await verifyCertificate(verification)).status).toBe(404);
+        expect((await post({ kind: "certificate", id: "c" })).status).toBe(404);
         await db.collection("enrollments").updateOne({ id: "c" }, { $set: { accessSource: "PILOT_GRANT" } });
         expect((await profile()).warnings?.join(" ")).toContain("Pilot access");
         await db.collection("enrollments").insertMany([
@@ -341,9 +384,20 @@ it.skipIf(!uri)(
         expect((await post(approval)).status).toBe(403);
         expect(gateway).not.toHaveBeenCalled();
         const approve = () => POST(request("", approval, owner));
+        gateway.mockRejectedValueOnce(new Error("Connection lost before refund submission"));
         expect((await approve()).status).toBe(200);
         expect((await approve()).status).toBe(409);
         expect(gateway).toHaveBeenCalledTimes(1);
+        const original = gateway.mock.calls[0]![0];
+        await db.collection("refunds").updateOne({ id: original.refundId }, { $set: { initiatedAt: new Date(Date.now() - 120000) } });
+        vi.spyOn(cashfreeClient, "getRefund").mockRejectedValue(new CashfreeRefundNotFound());
+        vi.spyOn(cashfreeClient, "getPayments").mockResolvedValue([]);
+        vi.spyOn(cashfreeClient, "getOrder").mockRejectedValue(new Error("Order gateway unavailable"));
+        await syncPayments("admin");
+        expect(gateway).toHaveBeenCalledTimes(2);
+        expect(gateway.mock.calls[1]![0]).toEqual(original);
+        await syncPayments("admin");
+        expect(gateway).toHaveBeenCalledTimes(2);
         expect((await profile()).refunded).toBe(60000);
         expect((await profile()).courses.find((c) => c.id === "a")?.status).toBe("Active");
         expect(

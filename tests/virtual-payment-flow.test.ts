@@ -5,6 +5,7 @@ import {
 import { createTestSession } from "./fixtures";
 import { NextRequest } from "next/server";
 import { GET as getCourses } from "../backend/app/api/courses/route";
+import { GET as studentProgress } from "../backend/app/api/learning/progress/route";
 import { authenticateParent } from "./fixtures";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { GET as checkOrder, POST as createOrderHandler } from "../backend/app/api/cashfree/order/route";
@@ -388,7 +389,7 @@ describe("Cashfree Live Payment & Automated Email Pipeline", () => {
     expect(user?.phone).toBe("9820143210");
   });
 
-  it("2. Completes real payment via Cashfree webhook and automatically generates Enrolment Success email & WhatsApp", async () => {
+  it("confirms a mocked Cashfree payment and exposes the enrolled course to the learner", async () => {
     // A. Create the order
     const orderReq = new Request("http://localhost:3000/api/cashfree/order", {
       method: "POST",
@@ -412,6 +413,11 @@ describe("Cashfree Live Payment & Automated Email Pipeline", () => {
     expect(orderRes.status).toBe(200);
     const orderData = await orderRes.json();
     const orderId = orderData.orderId;
+    const progress = () => studentProgress(new NextRequest(
+      `https://example.test/api/learning/progress?studentId=${encodeURIComponent(orderData.studentId)}&courseId=ai-study-helper`,
+      { headers: orderReq.headers },
+    ));
+    expect(await (await progress()).json()).toMatchObject({ isEnrolled: false, progress: null });
 
     // B. Real Cashfree Webhook callback: PAYMENT_SUCCESS_WEBHOOK with valid HMAC
     const webhookPayload = {
@@ -492,6 +498,9 @@ describe("Cashfree Live Payment & Automated Email Pipeline", () => {
 
     const updatedEnrollment = await dbManager.commerce.getEnrollmentById(updatedOrder!.enrollmentId);
     expect(updatedEnrollment?.status).toBe("ENROLLED");
+    expect(await (await progress()).json()).toMatchObject({
+      isEnrolled: true, progress: { enrollmentId: orderData.enrollmentId, courseId: "ai-study-helper" },
+    });
 
     const scheduler = new CronEngine();
     scheduler.registerJob(enrollmentSuccessJob);

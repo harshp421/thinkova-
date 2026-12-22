@@ -1,7 +1,6 @@
-import { dbManager } from "@backend/database/client";
+import { studentCertificate } from "@backend/lib/student-certificate";
 import { requireStudentAccess } from "@backend/lib/student-access";
 import { NextRequest, NextResponse } from "next/server";
-import { getStudentProgressData } from "@shared/data/progress-data";
 
 function escapeXml(value: string) {
   return value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
@@ -12,14 +11,11 @@ export async function GET(req: NextRequest) {
     const studentId = req.nextUrl.searchParams.get("studentId") || "";
     const denied = await requireStudentAccess(req, studentId);
     if (denied) return denied;
-    const courseId = req.nextUrl.searchParams.get("courseId") || "ai-for-young-creators";
-    const studentName = (await dbManager.commerce.getStudentById(studentId))!.fullName;
-
-    const data = getStudentProgressData(studentId, courseId, studentName);
+    const courseId = req.nextUrl.searchParams.get("courseId") || undefined;
+    const data = await studentCertificate(studentId, courseId);
+    if (!data?.certificate.isUnlocked) return NextResponse.json({ error: "Issued certificate unavailable." }, { status: 404 });
     const cert = data.certificate;
-    const certCode = cert.certificateCode || `THINKOVA-CERT-2026-${studentId.toUpperCase()}`;
-    const dateStr = cert.issuedAt || "21 Nov 2026";
-    const tutorStr = cert.tutorName || "";
+    const { studentName, certificateCode: certCode = "", issuedAt: dateStr = "" } = cert;
 
     const svgContent = `<?xml version="1.0" encoding="UTF-8"?>
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 850" width="1200" height="850">
@@ -70,28 +66,28 @@ export async function GET(req: NextRequest) {
 
   <!-- Course Completion Prose -->
   <text x="600" y="440" font-family="system-ui, -apple-system, sans-serif" font-size="16" fill="#15171C" text-anchor="middle">has successfully completed the comprehensive hands-on curriculum in</text>
-  <text x="600" y="480" font-family="system-ui, -apple-system, sans-serif" font-size="26" font-weight="bold" fill="#0B0C0F" text-anchor="middle">${data.courseTitle}</text>
-  <text x="600" y="515" font-family="system-ui, -apple-system, sans-serif" font-size="14" fill="#5A5F6B" text-anchor="middle">Verified Level 1 to Level 8 · Practical Agents, Prompt Engineering &amp; Autonomous System Safety</text>
+  <text x="600" y="480" font-family="system-ui, -apple-system, sans-serif" font-size="26" font-weight="bold" fill="#0B0C0F" text-anchor="middle">${escapeXml(data.courseTitle)}</text>
+  <text x="600" y="515" font-family="system-ui, -apple-system, sans-serif" font-size="14" fill="#5A5F6B" text-anchor="middle">Course completion verified by Thinkova</text>
 
   <!-- Achievement Metric Badges -->
   <g transform="translate(600, 570)">
     <rect x="-240" y="-18" width="150" height="36" rx="18" fill="#E3F5E8" stroke="#1F9D55" stroke-width="1" />
-    <text x="-165" y="5" font-family="system-ui, sans-serif" font-size="12" font-weight="bold" fill="#1F9D55" text-anchor="middle">Grade: Distinction</text>
+    <text x="-165" y="5" font-family="system-ui, sans-serif" font-size="12" font-weight="bold" fill="#1F9D55" text-anchor="middle">Course completed</text>
 
     <rect x="-70" y="-18" width="140" height="36" rx="18" fill="#FFF1EC" stroke="#FF6B2C" stroke-width="1" />
-    <text x="0" y="5" font-family="system-ui, sans-serif" font-size="12" font-weight="bold" fill="#FF6B2C" text-anchor="middle">5 of 8 Verified</text>
+    <text x="0" y="5" font-family="system-ui, sans-serif" font-size="12" font-weight="bold" fill="#FF6B2C" text-anchor="middle">${cert.levelsCompleted} of ${cert.totalLevels} levels</text>
 
     <rect x="90" y="-18" width="150" height="36" rx="18" fill="#FAF9F5" stroke="#D5D0C5" stroke-width="1" />
-    <text x="165" y="5" font-family="system-ui, sans-serif" font-size="12" font-weight="bold" fill="#5A5F6B" text-anchor="middle">School Lab Demo</text>
+    <text x="165" y="5" font-family="system-ui, sans-serif" font-size="12" font-weight="bold" fill="#5A5F6B" text-anchor="middle">Thinkova Learning</text>
   </g>
 
   <!-- Signatures & Verification Seal -->
   <!-- Tutor Signature -->
   <g transform="translate(260, 690)">
     <line x1="0" y1="0" x2="200" y2="0" stroke="#0B0C0F" stroke-width="1.5" />
-    <text x="100" y="-10" font-family="'Brush Script MT', cursive, Georgia, serif" font-size="24" fill="#FF6B2C" text-anchor="middle">${escapeXml(String(tutorStr))}</text>
-    <text x="100" y="20" font-family="system-ui, sans-serif" font-size="13" font-weight="bold" fill="#0B0C0F" text-anchor="middle">${escapeXml(String(tutorStr))}</text>
-    <text x="100" y="38" font-family="system-ui, sans-serif" font-size="11" fill="#5A5F6B" text-anchor="middle">Lead AI Tutor, ThinkOva Labs</text>
+    <text x="100" y="-10" font-family="'Brush Script MT', cursive, Georgia, serif" font-size="24" fill="#FF6B2C" text-anchor="middle">Thinkova</text>
+    <text x="100" y="20" font-family="system-ui, sans-serif" font-size="13" font-weight="bold" fill="#0B0C0F" text-anchor="middle">Thinkova</text>
+    <text x="100" y="38" font-family="system-ui, sans-serif" font-size="11" fill="#5A5F6B" text-anchor="middle">Thinkova Learning Labs</text>
   </g>
 
   <!-- Center Official Seal -->
@@ -100,7 +96,7 @@ export async function GET(req: NextRequest) {
     <circle cx="0" cy="0" r="38" fill="none" stroke="#FF6B2C" stroke-width="1" stroke-dasharray="3 3" />
     <text x="0" y="-4" font-family="system-ui, sans-serif" font-size="10" font-weight="bold" fill="#FF6B2C" text-anchor="middle">OFFICIAL</text>
     <text x="0" y="10" font-family="system-ui, sans-serif" font-size="9" font-weight="bold" fill="#0B0C0F" text-anchor="middle">VERIFIED</text>
-    <text x="0" y="24" font-family="system-ui, sans-serif" font-size="8" fill="#5A5F6B" text-anchor="middle">2026</text>
+    <text x="0" y="24" font-family="system-ui, sans-serif" font-size="8" fill="#5A5F6B" text-anchor="middle">THINKOVA</text>
   </g>
 
   <!-- Issue Date & Verification Code -->
@@ -112,10 +108,10 @@ export async function GET(req: NextRequest) {
   </g>
 
   <!-- Footer security line -->
-  <text x="600" y="780" font-family="system-ui, sans-serif" font-size="10" fill="#A7ACB8" text-anchor="middle">Verify credential authenticity online at thinkova.ai/verify?code=${escapeXml(String(certCode))}</text>
+  <text x="600" y="780" font-family="system-ui, sans-serif" font-size="10" fill="#A7ACB8" text-anchor="middle">Credential ID ${escapeXml(certCode)}</text>
 </svg>`;
 
-    const fileName = `ThinkOva-Certificate-${studentName.replace(/\s+/g, "-")}.svg`;
+    const fileName = "ThinkOva-Certificate.svg";
 
     return new NextResponse(svgContent, {
       status: 200,

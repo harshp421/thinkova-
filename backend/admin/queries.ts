@@ -25,7 +25,7 @@ const resources = {
   students: ["commerce", "students", "id fullName currentGrade schoolUid section"],
   enrollments: ["commerce", "enrollments", "id cohortBatchId courseId studentId status enrolledAt paymentPlan installmentBalanceInPaise installment2Paid"],
   progress: ["commerce", "course_progress", "id studentId courseId enrollmentId currentWeek totalWeeks completedMinutes completionPercentage lastActiveAt status"],
-  assessments: ["commerce", "assessments", "id courseId cohortBatchId studentId levelNumber attendance tutorScore tutorFeedback createdAt"],
+  assessments: ["commerce", "assessments", "id courseId cohortBatchId enrollmentId studentId levelNumber attendance tutorScore tutorFeedback createdAt"],
   orders: ["commerce", "orders", "id enrollmentId orderType amountInPaise status createdAt expiresAt"],
   payments: ["commerce", "payments", "id orderId gateway gatewayPaymentId amountInPaise paidAt status"],
   refunds: ["commerce", "refunds", "id paymentId enrollmentId gatewayRefundId amountInPaise reason status initiatedAt completedAt"],

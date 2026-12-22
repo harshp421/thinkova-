@@ -35,11 +35,14 @@ async function handlePlayback(req: NextRequest, { params }: { params: Promise<{ 
     !upload ||
     upload.id !== uploadId ||
     upload.unpublishedAt ||
-    upload.status !== "READY" ||
+    (upload.status !== "READY" && !(session.role === "SUPER_ADMIN" && upload.approvalRequired &&
+      ["PENDING_REVIEW", "REJECTED"].includes(upload.status) && upload.etag && upload.blobUrl)) ||
     upload.storage === "local_disk"
   ) {
     return noStoreJson({ error: "Video unavailable" }, 404);
   }
+  const blobMatch = /^(?:[-a-z0-9_]+\/week-\d+\/)?([a-f0-9-]{36})\.(mp4|mov|webm|m4v)$/.exec(upload.blobName);
+  if (blobMatch?.[1] !== uploadId) return noStoreJson({ error: "Video unavailable" }, 404);
 
   let allowed = session.role === "SUPER_ADMIN";
   if (session.role === "TUTOR" && Boolean(session.userId)) {

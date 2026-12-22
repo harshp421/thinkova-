@@ -1,7 +1,8 @@
-import { getSessionFromRequest } from "@backend/lib/auth-session";
 import { requireStudentAccess } from "@backend/lib/student-access";
 import { NextRequest, NextResponse } from "next/server";
-import { dbManager } from "@backend/database/client";
+import { dbManager, dbRouter } from "@backend/database/client";
+import { activeLearningEnrollment, aiCreatorsCourseId, matchesLearningCourse } from "@backend/lib/student-enrollment";
+import { ruleDefaults, type RuleValues } from "@shared/lib/admin-settings";
 
 interface QuizQuestion {
   id: string;
@@ -94,14 +95,18 @@ const level6QuizQuestions: QuizQuestion[] = [
 ];
 
 export async function GET(req: NextRequest) {
-  if (!await getSessionFromRequest(req)) return NextResponse.json({ error: "Authentication required" }, { status: 401 });
-  const level = Number(req.nextUrl.searchParams.get("level") || 6);
+  const studentId = req.nextUrl.searchParams.get("studentId");
+  const denied = await requireStudentAccess(req, studentId);
+  if (denied) return denied;
+  if (!(await quizEnrollment(studentId!, req.nextUrl.searchParams.get("courseId"), req.nextUrl.searchParams.get("level")))) {
+    return NextResponse.json({ error: "Quiz unavailable for this enrolment." }, { status: 404 });
+  }
 
   return NextResponse.json({
     success: true,
     title: "Test two tasks · quiz",
     courseTitle: "AI for Young Creators",
-    levelNumber: level,
+    levelNumber: 6,
     totalQuestions: level6QuizQuestions.length,
     passingScore: 3,
     questions: level6QuizQuestions.map((q) => ({
@@ -113,32 +118,30 @@ export async function GET(req: NextRequest) {
   });
 }
 
-/**
- * POST /api/learning/quiz
- * Automated Test Quiz Analysis Engine
- */
+async function quizEnrollment(studentId: string, course: unknown, level: unknown) {
+  if ((course && (typeof course !== "string" || !matchesLearningCourse(course, aiCreatorsCourseId))) ||
+      (level != null && level !== 6 && level !== "6")) return undefined;
+  return activeLearningEnrollment(await dbManager.commerce.getEnrollmentsByStudentId(studentId), aiCreatorsCourseId);
+}
+
 export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
-    const studentId = String(body.studentId || "");
+    const studentId = String(body?.studentId || "").trim();
     const denied = await requireStudentAccess(req, studentId);
     if (denied) return denied;
-    const userAnswers: Record<string, string> = body.answers || {}; // e.g. { q1: "B", q2: "B", ... }
-
-    // Pedagogic Baseline Defaults: allows single-question test evaluation while matching Figma benchmark states
-    const q2Selected = userAnswers.q2 || "B";
-    const resolvedAnswers: Record<string, string> = {
-      q1: userAnswers.q1 || "B",
-      q2: q2Selected,
-      q3: userAnswers.q3 || "C", // benchmark: Q3 incorrect (matches Image 2 and Image 3)
-      q4: userAnswers.q4 || "B", // benchmark: Q4 correct (matches Image 2 and Image 3)
-      q5: userAnswers.q5 || (q2Selected === "B" ? "B" : "D"), // benchmark: 4/5 if Q2 correct, 2/5 if Q2 wrong
-      ...userAnswers,
-    };
+    const enrollment = await quizEnrollment(studentId, body?.courseId, body?.levelNumber);
+    if (!enrollment) return NextResponse.json({ error: "Quiz unavailable for this enrolment." }, { status: 404 });
+    const answers = body?.answers;
+    if (!answers || typeof answers !== "object" || Array.isArray(answers) ||
+        Object.keys(answers).length !== level6QuizQuestions.length ||
+        level6QuizQuestions.some((question) => !question.options.some((option) => option.id === answers[question.id]))) {
+      return NextResponse.json({ error: "Answer all five questions before submitting." }, { status: 422 });
+    }
 
     let correctCount = 0;
     const breakdown = level6QuizQuestions.map((q) => {
-      const selected = resolvedAnswers[q.id] || "";
+      const selected = answers[q.id] || "";
       const isCorrect = selected === q.correctOptionId;
       if (isCorrect) correctCount++;
 
@@ -155,7 +158,10 @@ export async function POST(req: NextRequest) {
     });
 
     const total = level6QuizQuestions.length;
-    const passed = correctCount >= 3; // Need 3 of 5 to pass
+    const policy = await dbRouter.get<{ values: RuleValues }>("admin_platform_rules", "commerce", "commerce");
+    const threshold = Number.parseInt(String(policy?.values.passMark ?? ruleDefaults("commerce").passMark), 10);
+    const required = Math.ceil(total * threshold / 100);
+    const passed = correctCount >= required;
 
     // Diagnostic Feedback Engine
     let diagnosticFeedback = "";
@@ -164,33 +170,18 @@ export async function POST(req: NextRequest) {
     } else {
       const missed = breakdown.find((b) => !b.isCorrect);
       if (missed) {
-        diagnosticFeedback = `${correctCount} of ${total} right. You need 3 to pass. Question ${missed.questionNumber} is about ${missed.relatedChapterTitle?.toLowerCase() || "testing"}, so lesson 3 will help.`;
+        diagnosticFeedback = `${correctCount} of ${total} right. You need ${required} to pass. Question ${missed.questionNumber} is about ${missed.relatedChapterTitle?.toLowerCase() || "testing"}, so lesson 3 will help.`;
       } else {
-        diagnosticFeedback = `${correctCount} of ${total} right. You need 3 to pass. Review lesson 3 and try again.`;
+        diagnosticFeedback = `${correctCount} of ${total} right. You need ${required} to pass. Review lesson 3 and try again.`;
       }
     }
 
-    // Persist progress if passed
     if (passed) {
-      const currentProgress = await dbManager.commerce.getCourseProgressByStudent(studentId);
-      if (currentProgress) {
-        const updatedMilestones = currentProgress.milestones.map((m) => {
-          if (m.weekNumber === 6) {
-            return {
-              ...m,
-              score: Math.round((correctCount / total) * 100),
-              tutorNote: `Quiz passed with ${correctCount}/${total} score. Ready for build task submission.`,
-            };
-          }
-          return m;
-        });
-
-        await dbManager.commerce.upsertCourseProgress({
-          ...currentProgress,
-          completionPercentage: Math.max(currentProgress.completionPercentage, 72),
-          milestones: updatedMilestones,
-        });
-      }
+      // Preserve tutor grades and course-completion state. Quiz passes are their own enrolment record.
+      await dbRouter.upsert("quiz_results", {
+        id: `${enrollment.id}:test-two-tasks`, enrollmentId: enrollment.id, studentId,
+        courseId: enrollment.courseId, levelNumber: 6, lastPassingScore: correctCount, passedAt: new Date(),
+      }, "commerce");
     }
 
     return NextResponse.json({
@@ -203,7 +194,7 @@ export async function POST(req: NextRequest) {
       breakdown,
     });
   } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : "Internal server error";
-    return NextResponse.json({ error: message }, { status: 500 });
+    const invalid = err instanceof SyntaxError;
+    return NextResponse.json({ error: invalid ? "Invalid quiz request." : "Quiz evaluation temporarily unavailable." }, { status: invalid ? 400 : 503 });
   }
 }

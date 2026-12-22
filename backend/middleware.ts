@@ -40,6 +40,11 @@ export async function proxy(req: NextRequest) {
     return applyVideoCors(createRateLimitExceededResponse(rateLimitResult, registration), cors.origin);
   }
 
+  // These handlers verify the current session themselves and return only session information.
+  if (req.method === "GET" && (pathname === "/api/auth/page-access" || pathname === "/api/auth/me")) {
+    return applyVideoCors(NextResponse.next(), cors.origin);
+  }
+
   // =========================================================================
   // 2. EXTRACT & VERIFY SESSION TOKEN
   // =========================================================================

@@ -5,10 +5,11 @@ import { reviewRefund, reviewInput, owner } from "./learner-refunds";
 import { act } from "./learner-actions";
 import { claimPaymentReminder } from "./payment-reminders";
 import { notificationDispatcher } from "@backend/notifications/dispatcher";
-import { cashfreeClient } from "@backend/payments/cashfree";
+import { cashfreeClient, CashfreeRefundNotFound } from "@backend/payments/cashfree";
+import { applyCashfreeRefund, submitCashfreeRefund } from "@backend/payments/refund-dispatch";
 import { reconcileCashfreeOrder } from "@backend/payments/confirmation";
 import { failedAttemptStatuses, recordCashfreeAttempt } from "@backend/payments/attempts";
-import { dbManager, dbRouter } from "@backend/database/client";
+import type { RefundEntity } from "@backend/database/types";
 import { indiaDay, type Course } from "@shared/lib/admin-learners";
 import {
   paidPayment,
@@ -55,7 +56,7 @@ const stamp = (value: unknown) => {
   return Number.isFinite(n) ? n : 0;
 };
 
-export async function paymentDirectory(actor: string): Promise<PaymentDirectory> {
+export async function paymentDirectory(actor: string, summaryOnly = false): Promise<PaymentDirectory> {
   return database("commerce").withDatabase((db) =>
     database("schools").withDatabase(async (schools) => {
       const [
@@ -96,7 +97,7 @@ export async function paymentDirectory(actor: string): Promise<PaymentDirectory>
         db.collection("orders").find({}).sort({ createdAt: -1 }).toArray(),
         db.collection("payments").find({}).sort({ paidAt: 1 }).toArray(),
         db.collection("refunds").find({}).toArray(),
-        db
+        summaryOnly ? [] : db
           .collection("learner_messages")
           .find({ kind: "reminder", status: "sent" })
           .sort({ sentAt: -1 })
@@ -273,7 +274,8 @@ export async function paymentDirectory(actor: string): Promise<PaymentDirectory>
           reason: r.reason,
           decision:
             r.status === "PENDING_APPROVAL" ? "Requests" : r.status === "REJECTED" ? "Rejected" : "Approved",
-          status: execution?.status || r.status,
+          status: (execution || r).submissionReviewRequired && ["PROCESSING", "INITIATED"].includes((execution || r).status)
+            ? "Manual review required" : execution?.status || r.status,
           actor: r.actor || r.initiatedBy,
           reviewedBy: r.reviewedBy || r.approvedBy,
           note: r.decisionNote,
@@ -284,23 +286,23 @@ export async function paymentDirectory(actor: string): Promise<PaymentDirectory>
       for (const r of refunds.filter((r) => !requests.some((q) => q.refundId === r.id))) addRefund(r);
       const month = indiaDay().slice(0, 7);
       const pending = rows.filter(pendingPayment);
+      const now = Date.now();
+      const paid = rows.filter(paidPayment);
+      const paidIds = new Set(paid.map((row) => row.id));
       const completedRefunds = refunds.filter(
         (r) =>
           r.status === "COMPLETED" &&
+          paidIds.has(r.paymentId) &&
           stamp(r.completedAt || r.initiatedAt) > 0 &&
+          stamp(r.completedAt || r.initiatedAt) <= now &&
           indiaDay(new Date(r.completedAt || r.initiatedAt)).startsWith(month) &&
-          refundRows.some(
-            (q) => q.id === r.id || requests.some((req) => req.id === q.id && req.refundId === r.id),
-          ),
+          ordersBy.get(paymentBy.get(r.paymentId)?.orderId)?.enrollmentId === r.enrollmentId,
       );
       return {
         rows: rows.sort((a, b) => stamp(b.date) - stamp(a.date) || a.key.localeCompare(b.key)),
         refunds: refundRows,
-        collected: rows
-          .filter(
-            (r) =>
-              paidPayment(r) && r.date && stamp(r.date) > 0 && indiaDay(new Date(r.date)).startsWith(month),
-          )
+        collected: paid
+          .filter((r) => r.date && stamp(r.date) > 0 && stamp(r.date) <= now && indiaDay(new Date(r.date)).startsWith(month))
           .reduce((sum, r) => sum + r.amount, 0),
         refunded: completedRefunds.reduce((sum, r) => sum + r.amountInPaise, 0),
         pending: pending.reduce((sum, r) => sum + r.amount, 0),
@@ -334,8 +336,11 @@ export async function syncPayments(actor: string) {
         .toArray(),
     ]);
     const orders = [...openOrders, ...paidOrders];
-    const refunds = await db
-      .collection("refunds")
+    const refundRecords = db.collection<Omit<RefundEntity, "gatewayRefundId"> & {
+      gatewayRefundId?: string | null; gatewayCheckedAt?: Date | null;
+      submissionAttempts?: number; submissionReviewRequired?: boolean;
+    }>("refunds");
+    const refunds = await refundRecords
       .find({ status: { $in: ["INITIATED", "PROCESSING"] } })
       .sort({ gatewayCheckedAt: 1, initiatedAt: -1 })
       .limit(12)
@@ -365,27 +370,34 @@ export async function syncPayments(actor: string) {
             .collection("orders")
             .findOne({ id: payment.orderId, enrollmentId: refund.enrollmentId, status: "PAID" }));
         if (!order) throw Error("Order unavailable");
-        const result = await cashfreeClient.getRefund(order.id, refund.id);
-        if (
-          result.orderId !== order.id ||
-          result.refundId !== refund.id ||
-          result.refundCurrency !== "INR" ||
-          Math.round(result.refundAmount * 100) !== refund.amountInPaise
-        )
-          throw Error("Refund mismatch");
-        const status =
-          result.refundStatus === "SUCCESS"
-            ? "COMPLETED"
-            : ["FAILED", "CANCELLED"].includes(result.refundStatus)
-              ? "FAILED"
-              : "INITIATED";
-        await dbRouter.commerceTransaction(() =>
-          dbManager.commerce.applyRefundLifecycleStatus({
-            refundId: refund.id,
-            status,
-            gatewayRefundId: result.cfRefundId,
-          }),
-        );
+        try {
+          const result = await cashfreeClient.getRefund(order.id, refund.id);
+          await applyCashfreeRefund(refund, order.id, result);
+          if (refund.submissionReviewRequired) await refundRecords.updateOne({ id: refund.id }, { $unset: { submissionReviewRequired: "" } });
+        } catch (error) {
+          if (!(error instanceof CashfreeRefundNotFound) || refund.gatewayRefundId ||
+              refund.status !== "PROCESSING" || Date.now() - +refund.initiatedAt < 60000) throw error;
+          const approved = refund.requestId && await db.collection("learner_refund_requests").findOne({
+            id: refund.requestId, refundId: refund.id, status: "APPROVED", orderId: order.id,
+            paymentId: refund.paymentId, enrollmentId: refund.enrollmentId,
+            $or: [{ approvedAmount: refund.amountInPaise }, { approvedAmount: { $exists: false }, amount: refund.amountInPaise }],
+          });
+          const direct = !refund.requestId && await db.collection<{ refundNote: string; refundSpeed: "STANDARD" | "INSTANT" }>("refund_submissions").findOne({
+            id: refund.id, orderId: order.id, paymentId: refund.paymentId, enrollmentId: refund.enrollmentId,
+            amountInPaise: refund.amountInPaise, approvedBy: { $type: "string", $ne: "" },
+          });
+          if ((!approved && !direct) || (refund.submissionAttempts || 0) >= 3) {
+            await refundRecords.updateOne({ id: refund.id, status: "PROCESSING" }, { $set: { submissionReviewRequired: true } });
+            throw error;
+          }
+          const claim = await refundRecords.updateOne({
+            id: refund.id, status: "PROCESSING", gatewayRefundId: null,
+            submissionAttempts: refund.submissionAttempts ?? { $exists: false },
+            $or: [{ gatewayCheckedAt: null }, { gatewayCheckedAt: { $lte: new Date(Date.now() - 60000) } }],
+          }, { $inc: { submissionAttempts: 1 }, $set: { gatewayCheckedAt: new Date() } });
+          if (!claim.modifiedCount) throw error;
+          await submitCashfreeRefund(refund, order.id, direct || undefined);
+        }
         checked++;
       } catch {
         failed++;
@@ -398,7 +410,11 @@ export async function syncPayments(actor: string) {
 }
 
 type Reminder = z.infer<typeof reminderInput>;
-async function sendReminders(actor: string, input: Reminder) {
+const reminderLeaseMs = 10 * 60 * 1000;
+type ScheduleClaim = { id: string; token: string };
+type ScheduledDelivery = { _id: string; status: "sending" | "sent" | "failed" | "uncertain"; createdAt: Date; sentAt?: Date };
+
+async function sendReminders(actor: string, input: Reminder, job?: ScheduleClaim) {
   return database("commerce").withDatabase((db) =>
     database("schools").withDatabase(async (schools) => {
       const grouped = new Map<
@@ -416,7 +432,8 @@ async function sendReminders(actor: string, input: Reminder) {
         grouped.set(parent.id, group);
       }
       let sent = 0,
-        skipped = 0;
+        skipped = 0,
+        uncertain = 0;
       for (const [parentId, { parent, items }] of grouped) {
         const available = input.channels.filter((ch) => channels(parent).includes(ch));
         if (!available.length) {
@@ -424,8 +441,9 @@ async function sendReminders(actor: string, input: Reminder) {
           continue;
         }
         try {
-          await claimPaymentReminder(db, parentId);
-        } catch {
+          await claimPaymentReminder(db, parentId, job?.id);
+        } catch (error) {
+          if (!(error instanceof DashboardError) || error.status !== 409) throw error;
           skipped++;
           continue;
         }
@@ -434,67 +452,90 @@ async function sendReminders(actor: string, input: Reminder) {
         const text = items.map((i) => i.preview).join("\n\n");
         let delivered = false;
         for (const channel of new Set(available)) {
-          let ok = false;
-          try {
-            if (channel === "Email") {
-              const result = await notificationDispatcher.sendEmail({
-                to: parent.email,
-                subject,
-                text,
-                html:
-                  "<p>" +
-                  text
-                    .replaceAll("&", "&amp;")
-                    .replaceAll("<", "&lt;")
-                    .replaceAll(">", "&gt;")
-                    .replaceAll("\n", "<br>") +
-                  "</p>",
-              });
-              ok = result.status === "SENT" && result.metadata?.deliveredLive === true;
-            } else if (channel === "WhatsApp") {
-              const result = await notificationDispatcher.sendWhatsApp({
-                to: parent.phone,
-                templateName: "learner_update",
-                fallbackText: text,
-              });
-              ok = result.status === "SENT" && result.metadata?.deliveredLive === true;
-            } else {
-              const result = await fetch(process.env.LEARNER_SMS_URL!, {
-                method: "POST",
-                redirect: "error",
-                signal: AbortSignal.timeout(10000),
-                headers: {
-                  "Content-Type": "application/json",
-                  Authorization: "Bearer " + process.env.LEARNER_SMS_TOKEN,
-                },
-                body: JSON.stringify({ to: parent.phone, text }),
-              });
-              ok = result.ok && (await result.json()).accepted === true;
+          const deliveryId = job ? JSON.stringify([job.id, parentId, channel]) : undefined;
+          const deliveryRows = db.collection<ScheduledDelivery>("payment_reminder_deliveries");
+          let record: ScheduledDelivery | null = null;
+          if (job && deliveryId) {
+            const now = new Date();
+            const fence = await db.collection<{ _id: string } & Document>("payment_reminder_queue").updateOne({
+              _id: job.id, status: "SENDING", leaseToken: job.token, leaseUntil: { $gt: now },
+            }, { $set: { leaseUntil: new Date(+now + reminderLeaseMs) } });
+            if (!fence.matchedCount) throw Error("Scheduled reminder lease expired.");
+            record = await deliveryRows.findOne({ _id: deliveryId });
+            if (record?.status === "sending") {
+              await deliveryRows.updateOne({ _id: deliveryId, status: "sending" }, { $set: { status: "uncertain" } });
+              record.status = "uncertain";
             }
-          } catch {}
-          await db
-            .collection("learner_messages")
-            .insertMany(
-              items.map((i) => ({
-                actor,
-                student: i.studentId,
-                id: i.id,
-                kind: "reminder",
-                channel,
-                status: ok ? "sent" : "failed",
-                createdAt: new Date(),
-                ...(ok ? { sentAt: new Date() } : {}),
-              })),
-            );
+            if (!record) await deliveryRows.insertOne({ _id: deliveryId, status: "sending", createdAt: now });
+          }
+          let ok = record?.status === "sent";
+          let deliveryStatus: "sent" | "failed" | "uncertain" = record?.status === "uncertain" ? "uncertain" : ok ? "sent" : "failed";
+          let sentAt = record?.sentAt;
+          if (!record) {
+            try {
+              if (channel === "Email") {
+                const result = await notificationDispatcher.sendEmail({
+                  to: parent.email,
+                  subject,
+                  text,
+                  html:
+                    "<p>" +
+                    text
+                      .replaceAll("&", "&amp;")
+                      .replaceAll("<", "&lt;")
+                      .replaceAll(">", "&gt;")
+                      .replaceAll("\n", "<br>") +
+                    "</p>",
+                });
+                ok = result.status === "SENT" && result.metadata?.deliveredLive === true;
+              } else if (channel === "WhatsApp") {
+                const result = await notificationDispatcher.sendWhatsApp({
+                  to: parent.phone,
+                  templateName: "learner_update",
+                  fallbackText: text,
+                });
+                ok = result.status === "SENT" && result.metadata?.deliveredLive === true;
+              } else {
+                const result = await fetch(process.env.LEARNER_SMS_URL!, {
+                  method: "POST",
+                  redirect: "error",
+                  signal: AbortSignal.timeout(10000),
+                  headers: {
+                    "Content-Type": "application/json",
+                    Authorization: "Bearer " + process.env.LEARNER_SMS_TOKEN,
+                  },
+                  body: JSON.stringify({ to: parent.phone, text }),
+                });
+                ok = result.ok && (await result.json()).accepted === true;
+              }
+              deliveryStatus = ok ? "sent" : "failed";
+            } catch { deliveryStatus = "uncertain"; }
+            sentAt = ok ? new Date() : undefined;
+            if (deliveryId) await deliveryRows.updateOne({ _id: deliveryId, status: "sending" }, {
+              $set: { status: deliveryStatus, ...(sentAt ? { sentAt } : {}) },
+            });
+          }
+          if (deliveryStatus === "uncertain") uncertain++;
+          const messages = items.map((i) => ({
+            actor, student: i.studentId, id: i.id, kind: "reminder", channel,
+            status: deliveryStatus, createdAt: record?.createdAt || new Date(), ...(sentAt ? { sentAt } : {}),
+          }));
+          const log = db.collection("learner_messages");
+          if (deliveryId) await log.bulkWrite(messages.map((message) => ({ updateOne: {
+            filter: { deliveryId, student: message.student, id: message.id },
+            update: { $setOnInsert: { ...message, deliveryId } }, upsert: true,
+          } })));
+          else await log.insertMany(messages);
           delivered ||= ok;
         }
         if (delivered) sent++;
         else skipped++;
       }
       return {
-        message: sent + " parents notified; " + skipped + " skipped or delivery not confirmed.",
+        message: `${sent} parents notified. ${skipped} skipped or delivery unconfirmed.${uncertain ? ` ${uncertain} deliveries need review.` : ""}`,
         sent,
         skipped,
+        uncertain,
       };
     }),
   );
@@ -645,26 +686,42 @@ export async function paymentAction(actor: string, body: unknown) {
 
 export async function runScheduledPaymentReminders() {
   return database("commerce").withDatabase(async (db) => {
-    const rows = await db
-      .collection("payment_reminder_queue")
-      .find({ status: "SCHEDULED", runAt: { $lte: new Date() } })
+    const queue = db.collection<{ _id: string } & Document>("payment_reminder_queue");
+    const now = new Date();
+    // Jobs claimed before delivery tracking was introduced have no safe replay boundary.
+    await queue.updateMany({ status: "SENDING", leaseUntil: null }, {
+      $set: { status: "NEEDS_REVIEW", finishedAt: now, failureReason: "Delivery was interrupted before tracking was available." },
+    });
+    const due = { $or: [
+      { status: "SCHEDULED", runAt: { $lte: now } },
+      { status: "SENDING", leaseUntil: { $lte: now } },
+    ] };
+    const rows = await queue.find(due)
       .sort({ runAt: 1 })
       .limit(10)
       .toArray();
     for (const row of rows) {
-      const claim = await db
-        .collection("payment_reminder_queue")
-        .updateOne({ _id: row._id, status: "SCHEDULED" }, { $set: { status: "SENDING" } });
-      if (!claim.modifiedCount) continue;
+      const token = crypto.randomUUID();
+      const claim = await queue.findOneAndUpdate({ _id: row._id, ...due }, {
+        $set: { status: "SENDING", leaseToken: token, leaseUntil: new Date(Date.now() + reminderLeaseMs) },
+        $inc: { attempts: 1 },
+      }, { returnDocument: "after" });
+      if (!claim) continue;
+      const current = { _id: row._id, status: "SENDING", leaseToken: token };
+      const clear = { leaseToken: "", leaseUntil: "" } as const;
       try {
-        const result = await sendReminders(row.actor, reminderInput.parse(row.input));
-        await db
-          .collection("payment_reminder_queue")
-          .updateOne({ _id: row._id }, { $set: { status: "DONE", result, finishedAt: new Date() } });
-      } catch {
-        await db
-          .collection("payment_reminder_queue")
-          .updateOne({ _id: row._id }, { $set: { status: "FAILED", finishedAt: new Date() } });
+        const result = await sendReminders(claim.actor, reminderInput.parse(claim.input), { id: row._id, token });
+        await queue.updateOne(current, {
+          $set: { status: result.uncertain ? "NEEDS_REVIEW" : "DONE", result, finishedAt: new Date() }, $unset: clear,
+        });
+      } catch (error) {
+        const invalid = error instanceof z.ZodError || (error instanceof DashboardError && error.status < 500);
+        await queue.updateOne(current, {
+          $set: invalid || claim.attempts >= 3
+            ? { status: "NEEDS_REVIEW", finishedAt: new Date(), failureReason: invalid ? "Payment or contact information changed." : "Reminder recovery attempts exhausted." }
+            : { status: "SCHEDULED", runAt: new Date(Date.now() + 5 * 60000) },
+          $unset: clear,
+        });
       }
     }
     return rows.length;

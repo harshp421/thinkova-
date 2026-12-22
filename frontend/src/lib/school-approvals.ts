@@ -27,6 +27,7 @@ export type Entry = Callback | School;
 async function request(path: string, method = "GET", body?: object) {
   const response = await fetch("/api/admin/" + path, {
     method, cache: "no-store", credentials: "same-origin",
+    ...(method === "GET" ? { signal: AbortSignal.timeout(15000) } : {}),
     ...(body && { headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }),
   });
   const data = await response.json().catch(() => null);

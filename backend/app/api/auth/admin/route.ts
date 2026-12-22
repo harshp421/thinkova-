@@ -37,6 +37,7 @@ async function activate(pending: Pending) {
     if (
       !user ||
       user.role !== "SUPER_ADMIN" ||
+      (user as { adminDisabled?: boolean }).adminDisabled ||
       user.email !== pending.email ||
       !user.passwordHash ||
       digest(user.passwordHash) !== pending.credential

@@ -7,13 +7,14 @@ import { QuizBreakdownItem, QuizQuestionItem } from "@shared/components/learning
 
 export interface QuizSectionProps {
   studentId: string;
+  courseId: string;
   onCloseQuiz: () => void;
   onNextLesson: () => void;
   onReviewLesson: () => void;
   onQuizPassed?: (score: number) => void;
 }
 
-export const QUIZ_QUESTIONS: QuizQuestionItem[] = [
+const QUIZ_QUESTIONS: Omit<QuizQuestionItem, "correct">[] = [
   {
     id: "q1",
     num: 1,
@@ -24,7 +25,6 @@ export const QUIZ_QUESTIONS: QuizQuestionItem[] = [
       { id: "C", text: "To format user messages into binary code" },
       { id: "D", text: "To play background audio during chat" },
     ],
-    correct: "B",
   },
   {
     id: "q2",
@@ -36,7 +36,6 @@ export const QUIZ_QUESTIONS: QuizQuestionItem[] = [
       { id: "C", text: "To add more steps" },
       { id: "D", text: "It is not needed" },
     ],
-    correct: "B",
   },
   {
     id: "q3",
@@ -48,7 +47,6 @@ export const QUIZ_QUESTIONS: QuizQuestionItem[] = [
       { id: "C", text: "The computer shuts down" },
       { id: "D", text: "It converts text to numbers automatically" },
     ],
-    correct: "A",
   },
   {
     id: "q4",
@@ -60,7 +58,6 @@ export const QUIZ_QUESTIONS: QuizQuestionItem[] = [
       { id: "C", text: "By turning off the internet connection" },
       { id: "D", text: "By deleting the prompt history" },
     ],
-    correct: "B",
   },
   {
     id: "q5",
@@ -72,113 +69,46 @@ export const QUIZ_QUESTIONS: QuizQuestionItem[] = [
       { id: "C", text: "How fast the mouse moved" },
       { id: "D", text: "The screen brightness level" },
     ],
-    correct: "B",
   },
 ];
 
 export function QuizSection({
   studentId,
+  courseId,
   onCloseQuiz,
   onNextLesson,
   onReviewLesson,
   onQuizPassed,
 }: QuizSectionProps) {
-  const [selectedAnswers, setSelectedAnswers] = useState<Record<string, string>>({
-    q1: "B",
-    q2: "B", // Option B selected matching Figma 732:2178 & Image 4
-    q3: "C",
-    q4: "B",
-    q5: "B",
-  });
-  const [currentQuizQuestionIndex, setCurrentQuizQuestionIndex] = useState(1); // Starts at Question 2 of 5
+  const [selectedAnswers, setSelectedAnswers] = useState<Record<string, string>>({});
+  const [currentQuizQuestionIndex, setCurrentQuizQuestionIndex] = useState(0);
   const [quizResult, setQuizResult] = useState<"passed" | "try_again" | null>(null);
-  const [quizScore, setQuizScore] = useState(4);
-  const [quizDiagnostic, setQuizDiagnostic] = useState("4 of 5 right. Lesson 4 is now open.");
-  const [quizBreakdown, setQuizBreakdown] = useState<QuizBreakdownItem[]>([
-    { questionId: "q1", questionNumber: 1, isCorrect: true, explanation: "System instructions ground the agent with its tone, role, and safety rules." },
-    { questionId: "q2", questionNumber: 2, isCorrect: true, explanation: "Multi-task evaluation verifies that the agent generalizes well." },
-    { questionId: "q3", questionNumber: 3, isCorrect: false, explanation: "Chaining connects steps so information feeds forward seamlessly." },
-    { questionId: "q4", questionNumber: 4, isCorrect: true, explanation: "Factual grounding restricts the agent to trusted reference material." },
-    { questionId: "q5", questionNumber: 5, isCorrect: true, explanation: "Automated checks verify functional criteria before tutor review." },
-  ]);
+  const [quizScore, setQuizScore] = useState(0);
+  const [quizDiagnostic, setQuizDiagnostic] = useState("");
+  const [quizBreakdown, setQuizBreakdown] = useState<QuizBreakdownItem[]>([]);
   const [isReviewingAnswers, setIsReviewingAnswers] = useState(false);
   const [isSubmittingQuiz, setIsSubmittingQuiz] = useState(false);
+  const [error, setError] = useState("");
+  const complete = QUIZ_QUESTIONS.every((question) => Boolean(selectedAnswers[question.id]));
 
   const handleSubmitQuiz = async () => {
     setIsSubmittingQuiz(true);
+    setError("");
     try {
       const res = await fetch("/api/learning/quiz", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          studentId,
-          answers: selectedAnswers,
-        }),
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ studentId, courseId, levelNumber: 6, answers: selectedAnswers }),
+        signal: AbortSignal.timeout(12000),
       });
       const data = await res.json();
-      const score = data.score ?? (selectedAnswers.q2 === "B" ? 4 : 2);
-      setQuizScore(score);
-      setQuizDiagnostic(
-        data.diagnosticFeedback ||
-          (data.passed
-            ? "4 of 5 right. Lesson 4 is now open."
-            : "2 of 5 right. You need 3 to pass. Question 4 is about testing, so lesson 3 will help.")
-      );
-      if (data.breakdown) {
-        setQuizBreakdown(data.breakdown);
-      } else {
-        setQuizBreakdown(
-          data.passed
-            ? [
-                { questionId: "q1", questionNumber: 1, isCorrect: true, explanation: "Correct!" },
-                { questionId: "q2", questionNumber: 2, isCorrect: true, explanation: "Correct!" },
-                { questionId: "q3", questionNumber: 3, isCorrect: false, explanation: "Chaining feeds output forward." },
-                { questionId: "q4", questionNumber: 4, isCorrect: true, explanation: "Correct!" },
-                { questionId: "q5", questionNumber: 5, isCorrect: true, explanation: "Correct!" },
-              ]
-            : [
-                { questionId: "q1", questionNumber: 1, isCorrect: true, explanation: "Correct!" },
-                { questionId: "q2", questionNumber: 2, isCorrect: false, explanation: "Testing two tasks checks generalization." },
-                { questionId: "q3", questionNumber: 3, isCorrect: false, explanation: "Chaining connects steps." },
-                { questionId: "q4", questionNumber: 4, isCorrect: true, explanation: "Correct!" },
-                { questionId: "q5", questionNumber: 5, isCorrect: false, explanation: "Checks verify functional criteria." },
-              ]
-        );
-      }
-
-      if (data.passed) {
-        setQuizResult("passed");
-        if (onQuizPassed) onQuizPassed(score);
-      } else {
-        setQuizResult("try_again");
-      }
-    } catch {
-      // Offline fallback: evaluate based on option B selection on q2
-      const isPassed = selectedAnswers.q2 === "B";
-      if (isPassed) {
-        setQuizScore(4);
-        setQuizDiagnostic("4 of 5 right. Lesson 4 is now open.");
-        setQuizBreakdown([
-          { questionId: "q1", questionNumber: 1, isCorrect: true, explanation: "System instructions ground the agent." },
-          { questionId: "q2", questionNumber: 2, isCorrect: true, explanation: "Multi-task evaluation verifies generalization." },
-          { questionId: "q3", questionNumber: 3, isCorrect: false, explanation: "Chaining connects steps sequentially." },
-          { questionId: "q4", questionNumber: 4, isCorrect: true, explanation: "Factual grounding restricts hallucinations." },
-          { questionId: "q5", questionNumber: 5, isCorrect: true, explanation: "Automated checks verify requirements." },
-        ]);
-        setQuizResult("passed");
-        if (onQuizPassed) onQuizPassed(4);
-      } else {
-        setQuizScore(2);
-        setQuizDiagnostic("2 of 5 right. You need 3 to pass. Question 4 is about testing, so lesson 3 will help.");
-        setQuizBreakdown([
-          { questionId: "q1", questionNumber: 1, isCorrect: true, explanation: "System instructions ground the agent." },
-          { questionId: "q2", questionNumber: 2, isCorrect: false, explanation: "Testing two tasks verifies generalization." },
-          { questionId: "q3", questionNumber: 3, isCorrect: false, explanation: "Chaining connects steps sequentially." },
-          { questionId: "q4", questionNumber: 4, isCorrect: true, explanation: "Factual grounding restricts hallucinations." },
-          { questionId: "q5", questionNumber: 5, isCorrect: false, explanation: "Checks verify functional criteria." },
-        ]);
-        setQuizResult("try_again");
-      }
+      if (!res.ok || !data.success) throw Error(data.error || "Quiz evaluation failed.");
+      setQuizScore(data.score);
+      setQuizDiagnostic(data.diagnosticFeedback);
+      setQuizBreakdown(data.breakdown);
+      setQuizResult(data.passed ? "passed" : "try_again");
+      if (data.passed) onQuizPassed?.(data.score);
+    } catch (error) {
+      setError(error instanceof Error && error.name === "Error" ? error.message : "Quiz evaluation is unavailable. Try again.");
     } finally {
       setIsSubmittingQuiz(false);
     }
@@ -300,6 +230,7 @@ export function QuizSection({
             })}
           </div>
 
+          {error && <p role="alert" className="text-sm text-red-700">{error}</p>}
           {/* Navigation & Submit Row */}
           <div className="pt-2 flex flex-wrap items-center justify-between gap-3 border-t border-[#E3E0D9]/60">
             <div className="flex items-center gap-2">
@@ -329,7 +260,7 @@ export function QuizSection({
 
             <button
               type="button"
-              disabled={isSubmittingQuiz}
+              disabled={isSubmittingQuiz || !complete || !courseId}
               onClick={handleSubmitQuiz}
               className="rounded-2xl bg-[#0B0C0F] hover:bg-[#202228] px-8 py-3.5 text-sm font-semibold text-white shadow-sm transition active:scale-95 cursor-pointer disabled:opacity-50"
             >
@@ -439,14 +370,15 @@ export function QuizSection({
                 Detailed Evaluation
               </h4>
               {QUIZ_QUESTIONS.map((q) => {
-                const userPick = selectedAnswers[q.id] || "B";
-                const isRight = userPick === q.correct;
+                const result = quizBreakdown.find((answer) => answer.questionId === q.id);
+                if (!result) return null;
+                const isRight = result.isCorrect;
                 return (
                   <div key={q.id} className="p-3 rounded-xl bg-[#FAF9F5] border border-[#E3E0D9] text-xs space-y-1">
                     <div className="flex items-center justify-between font-semibold">
                       <span>Q{q.num}: {q.text}</span>
                       <span className={isRight ? "text-[#1F9D55]" : "text-[#EF4444]"}>
-                        {isRight ? "✓ Correct" : `✕ Selected (${userPick}), Correct (${q.correct})`}
+                        {isRight ? "✓ Correct" : `✕ Selected (${result.selectedOption}), Correct (${result.correctOption})`}
                       </span>
                     </div>
                   </div>
@@ -528,7 +460,7 @@ export function QuizSection({
               onClick={() => {
                 setQuizResult(null);
                 setCurrentQuizQuestionIndex(0);
-                setSelectedAnswers({ q1: "B", q2: "B" });
+                setSelectedAnswers({});
                 setIsReviewingAnswers(false);
               }}
               className="w-full sm:w-auto rounded-full bg-[#FF6026] hover:bg-[#E8531C] px-8 py-3 text-sm font-semibold text-white shadow-sm transition active:scale-95 cursor-pointer"

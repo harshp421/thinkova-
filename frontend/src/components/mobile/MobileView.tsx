@@ -1,7 +1,10 @@
 "use client";
 
+import { checkoutParentSignIn } from "@/lib/auth-redirect";
+
 import { submitSchoolRequest, readCheckout } from "@/lib/registration-client";
 
+import { monthlyCostOverYear, subscriptionPlans, yearlyDiscountPercent, yearlySavings } from "@shared/lib/subscription-pricing";
 import { formatEnrollmentAmount } from "@shared/lib/enrollment-pricing";
 import { useEnrollmentSelection } from "@/lib/enrollment-selection";
 import { enrollmentLink, readEnrollmentPlan } from "@/lib/enrollment-plan";
@@ -199,10 +202,9 @@ export function MobileView() {
       setIsEnrolFormOpen(true);
     }
   }, []);
-  const fullFee = pricing ? formatEnrollmentAmount(pricing.full) : "See checkout";
-  const firstFee = pricing ? formatEnrollmentAmount(pricing.first) : "See checkout";
-  const secondFee = pricing ? formatEnrollmentAmount(pricing.second) : "See checkout";
-  const totalFee = pricing ? formatEnrollmentAmount(pricing.total) : "See checkout";
+  const fullFee = formatEnrollmentAmount(subscriptionPlans.monthly.amountInPaise / 100);
+  const firstFee = formatEnrollmentAmount(subscriptionPlans.yearly.amountInPaise / 100);
+  const totalFee = formatEnrollmentAmount(subscriptionPlans.yearly.amountInPaise / 100);
 
   // Field validation checks for mobile form
   const isMobileSchoolCodeValid = /^[A-Z0-9_-]{1,64}$/.test(enrolSchoolCode.trim());
@@ -221,9 +223,9 @@ export function MobileView() {
     if (!isMobileFormValid || enrolSubmitting) return;
 
     if (authLoading || !pricing) return;
-    if (!user) {
+    if (user?.role !== "PARENT") {
       const destination = enrollmentLink(courseId, selectedPricingPlan, "mobile-enrol-title");
-      window.location.assign(`/signup?redirectTo=${encodeURIComponent(destination)}`);
+      window.location.assign(user ? checkoutParentSignIn(destination) : `/signup-student?redirectTo=${encodeURIComponent(destination)}`);
       return;
     }
     if (!enrolGrade) {
@@ -232,7 +234,7 @@ export function MobileView() {
     }
     setEnrolError("");
     setEnrolSubmitting(true);
-    const amountInRupees = selectedPricingPlan === "full" ? pricing.full : pricing.first;
+    const amountInRupees = subscriptionPlans[selectedPricingPlan].amountInPaise / 100;
 
     try {
       const res = await fetch("/api/cashfree/order", {
@@ -245,13 +247,17 @@ export function MobileView() {
           parentPhone: enrolMobile.trim(),
           schoolUid: enrolSchoolCode.trim().toUpperCase(),
           grade: Number(enrolGrade.replace("Grade ", "")),
-          paymentPlan: selectedPricingPlan === "full" ? "FULL" : "INSTALLMENTS",
+          subscriptionPlan: selectedPricingPlan,
           courseId,
           termsAccepted: enrolConsent,
           amountInRupees,
         }),
       });
       const result = await readCheckout(res, refresh);
+      if (result.learningUrl) {
+        window.location.assign(result.learningUrl);
+        return;
+      }
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const loadSdk = (): Promise<any> => {
         return new Promise((resolve, reject) => {
@@ -1407,7 +1413,7 @@ className="font-medium underline underline-offset-2 hover:text-[#FF6B2C]"
               {[
                 { num: 1, title: "Get your school code", sub: "In your school’s circular or WhatsApp." },
                 { num: 2, title: "Enrol online", sub: "Two minutes, on your phone." },
-                { num: 3, title: "Pay in full or in two parts", sub: `${fullFee} in full, or ${totalFee} in two parts.` },
+                { num: 3, title: "Choose a subscription", sub: `${fullFee}/month or ${totalFee}/year. Includes 18% GST.` },
                 { num: 4, title: "Meet us online", sub: "A 30-minute parent session." },
                 { num: 5, title: "Level up each week", sub: "Updates after levels 2, 4 and 6." },
                 { num: 6, title: "Demo day", sub: "Your child presents at school.", isOrange: true },
@@ -1453,19 +1459,19 @@ className="font-medium underline underline-offset-2 hover:text-[#FF6B2C]"
             <div className="flex items-center justify-between">
               <span className="text-[14px] text-[#8e9099]">
                 Standard fee{" "}
-                <span className="line-through text-white/50">₹15,000</span>
+                <span className="text-white/75">{formatEnrollmentAmount(monthlyCostOverYear / 100)} over 12 monthly payments</span>
               </span>
               <span className="rounded-full bg-[#125835] px-2.5 py-0.5 text-[11px] font-bold text-[#34d399]">
                 Up to 70% off
               </span>
             </div>
 
-            {/* Option 1: Pay in full */}
+            {/* Option 1: Monthly */}
             <div
-              onClick={() => setSelectedPricingPlan("full")}
+              onClick={() => setSelectedPricingPlan("monthly")}
               className={cn(
                 "mt-5 rounded-[20px] p-4 flex items-center justify-between cursor-pointer transition-all",
-                selectedPricingPlan === "full"
+                selectedPricingPlan === "monthly"
                   ? "border-2 border-[#ff5520] bg-[#1a1b22]"
                   : "border border-white/10 bg-[#16171f]"
               )}
@@ -1474,22 +1480,22 @@ className="font-medium underline underline-offset-2 hover:text-[#FF6B2C]"
                 <span
                   className={cn(
                     "flex size-5 shrink-0 items-center justify-center rounded-full border-2 transition-colors",
-                    selectedPricingPlan === "full" ? "border-[#ff5520]" : "border-white/30"
+                    selectedPricingPlan === "monthly" ? "border-[#ff5520]" : "border-white/30"
                   )}
                 >
-                  {selectedPricingPlan === "full" && (
+                  {selectedPricingPlan === "monthly" && (
                     <span className="size-2.5 rounded-full bg-[#ff5520]" />
                   )}
                 </span>
                 <div>
                   <div className="flex items-center gap-2">
-                    <span className="font-semibold text-[15px] text-white">Pay in full</span>
+                    <span className="font-semibold text-[15px] text-white">Monthly</span>
                     <span className="rounded-md bg-[#125835] px-1.5 py-0.5 text-[10px] font-bold text-[#34d399]">
-                      Save ₹500
+                      Includes 18% GST
                     </span>
                   </div>
                   <p className="mt-0.5 text-[12px] text-[#8e9099]">
-                    One payment when you enrol
+                    Renews manually
                   </p>
                 </div>
               </div>
@@ -1498,12 +1504,12 @@ className="font-medium underline underline-offset-2 hover:text-[#FF6B2C]"
               </span>
             </div>
 
-            {/* Option 2: Pay in two parts */}
+            {/* Option 2: Yearly */}
             <div
-              onClick={() => setSelectedPricingPlan("installments")}
+              onClick={() => setSelectedPricingPlan("yearly")}
               className={cn(
                 "mt-3 rounded-[20px] p-4 flex items-center justify-between cursor-pointer transition-all",
-                selectedPricingPlan === "installments"
+                selectedPricingPlan === "yearly"
                   ? "border-2 border-[#ff5520] bg-[#1a1b22]"
                   : "border border-white/10 bg-[#16171f]"
               )}
@@ -1512,17 +1518,17 @@ className="font-medium underline underline-offset-2 hover:text-[#FF6B2C]"
                 <span
                   className={cn(
                     "flex size-5 shrink-0 items-center justify-center rounded-full border-2 transition-colors",
-                    selectedPricingPlan === "installments" ? "border-[#ff5520]" : "border-white/30"
+                    selectedPricingPlan === "yearly" ? "border-[#ff5520]" : "border-white/30"
                   )}
                 >
-                  {selectedPricingPlan === "installments" && (
+                  {selectedPricingPlan === "yearly" && (
                     <span className="size-2.5 rounded-full bg-[#ff5520]" />
                   )}
                 </span>
                 <div>
-                  <span className="font-semibold text-[15px] text-white">Pay in two parts</span>
+                  <span className="font-semibold text-[15px] text-white">Yearly</span>
                   <p className="mt-0.5 text-[12px] text-[#8e9099]">
-                    {firstFee} now, {secondFee} by level 5
+                    {yearlyDiscountPercent}% off · save {formatEnrollmentAmount(yearlySavings / 100)}
                   </p>
                 </div>
               </div>
@@ -1572,7 +1578,7 @@ className="font-medium underline underline-offset-2 hover:text-[#FF6B2C]"
               className="mt-6 flex h-[52px] w-full items-center justify-center gap-2 rounded-xl bg-gradient-to-r from-[#ff5520] to-[#ff6b2c] font-semibold text-[15px] text-black shadow-[0_4px_25px_rgba(255,85,32,0.4)] transition active:scale-[0.98]"
             >
               <span>
-                {selectedPricingPlan === "full" ? `Enrol and pay ${fullFee}` : `Enrol and pay ${firstFee}`}
+                {selectedPricingPlan === "monthly" ? `Enrol and pay ${fullFee}` : `Enrol and pay ${firstFee}`}
               </span>
               <ArrowRight className="size-4 stroke-[2.5]" />
             </button>
@@ -1590,7 +1596,7 @@ className="font-medium underline underline-offset-2 hover:text-[#FF6B2C]"
               Our promise
             </p>
             <p className="mt-1.5 font-display text-[18px] font-medium leading-[24px] text-[#0B0C0F]">
-              Comes to 6 of 8 classes but can’t show a working AI helper at demo day? We refund ₹2,499.
+              Contact Thinkova about Demo Day refund eligibility.
             </p>
             <p className="mt-2 text-[13px] font-normal leading-[18px] text-[#5A5F6B]">
               No laptop, kits, subscriptions or certificate fee to pay.
@@ -1638,7 +1644,7 @@ className="font-medium underline underline-offset-2 hover:text-[#FF6B2C]"
                   Choose how to pay
                 </h3>
                 <p className="mt-1 text-[13px] text-[#5f6068]">
-                  {fullFee} in full or {totalFee} in two parts
+                  {fullFee}/month or {totalFee}/year
                 </p>
               </div>
             </li>
@@ -1890,34 +1896,34 @@ className="underline underline-offset-2 hover:text-[#FF6B2C]">WhatsApp us</a>.
                   <div className="grid grid-cols-2 gap-2.5">
                     <button
                       type="button"
-                      onClick={() => setSelectedPricingPlan("full")}
+                      onClick={() => setSelectedPricingPlan("monthly")}
                       className={cn(
                         "rounded-xl p-3 text-left border transition",
-                        selectedPricingPlan === "full"
+                        selectedPricingPlan === "monthly"
                           ? "border-[#ff5520] bg-[#ffece2]/30 ring-1 ring-[#ff5520]"
                           : "border-black/10 bg-[#f4f5f7]"
                       )}
                     >
                       <div className="flex items-center justify-between">
-                        <span className="text-[12px] font-semibold text-[#0e0f12]">Pay in full</span>
-                        <span className="rounded bg-[#125835] px-1.5 py-0.5 text-[9px] font-bold text-white">Save ₹500</span>
+                        <span className="text-[12px] font-semibold text-[#0e0f12]">Monthly</span>
+                        <span className="rounded bg-[#125835] px-1.5 py-0.5 text-[9px] font-bold text-white">Includes 18% GST</span>
                       </div>
                       <p className="mt-1 text-[16px] font-normal font-display text-[#0e0f12]">{fullFee}</p>
                     </button>
 
                     <button
                       type="button"
-                      onClick={() => setSelectedPricingPlan("installments")}
+                      onClick={() => setSelectedPricingPlan("yearly")}
                       className={cn(
                         "rounded-xl p-3 text-left border transition",
-                        selectedPricingPlan === "installments"
+                        selectedPricingPlan === "yearly"
                           ? "border-[#ff5520] bg-[#ffece2]/30 ring-1 ring-[#ff5520]"
                           : "border-black/10 bg-[#f4f5f7]"
                       )}
                     >
-                      <span className="text-[12px] font-semibold text-[#0e0f12]">Pay in two parts</span>
+                      <span className="text-[12px] font-semibold text-[#0e0f12]">Yearly</span>
                       <p className="mt-1 text-[16px] font-normal font-display text-[#0e0f12]">{totalFee}</p>
-                      <p className="text-[10px] text-[#5f6068]">{firstFee} now</p>
+                      <p className="text-[10px] text-[#5f6068]">Includes 18% GST</p>
                     </button>
                   </div>
                 </div>
@@ -1954,7 +1960,7 @@ className="underline underline-offset-2 hover:text-[#FF6B2C]">WhatsApp us</a>.
                     <>
                       <span>
                         {isMobileFormValid
-                          ? selectedPricingPlan === "full"
+                          ? selectedPricingPlan === "monthly"
                             ? `Proceed to pay ${fullFee}`
                             : `Proceed to pay ${firstFee}`
                           : "Fill required fields to enrol"}
@@ -2326,7 +2332,7 @@ className="hover:text-[#ff5520] transition">
         <div className="flex items-center gap-3">
           <div className="flex-1 min-w-0">
             <p className="text-[17px] font-bold text-white leading-none">{totalFee}</p>
-            <p className="mt-0.5 text-[12px] text-white/45 leading-none">{firstFee} to join</p>
+            <p className="mt-0.5 text-[12px] text-white/45 leading-none">Includes 18% GST</p>
           </div>
           <a
             href={siteConfig.whatsappUrl}

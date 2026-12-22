@@ -8,15 +8,16 @@ const asset = z.object({
   uploadedAt: z.string().datetime().optional(),
 });
 const amount = z.number().int().min(0).max(1000000);
+export const builderGrades = [4, 5, 6, 7, 8, 9, 10, 11];
 export const content = z.object({
   title: title.min(1),
   summary: text.min(1),
   trackId: z.string().regex(/^[\w-]{1,100}$/),
   grades: z
-    .array(z.number().int().min(4).max(8))
+    .array(z.number().int().min(4).max(11))
     .min(1)
-    .max(5)
-    .transform((g) => Array.from(new Set(g)).sort()),
+    .max(builderGrades.length)
+    .transform((g) => Array.from(new Set(g)).sort((a, b) => a - b)),
   price: amount,
   split: z.boolean(),
   first: amount,
@@ -73,7 +74,21 @@ export type Draft = {
   updatedAt: string;
   requestId?: string;
   learners?: number;
+  mediaVersion?: number;
+  checks?: Record<string, { status: "approved" | "changes"; note: string }>;
 };
+
+export function builderReviewItems(data: Content) {
+  return data.levels.flatMap((level, index) => [
+    ...level.lessons.map((lesson, item) => ({ key: `lesson_${index}_${item}`, index, item, kind: "lesson" as const, title: lesson.title })),
+    ...level.lessons.flatMap((lesson, item) => [
+      ...(lesson.video ? [{ key: `video_${index}_${item}`, index, item, kind: "video" as const, title: lesson.video.name, asset: lesson.video.id }] : []),
+      ...lesson.materials.map((file, slot) => ({ key: `material_${index}_${item}_${slot}`, index, item, kind: "material" as const, title: file.name, asset: file.id })),
+    ]),
+    ...level.tasks.map((task, item) => ({ key: `task_${index}_${item}`, index, item, kind: "task" as const, title: task.title })),
+    { key: `test_${index}`, index, item: 0, kind: "test" as const, title: "Level test" },
+  ]);
+}
 export const lesson = () => ({ title: "", minutes: 10, materials: [], recording: "", description: "" });
 export const level = (): Level => ({
   title: "",

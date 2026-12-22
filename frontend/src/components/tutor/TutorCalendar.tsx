@@ -265,7 +265,9 @@ export function TutorCalendar({ name, history }: { name: string; history: boolea
   const room = stage === "live" && live;
   const status = (c: Session) =>
     c.status === "SCHEDULED"
-      ? key(c.startsAt) === today
+      ? Date.parse(c.endsAt) <= Date.now()
+        ? "Ended without starting"
+        : key(c.startsAt) === today
         ? "Today"
         : "Scheduled"
       : c.status === "ONGOING"

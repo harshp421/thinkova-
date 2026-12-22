@@ -10,6 +10,7 @@ const nextConfig: NextConfig = {
   devIndicators: false,
   experimental: { cpus: 2, proxyTimeout: 30 * 60 * 1000 },
   images: {
+    remotePatterns: [{ protocol: "https", hostname: "images.unsplash.com", port: "", pathname: "/photo-*" }],
     formats: ["image/webp"],
     minimumCacheTTL: 60,
     deviceSizes: [390, 640, 828, 1080, 1200, 1920],

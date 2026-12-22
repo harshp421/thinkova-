@@ -1,0 +1,49 @@
+.page{padding:36px clamp(18px,3.3vw,48px);color:#101216;font-size:14px}
+.heading,.actions,.filters,.footer{display:flex;align-items:center;gap:12px}
+.heading,.footer{justify-content:space-between;flex-wrap:wrap}
+.heading{margin-bottom:20px;align-items:flex-start}
+.heading h1{font-size:clamp(32px,4vw,48px);font-weight:600;line-height:1.1;margin:8px 0}
+.crumb,.heading p,.page small,.details dt,.card>p{color:#596071}
+.crumb a,.page td a,.details a{color:#b84012}
+.page small{display:block;font-size:.9em}
+.page h2{font-size:22px;font-weight:600;margin:0 0 14px}
+.stats,.columns,.fields{display:grid;gap:16px}
+.stats{grid-template-columns:repeat(3,minmax(0,1fr))}
+.stats strong{font-size:34px;line-height:1.2}
+.columns{grid-template-columns:minmax(0,1.8fr) minmax(0,1fr)}
+.card{background:white;border-radius:22px;padding:24px;margin-bottom:16px;box-shadow:0 10px 30px rgb(42 34 22 / 5%)}
+.page button,.button,.primary,.page select{border:1px solid #dedbd1;border-radius:999px;padding:9px 15px;background:white;font:inherit;color:#101216;text-align:center;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:8px}
+.page .primary{color:white;background:#be4215;border-color:#be4215;font-weight:600}
+.page button:disabled{background:#eeece7;color:#595d68;border-color:#eeece7;cursor:default}
+.filters label{display:flex;align-items:center;flex:1;border:1px solid #dedbd1;border-radius:12px;padding:0 12px;gap:8px}
+.filters input{padding:10px 0;width:100%;border:0;background:none;font:inherit}
+.tabs{display:flex;flex-wrap:wrap;gap:12px;margin-top:12px;border-bottom:1px solid #e9e6df}
+.tabs button{border:0;border-radius:0;padding:12px 2px;background:none}
+.tabs button[aria-pressed=true]{border-bottom:2px solid #be4215;font-weight:650}
+.tableWrap{overflow:auto}
+.page table{border-collapse:collapse;width:100%;text-align:left}
+.page th,.page td{border-bottom:1px solid #e9e6df;padding:13px 8px}
+.page th{font-size:12px;text-transform:uppercase;color:#596071}
+.badge{display:inline-block;vertical-align:middle;padding:4px 9px;border-radius:20px;font-size:12px;background:#eeece7;color:#424752;white-space:nowrap}
+.badge[data-status="Ready to issue"],.success,.checkIcon[data-pass=true]{background:#e1f3e8;color:#17663d}
+.badge[data-status="Waiting for teacher"],.checkIcon{background:#ffe4d5;color:#a23913}
+.badge[data-status="Issued"]{background:#e1ebff;color:#244d97}
+.footer{padding-top:14px}
+.checks,.activity{list-style:none;padding:0;margin:0}
+.checks li,.activity li,.details div{border-top:1px solid #e9e6df;padding:10px 0;display:flex;align-items:center;gap:12px}
+.checkIcon{display:grid;place-items:center;width:34px;height:34px;border-radius:100%;flex:none}
+.details div,.activity li{justify-content:space-between}
+.details dd{margin:0;text-align:right;overflow-wrap:anywhere}
+.success,.notice{padding:12px;border-radius:12px}
+.notice{background:#fff0df}
+.fields{grid-template-columns:1fr 1fr}
+.fields label,.stack form label{display:grid;gap:6px}
+.fields input,.stack textarea{border:1px solid #dedbd1;border-radius:10px;padding:9px;font:inherit;width:100%}
+.option{display:flex;align-items:center;gap:8px;margin-top:12px}
+.preview{display:grid;justify-items:center;gap:8px;padding:24px 14px;background:#ffe4d5;border:1px solid #ff6b2c;border-radius:18px;text-align:center;overflow-wrap:anywhere}
+.preview svg,.preview span{color:#a23913}
+.preview h3{font-size:28px;margin:0}
+.preview p{margin:0}
+.stack{display:grid;gap:10px;margin-top:12px}
+@media(max-width:900px){.columns{grid-template-columns:1fr}}
+@media(max-width:560px){.stats,.fields{grid-template-columns:1fr}.card{padding:16px}.filters{flex-wrap:wrap}.actions{flex-wrap:wrap}}

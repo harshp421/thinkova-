@@ -399,22 +399,16 @@ describe("[SEC-04] Client-Controlled Pricing Tampering in Cashfree Order Creatio
     process.env.CASHFREE_ENV = "SANDBOX";
     process.env.CASHFREE_SITE_URL = "https://sandbox.example.test";
 
-    vi.spyOn(globalThis, "fetch").mockImplementation(async (url: any) => {
-      const urlStr = String(url);
-      if (urlStr.includes("cashfree") || urlStr.includes("/orders")) {
-        return new Response(
-          JSON.stringify({
-            order_id: "ord_cf_sec_test",
-            cf_order_id: 99887766,
-            payment_session_id: "session_mock_pricing",
-            order_status: "ACTIVE",
-            order_amount: 4999,
-            order_currency: "INR",
-          }),
-          { status: 200, headers: { "Content-Type": "application/json" } }
-        );
+    const orders = new Map<string, object>();
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (url, options) => {
+      if (options?.method === "POST") {
+        const { order_id, order_amount } = JSON.parse(String(options.body));
+        const row = { order_id, order_amount, cf_order_id: 99887766, payment_session_id: "session_mock_pricing", order_status: "ACTIVE", order_currency: "INR" };
+        orders.set(order_id, row);
+        return Response.json(row);
       }
-      return fetch(url);
+      const row = orders.get(String(url).split("/").at(-1) || "");
+      return row ? Response.json(row) : new Response("not found", { status: 404 });
     });
   });
 
