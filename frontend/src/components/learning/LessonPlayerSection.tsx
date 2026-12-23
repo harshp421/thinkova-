@@ -59,6 +59,7 @@ export interface LessonPlayerSectionProps {
   onNavigateQuiz: () => void;
   onNavigateBuildTask: (taskId?: string) => void;
   onOpenAskModal: () => void;
+  onNextLesson?: () => void;
   conversation: React.ReactNode;
   isLessonCompleted: boolean;
   setIsLessonCompleted: React.Dispatch<React.SetStateAction<boolean>>;
@@ -88,6 +89,7 @@ export function LessonPlayerSection({
   onNavigateQuiz,
   onNavigateBuildTask,
   onOpenAskModal,
+  onNextLesson,
   conversation,
   isLessonCompleted,
   setIsLessonCompleted,
@@ -232,18 +234,22 @@ export function LessonPlayerSection({
     return () => clearInterval(interval);
   }, [tutorVideo?.videoUrl, isPlaying, isLessonCompleted, playbackSpeed, setIsLessonCompleted]);
 
-  // Auto countdown to quiz upon completion (Image 5)
+  // Auto countdown upon completion
   useEffect(() => {
     if (!isLessonCompleted || isPausedCountdown) return;
     if (countdown <= 0) {
-      onNavigateQuiz();
+      if (onNextLesson) {
+        onNextLesson();
+      } else {
+        onNavigateQuiz();
+      }
       return;
     }
     const timer = setInterval(() => {
       setCountdown((prev) => prev - 1);
     }, 1000);
     return () => clearInterval(timer);
-  }, [isLessonCompleted, isPausedCountdown, countdown, onNavigateQuiz]);
+  }, [isLessonCompleted, isPausedCountdown, countdown, onNextLesson, onNavigateQuiz]);
 
   const seekVideoTo = useCallback((seconds: number) => {
     setCurrentTimeSeconds(seconds);
@@ -373,16 +379,9 @@ export function LessonPlayerSection({
           <button
             type="button"
             onClick={onNavigateRoadmap}
-            className="rounded-xl border border-[#E3E0D9] bg-white px-4 py-2 text-xs font-semibold text-[#5A5F6B] hover:text-[#0B0C0F] transition cursor-pointer"
+            className="rounded-full border border-[#E3E0D9] bg-white px-4 py-2 text-xs font-semibold text-[#5A5F6B] hover:text-[#0B0C0F] hover:bg-[#FAF9F5] transition cursor-pointer"
           >
-            ‹ Roadmap
-          </button>
-          <button
-            type="button"
-            onClick={onNavigateQuiz}
-            className="rounded-xl bg-[#0B0C0F] px-5 py-2 text-xs font-semibold text-white shadow-sm hover:bg-[#202228] transition cursor-pointer"
-          >
-            Next lesson ›
+            ‹ Previous
           </button>
         </div>
       </div>
@@ -428,10 +427,10 @@ export function LessonPlayerSection({
                 <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
                   <button
                     type="button"
-                    onClick={onNavigateQuiz}
+                    onClick={onNextLesson || onNavigateQuiz}
                     className="rounded-full bg-[#FF6026] hover:bg-[#E8531C] px-7 py-3 text-xs sm:text-sm font-semibold text-white shadow-lg transition active:scale-95 cursor-pointer flex items-center gap-1.5"
                   >
-                    <span>Start quiz</span>
+                    <span>{onNextLesson ? "Back to road map" : "Start quiz"}</span>
                     <span className="leading-none">→</span>
                   </button>
 
@@ -1033,6 +1032,17 @@ export function LessonPlayerSection({
             >
               <MessageSquare className="size-3.5 text-[#FF6B2C]" />
               <span>Ask a question</span>
+            </button>
+          </div>
+
+          {/* Bottom Next lesson bar */}
+          <div className="flex items-center justify-end gap-3 pt-1">
+            <button
+              type="button"
+              onClick={onNextLesson || onNavigateQuiz}
+              className="rounded-full bg-[#0B0C0F] px-5 py-2 text-xs font-semibold text-white shadow-sm hover:bg-[#FF6B2C] transition cursor-pointer"
+            >
+              Next lesson →
             </button>
           </div>
         </div>

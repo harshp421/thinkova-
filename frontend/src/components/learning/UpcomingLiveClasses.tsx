@@ -1,8 +1,9 @@
 "use client";
 import {AdaptiveVideo} from "./AdaptiveVideo";
 import { ClassFeedback } from "./ClassFeedback";
+import { onClassCompletion } from "@/lib/class-completion-events";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 const endpoint = "/api/learning/class-sessions";
 type LearnerClass = {
@@ -19,14 +20,23 @@ export function UpcomingLiveClasses({ studentId }: { studentId: string }) {
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(true);
   const [joining, setJoining] = useState(false);
+  const [endedNotice, setEndedNotice] = useState("");
+  const openTabsRef = useRef<Map<string, Window>>(new Map());
   useEffect(() => {
     const controller = new AbortController();
     let pending = false;
+    let refreshQueued = false;
+    let hasLiveClass = false;
     let lastFull = 0;
-    const load = () => {
-      if (pending || document.hidden || !navigator.onLine) return;
+    const load = (forceFull = false) => {
+      const hasOpenMeeting = openTabsRef.current.size > 0;
+      if (controller.signal.aborted || (!hasOpenMeeting && document.hidden) || !navigator.onLine) return;
+      if (pending) {
+        if (forceFull) refreshQueued = true;
+        return;
+      }
       pending = true;
-      const recordingsOnly = Date.now() - lastFull < 15000;
+      const recordingsOnly = !forceFull && !hasOpenMeeting && !hasLiveClass && Date.now() - lastFull < 15000;
       return fetch(endpoint + "?studentId=" + encodeURIComponent(studentId) + (recordingsOnly ? "&recordings=1" : ""), { signal: controller.signal, cache: "no-store" })
         .then(async (res) => {
           const data = await res.json();
@@ -34,7 +44,27 @@ export function UpcomingLiveClasses({ studentId }: { studentId: string }) {
           if (!controller.signal.aborted) {
             if (!recordingsOnly) {
               lastFull = Date.now();
-              setClasses(data.classes);
+              const nextClasses = data.classes as LearnerClass[];
+              hasLiveClass = nextClasses.some((item) => item.status === "ONGOING");
+              const nowMs = Date.now();
+              let closedAny = false;
+              for (const [classIdKey, win] of Array.from(openTabsRef.current.entries())) {
+                if (win.closed) {
+                  openTabsRef.current.delete(classIdKey);
+                  continue;
+                }
+                const match = nextClasses.find((item) => item.id === classIdKey);
+                const stillLive = match && match.status === "ONGOING" && Date.parse(match.endsAt) > nowMs;
+                if (!stillLive) {
+                  try { win.close(); } catch { /* ignore cross-origin close restrictions */ }
+                  openTabsRef.current.delete(classIdKey);
+                  closedAny = true;
+                }
+              }
+              if (closedAny) {
+                setEndedNotice("This class was ended by the host. The meeting link has expired.");
+              }
+              setClasses(nextClasses);
               setCompletedClasses(data.completedClasses ?? []);
             }
             setReplays(data.replays ?? []);
@@ -47,19 +77,26 @@ export function UpcomingLiveClasses({ studentId }: { studentId: string }) {
         .finally(() => {
           pending = false;
           if (!controller.signal.aborted) setLoading(false);
+          if (refreshQueued) {
+            refreshQueued = false;
+            void load(true);
+          }
         });
     };
     void load();
     const timer = setInterval(() => {
-      if (!document.hidden) void load();
+      if (openTabsRef.current.size > 0 || !document.hidden) void load();
     }, 5000);
-    document.addEventListener("visibilitychange", load);
-    window.addEventListener("online", load);
+    const refresh = () => void load(true);
+    const unsubscribe = onClassCompletion(refresh);
+    document.addEventListener("visibilitychange", refresh);
+    window.addEventListener("online", refresh);
     return () => {
       controller.abort();
       clearInterval(timer);
-      document.removeEventListener("visibilitychange", load);
-      window.removeEventListener("online", load);
+      unsubscribe();
+      document.removeEventListener("visibilitychange", refresh);
+      window.removeEventListener("online", refresh);
     };
   }, [studentId]);
 
@@ -72,6 +109,7 @@ export function UpcomingLiveClasses({ studentId }: { studentId: string }) {
     tab.opener = null;
     setJoining(true);
     setError("");
+    setEndedNotice("");
     try {
       const res = await fetch(endpoint, {
         method: "POST",
@@ -81,6 +119,7 @@ export function UpcomingLiveClasses({ studentId }: { studentId: string }) {
       const data = await res.json();
       if (!res.ok) throw new Error(data.error);
       tab.location.replace(data.joinUrl);
+      openTabsRef.current.set(classId, tab);
     } catch (err) {
       tab.close();
       setError(err instanceof Error ? err.message : "Unable to open the meeting.");
@@ -93,6 +132,11 @@ export function UpcomingLiveClasses({ studentId }: { studentId: string }) {
     <>
       <section className="rounded-3xl bg-[#0e1015] p-6 text-white sm:p-8">
         <h2 className="text-xl font-semibold">Upcoming live classes</h2>
+        {endedNotice && (
+          <p role="status" className="mt-3 text-emerald-200">
+            {endedNotice}
+          </p>
+        )}
         {error && (
           <p role="alert" className="mt-3 text-orange-200">
             {error}

@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import { AppSidebar } from "@/components/layout/AppSidebar";
 import { useAuth } from "@/lib/auth-context";
+import { useLearnerSubscription } from "@/lib/use-learner-subscription";
 import { allCourses } from "@shared/data/tracks";
 import { LoadingSessionOverlay } from "@/components/ui/LoadingSessionOverlay";
 
@@ -40,6 +41,7 @@ export default function HomePage() {
   const [activeEnrolledCourses, setActiveEnrolledCourses] = useState<{ id: string; title: string; trackName?: string; level: number; totalLevels: number; percentage: number }[]>([]);
   const [progressError, setProgressError] = useState(false);
   const studentId = activeStudent?.id;
+  const subscription = useLearnerSubscription(user?.role === "PARENT" ? studentId : undefined);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -271,12 +273,16 @@ export default function HomePage() {
             >
               Explore all courses <span>&rarr;</span>
             </Link>
-            {studentId && (
+            {studentId && subscription.status === "expired" && (
               <Link href={"/checkout?" + new URLSearchParams({ renew: "1", studentId })}
                 className="ml-4 text-sm font-semibold text-[#A53F16] hover:underline">
                 Renew subscription
               </Link>
             )}
+            {subscription.error && <button type="button" onClick={subscription.retry}
+              className="ml-4 text-sm font-semibold text-[#A53F16] hover:underline">
+              Retry checking subscription
+            </button>}
           </div>
 
           {progressError ? <p role="alert">Course progress is temporarily unavailable.</p> : !hasActiveEnrolment || activeEnrolledCourses.length === 0 ? (
