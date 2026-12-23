@@ -5,7 +5,7 @@ import {useDoubts} from "@/components/doubts/useDoubts";
 import {StudentDoubts} from "@/components/doubts/Conversation";
 import React, { useState, useEffect } from "react";
 import { useParams, useSearchParams, useRouter } from "next/navigation";
-import { BookOpen, ArrowRight } from "lucide-react";
+import { BookOpen, ArrowRight, ChevronDown, Shuffle } from "lucide-react";
 import { AppSidebar } from "@/components/layout/AppSidebar";
 import { useAuth } from "@/lib/auth-context";
 import { cn } from "@/lib/utils";
@@ -14,11 +14,13 @@ import {
   BEFORE_YOU_JOIN_ITEMS,
   BeforeJoinCheckItem,
 } from "@shared/data/live-classes";
+import { ROADMAP_WEEKS, RoadmapModule } from "@shared/data/roadmap-modules";
 import {
   ActiveTab,
   CourseSubTab,
 
   CourseRoadmapSection,
+  LearnPlaySection,
   LiveClassesSection,
   ProgressCertificatesSection,
   LessonPlayerSection,
@@ -50,6 +52,8 @@ export default function MyLearningPage() {
   const [isEnrolled, setIsEnrolled] = useState<boolean>(Boolean(activeStudent?.isEnrolled));
   const [activeCourseId, setActiveCourseId] = useState<string>("");
   const [activeCourseTitle, setActiveCourseTitle] = useState<string>("");
+  const [isSwitchCourseOpen, setIsSwitchCourseOpen] = useState<boolean>(false);
+  const [otherCourses, setOtherCourses] = useState<Array<{ id: string; title: string; batchDate?: string; image?: string }>>([]);
   const [dynamicLevels, setDynamicLevels] = useState<Array<{
     levelNumber: number;
     title: string;
@@ -111,6 +115,9 @@ export default function MyLearningPage() {
           if (Array.isArray(detail.levels) && detail.levels.length > 0) {
             setDynamicLevels(detail.levels);
           }
+          if (Array.isArray(detail.otherCourses)) {
+            setOtherCourses(detail.otherCourses);
+          }
         }
       } catch {
         // Fallback default 0 for new students
@@ -132,6 +139,7 @@ export default function MyLearningPage() {
   const initialViewParam = searchParams.get("view");
   const initialTabParam = searchParams.get("tab") as CourseSubTab | null;
   const initialTaskId = searchParams.get("taskId") || defaultInitialTask;
+  const initialModuleId = searchParams.get("module");
 
   const [activeWeekNumber, setActiveWeekNumber] = useState<number>(
     initialWeekParam > 0 ? initialWeekParam : parsedLessonWeek > 0 ? parsedLessonWeek : 1
@@ -147,7 +155,9 @@ export default function MyLearningPage() {
   }, [currentLevel, hasExplicitWeekSelection]);
 
   const [activeView, setActiveView] = useState<ActiveTab>(
-    initialViewParam === "build-task"
+    initialViewParam === "learn-play"
+      ? "learn-play"
+      : initialViewParam === "build-task"
       ? "build-task"
       : initialQuiz
       ? "quiz"
@@ -155,6 +165,63 @@ export default function MyLearningPage() {
       ? "lesson"
       : "course"
   );
+  const [activeRoadmapModuleId, setActiveRoadmapModuleId] = useState<string | null>(initialModuleId);
+  const [completedModuleIds, setCompletedModuleIds] = useState<string[]>([]);
+  const [totalXp, setTotalXp] = useState<number>(0);
+
+  // Load persisted Road map module progress & XP from localStorage per student + course
+  const roadmapStorageKey = `thinkova_roadmap_v1_${studentId}_${activeCourseId || "default"}`;
+  useEffect(() => {
+    if (!studentId) return;
+    try {
+      const raw = window.localStorage.getItem(roadmapStorageKey);
+      if (raw) {
+        const parsed = JSON.parse(raw) as { completedIds?: string[]; xp?: number };
+        if (Array.isArray(parsed.completedIds)) setCompletedModuleIds(parsed.completedIds);
+        if (typeof parsed.xp === "number") setTotalXp(parsed.xp);
+      }
+    } catch {
+      // Ignore storage access errors
+    }
+  }, [studentId, roadmapStorageKey]);
+
+  const handleCompleteRoadmapModule = (mod: RoadmapModule, earnedXp: number) => {
+    if (completedModuleIds.includes(mod.id)) return;
+    const nextIds = [...completedModuleIds, mod.id];
+    const nextXp = totalXp + earnedXp;
+    setCompletedModuleIds(nextIds);
+    setTotalXp(nextXp);
+    try {
+      window.localStorage.setItem(
+        roadmapStorageKey,
+        JSON.stringify({ completedIds: nextIds, xp: nextXp })
+      );
+    } catch {
+      // Ignore storage quota errors
+    }
+  };
+
+  // Resolve currently active Learn & Play module
+  const activeRoadmapModule: RoadmapModule | null = (() => {
+    if (!activeRoadmapModuleId) {
+      const wk = ROADMAP_WEEKS.find((w) => w.weekNumber === activeWeekNumber) || ROADMAP_WEEKS[0]!;
+      return wk.modules[0] || null;
+    }
+    for (const wk of ROADMAP_WEEKS) {
+      const found = wk.modules.find((m) => m.id === activeRoadmapModuleId);
+      if (found) return found;
+    }
+    return ROADMAP_WEEKS[0]!.modules[0] || null;
+  })();
+
+  const activeModuleWeek = activeRoadmapModule
+    ? ROADMAP_WEEKS.find((w) => w.weekNumber === activeRoadmapModule.weekNumber) || ROADMAP_WEEKS[0]!
+    : ROADMAP_WEEKS[0]!;
+  const activeModuleIdxInWeek = activeRoadmapModule
+    ? activeModuleWeek.modules.findIndex((m) => m.id === activeRoadmapModule.id)
+    : -1;
+  const hasNextModuleInWeek =
+    activeModuleIdxInWeek >= 0 && activeModuleIdxInWeek < activeModuleWeek.modules.length - 1;
   const [courseSubTab, setCourseSubTab] = useState<CourseSubTab>(
     initialTabParam === "doubts" || initialTabParam === "live" || initialTabParam === "progress" ? initialTabParam : "courses"
   );
@@ -178,6 +245,7 @@ export default function MyLearningPage() {
       lessonId?: string;
       quizId?: string;
       weekNumber?: number;
+      moduleId?: string;
     }
   ) => {
     setActiveView(view);
@@ -190,6 +258,9 @@ export default function MyLearningPage() {
     if (opts?.weekNumber && opts.weekNumber >= 1) {
       setActiveWeekNumber(opts.weekNumber);
       setHasExplicitWeekSelection(true);
+    }
+    if (opts?.moduleId) {
+      setActiveRoadmapModuleId(opts.moduleId);
     }
 
     // Synchronize URL query params so each state has a unique address
@@ -212,6 +283,9 @@ export default function MyLearningPage() {
     if (opts?.quizId) {
       sp.set("quiz", opts.quizId);
     }
+    if (opts?.moduleId) {
+      sp.set("module", opts.moduleId);
+    }
     const q = sp.toString();
     const url = q ? `/learning/${studentId}?${q}` : `/learning/${studentId}`;
     window.history.pushState({}, "", url);
@@ -225,11 +299,15 @@ export default function MyLearningPage() {
       const t = (sp.get("tab") as CourseSubTab) || "courses";
       const tid = sp.get("taskId") || "level-6-memory";
       const wk = Number(sp.get("week") || 0);
+      const mid = sp.get("module");
       setActiveView(v);
       setCourseSubTab(t);
       if (wk > 0) {
         setActiveWeekNumber(wk);
         setHasExplicitWeekSelection(true);
+      }
+      if (mid) {
+        setActiveRoadmapModuleId(mid);
       }
       if (tid && TASK_DEFINITIONS[tid]) {
         setActiveTaskId(tid);
@@ -276,9 +354,105 @@ export default function MyLearningPage() {
             <div className="space-y-7">
               {activeCourseId&&<CourseRelease key={studentId+activeCourseId} student={studentId} course={activeCourseId}/>}
               <div>
-                <h1 className="font-display text-[32px] sm:text-[36px] font-semibold text-[#0B0C0F] tracking-tight">
-                  My learning
-                </h1>
+                <div className="flex flex-wrap items-center justify-between gap-4">
+                  <h1 className="font-display text-[32px] sm:text-[36px] font-semibold text-[#0B0C0F] tracking-tight">
+                    My learning
+                  </h1>
+
+                  {/* Switch course dropdown (matches Figma Image 2 & 7) */}
+                  {isEnrolled && (
+                    <div className="relative">
+                      <button
+                        type="button"
+                        onClick={() => setIsSwitchCourseOpen((o) => !o)}
+                        className="inline-flex items-center gap-2 rounded-full border border-[#E5E2DA] bg-white px-4 py-2 text-xs font-semibold text-[#0B0C0F] shadow-xs hover:border-[#D0CCC2] transition cursor-pointer"
+                      >
+                        <Shuffle className="size-3.5 text-[#FF6B2C]" />
+                        <span>Switch course</span>
+                        <span className="flex size-5 items-center justify-center rounded-full bg-[#FFF2EB] text-[10px] font-bold text-[#FF6B2C]">
+                          {1 + otherCourses.length}
+                        </span>
+                        <ChevronDown
+                          className={cn(
+                            "size-3.5 text-[#6B707B] transition-transform",
+                            isSwitchCourseOpen && "rotate-180"
+                          )}
+                        />
+                      </button>
+
+                      {isSwitchCourseOpen && (
+                        <>
+                          <div
+                            className="fixed inset-0 z-30"
+                            onClick={() => setIsSwitchCourseOpen(false)}
+                          />
+                          <div className="absolute right-0 z-40 mt-2 w-[300px] rounded-[20px] border border-[#E5E2DA] bg-white p-3 shadow-[0_18px_48px_rgba(11,12,15,0.16)]">
+                            <div className="flex items-center justify-between px-2 pb-2 text-[10px] font-bold uppercase tracking-wider text-[#8A8F9A]">
+                              <span>Your courses</span>
+                              <span>{1 + otherCourses.length} available</span>
+                            </div>
+
+                            <div className="space-y-1.5">
+                              <button
+                                type="button"
+                                onClick={() => setIsSwitchCourseOpen(false)}
+                                className="flex w-full items-center justify-between gap-2 rounded-2xl bg-[#0B0C0F] p-3 text-left text-white cursor-pointer"
+                              >
+                                <div className="min-w-0">
+                                  <div className="truncate text-xs font-bold">
+                                    {activeCourseTitle || "AI for Young Creators"}
+                                  </div>
+                                  <div className="mt-0.5 text-[11px] text-white/65">
+                                    Level {currentLevel} of {totalLevels}
+                                  </div>
+                                </div>
+                                <span className="shrink-0 rounded-full bg-[#FF6B2C] px-2.5 py-0.5 text-[10px] font-bold text-white">
+                                  Viewing
+                                </span>
+                              </button>
+
+                              {otherCourses.map((c) => (
+                                <button
+                                  key={c.id}
+                                  type="button"
+                                  onClick={() => {
+                                    setIsSwitchCourseOpen(false);
+                                    router.push(`/courses/${c.id}`);
+                                  }}
+                                  className="flex w-full items-center justify-between gap-2 rounded-2xl border border-[#EFECE5] bg-[#FAF9F5] p-3 text-left hover:border-[#D6D2C9] transition cursor-pointer"
+                                >
+                                  <div className="min-w-0">
+                                    <div className="truncate text-xs font-semibold text-[#0B0C0F]">
+                                      {c.title}
+                                    </div>
+                                    <div className="mt-0.5 text-[11px] text-[#7D828D]">
+                                      {c.batchDate || "Upcoming batch"}
+                                    </div>
+                                  </div>
+                                  <span className="shrink-0 rounded-full border border-[#E5E2DA] bg-white px-2 py-0.5 text-[10px] font-semibold text-[#5A5F6B]">
+                                    Explore
+                                  </span>
+                                </button>
+                              ))}
+                            </div>
+
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setIsSwitchCourseOpen(false);
+                                router.push(`/explore?grade=${studentGrade}`);
+                              }}
+                              className="mt-2.5 flex w-full items-center justify-between border-t border-[#EFECE5] px-2 pt-2.5 text-xs font-semibold text-[#FF6B2C] hover:underline cursor-pointer"
+                            >
+                              <span>Explore more courses</span>
+                              <ArrowRight className="size-3.5" />
+                            </button>
+                          </div>
+                        </>
+                      )}
+                    </div>
+                  )}
+                </div>
 
                 {/* Sub-Tabs (Courses, Live classes, Progress and certificates) */}
                 <div className="mt-5 flex flex-wrap items-center gap-x-8 gap-y-2 border-b border-[#E3E0D9]">
@@ -384,8 +558,21 @@ export default function MyLearningPage() {
                       isLessonCompleted={isLessonCompleted}
                       completedLevels={completedLevels}
                       currentLevel={currentLevel}
-                      courseTitle={activeCourseTitle}
+                      courseTitle={activeCourseTitle || "AI for Young Creators"}
                       dynamicLevels={dynamicLevels}
+                      completedModuleIds={completedModuleIds}
+                      totalXp={totalXp}
+                      selectedWeekNumber={activeWeekNumber}
+                      onSelectWeek={(wk) => {
+                        setActiveWeekNumber(wk);
+                        setHasExplicitWeekSelection(true);
+                      }}
+                      onStartModule={(mod) =>
+                        navigateView("learn-play", {
+                          weekNumber: mod.weekNumber,
+                          moduleId: mod.id,
+                        })
+                      }
                       onNavigateLesson={(weekNum) =>
                         navigateView("lesson", { weekNumber: weekNum || currentLevel })
                       }
@@ -423,6 +610,35 @@ export default function MyLearningPage() {
           )}
 
           {/* ========================================================================= */}
+          {/* VIEW A2: INTERACTIVE LEARN & PLAY MODULE RUNNER                           */}
+          {/* ========================================================================= */}
+          {activeView === "learn-play" && activeRoadmapModule && (
+            <LearnPlaySection
+              key={activeRoadmapModule.id}
+              courseTitle={activeCourseTitle || "AI for Young Creators"}
+              module={activeRoadmapModule}
+              totalModulesInWeek={activeModuleWeek.modules.length}
+              currentTotalXp={totalXp}
+              hasNextModule={hasNextModuleInWeek}
+              onBackToMap={() => navigateView("course", { weekNumber: activeRoadmapModule.weekNumber })}
+              onCompleteModule={(mod, earnedXp) =>
+                handleCompleteRoadmapModule(mod, earnedXp)
+              }
+              onNextModule={() => {
+                if (hasNextModuleInWeek) {
+                  const nextMod = activeModuleWeek.modules[activeModuleIdxInWeek + 1]!;
+                  navigateView("learn-play", {
+                    weekNumber: nextMod.weekNumber,
+                    moduleId: nextMod.id,
+                  });
+                } else {
+                  navigateView("course", { weekNumber: activeRoadmapModule.weekNumber });
+                }
+              }}
+            />
+          )}
+
+          {/* ========================================================================= */}
           {/* VIEW B: INTERACTIVE LESSON VIDEO PLAYER                                   */}
           {/* ========================================================================= */}
           {activeView === "lesson" && (
@@ -434,7 +650,16 @@ export default function MyLearningPage() {
               onSelectWeek={(week) => navigateView("lesson", { weekNumber: week })}
               isLessonCompleted={isLessonCompleted}
               setIsLessonCompleted={setIsLessonCompleted}
-              onNavigateRoadmap={() => navigateView("course")}
+              onNavigateRoadmap={() => navigateView("course", { weekNumber: activeWeekNumber })}
+              onNextLesson={() => {
+                const wk = ROADMAP_WEEKS.find((w) => w.weekNumber === activeWeekNumber) || ROADMAP_WEEKS[0]!;
+                const firstMod = wk.modules[0];
+                if (firstMod) {
+                  handleCompleteRoadmapModule(firstMod, firstMod.xpReward);
+                }
+                setIsLessonCompleted(false);
+                navigateView("course", { weekNumber: activeWeekNumber });
+              }}
               onNavigateQuiz={() => navigateView("quiz")}
               onNavigateBuildTask={(tid) =>
                 navigateView("build-task", { taskId: tid || "level-6-memory" })
