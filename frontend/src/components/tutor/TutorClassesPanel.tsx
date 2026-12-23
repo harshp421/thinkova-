@@ -5,6 +5,7 @@ import { AdminUpload } from "./AdminUpload";
 import { ClassRecording } from "./ClassRecording";
 import { RecordingHistory } from "./RecordingHistory";
 import { ClassAttendance } from "./ClassAttendance";
+import { announceClassCompletion } from "@/lib/class-completion-events";
 import type { ClassAssignment, ClassStatus, TutorClassSession } from "@shared/lib/class-session-schema";
 
 const path = "/api/tutor/class-sessions";
@@ -141,6 +142,7 @@ export function TutorClassesPanel({ active, history }: { active: boolean; histor
       if (data.class) {
         setClasses((current) => current.map((entry) => entry.id === item.id ? data.class! : entry));
         setRecording((current) => current?.id === item.id ? data.class! : current);
+        if (data.class.status === "COMPLETED") announceClassCompletion();
       }
       setFeedback(`Class marked ${labels[status].toLowerCase()}.`);
     } catch (err) {

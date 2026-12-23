@@ -125,7 +125,7 @@ export function DoubtInbox({ store }: { store: Doubts }) {
     <form
       onSubmit={(e) => {
         e.preventDefault();
-        if (draft.trim() && !busy) void send(q, "reply", !follow);
+        if (draft.trim() && !busy) void send(q, "reply", true);
       }}
     >
       <label>
@@ -150,8 +150,24 @@ export function DoubtInbox({ store }: { store: Doubts }) {
         >
           Cancel
         </button>
+        {follow && (
+          <button type="button" disabled={busy} onClick={() => void send(q, "resolve")}>
+            Mark resolved
+          </button>
+        )}
+        {follow && (
+          <button
+            type="button"
+            disabled={!draft.trim() || busy}
+            onClick={() => {
+              if (draft.trim() && !busy) void send(q, "reply", false);
+            }}
+          >
+            Send &amp; wait for learner
+          </button>
+        )}
         <button className={s.primary} disabled={!draft.trim() || busy}>
-          {busy ? "Sending…" : follow ? "Send Reply" : "Send and resolve"} <ArrowRight size={16} />
+          {busy ? "Sending…" : "Send and resolve"} <ArrowRight size={16} />
         </button>
       </div>
     </form>
@@ -261,9 +277,9 @@ export function DoubtInbox({ store }: { store: Doubts }) {
                 <button
                   className={s.link}
                   disabled={busy}
-                  onClick={() => (i.status === "answered" ? send(i, "reopen") : open(i))}
+                  onClick={() => open(i)}
                 >
-                  {i.status === "answered" ? "Reopen" : "View"} →
+                  View →
                 </button>
               </div>
             ))}

@@ -8,6 +8,7 @@ import { readCheckout } from "@/lib/registration-client";
 import { subscriptionPlans, subscriptionGstPercent, yearlySavings, yearlyDiscountPercent } from "@shared/lib/subscription-pricing";
 import { formatEnrollmentAmount } from "@shared/lib/enrollment-pricing";
 import { useEnrollmentPricing } from "@/lib/use-enrollment-pricing";
+import { useLearnerSubscription } from "@/lib/use-learner-subscription";
 import React, { useState, useEffect, useMemo } from "react";
 import Image from "next/image";
 import Link from "next/link";
@@ -31,7 +32,7 @@ import { LoadingSessionOverlay } from "@/components/ui/LoadingSessionOverlay";
 export default function CheckoutPage() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const { user, activeStudent, students, isLoading: authLoading, sessionError, retrySession } = useAuth();
+  const { user, activeStudent, setActiveStudent, students, isLoading: authLoading, sessionError, retrySession } = useAuth();
 
   // Selected course from URL or default to game design matching Image 3
   const renewOnly = searchParams.get("renew") === "1";
@@ -89,26 +90,11 @@ export default function CheckoutPage() {
   const [termsAccepted, setTermsAccepted] = useState(false);
   const [errorMessage, setErrorMessage] = useState("");
 
-  const [coverage, setCoverage] = useState<{ studentId: string; expiresAt: string | null } | null>(null);
-  const [coverageFailure, setCoverageFailure] = useState<string | null>(null);
-  const [coverageAttempt, setCoverageAttempt] = useState(0);
   const targetStudentId = user?.role === "PARENT" ? targetStudent?.id : undefined;
-  useEffect(() => {
-    if (!targetStudentId) return;
-    const controller = new AbortController();
-    fetch("/api/cashfree/order?studentId=" + encodeURIComponent(targetStudentId), {
-      cache: "no-store", signal: AbortSignal.any([controller.signal, AbortSignal.timeout(8000)]),
-    }).then(async (response) => {
-      if (!response.ok) throw Error("Plan status unavailable.");
-      const result = await response.json();
-      if (!controller.signal.aborted) setCoverage({ studentId: targetStudentId, expiresAt: result.expiresAt });
-    }).catch(() => { if (!controller.signal.aborted) setCoverageFailure(targetStudentId); });
-    return () => controller.abort();
-  }, [targetStudentId, coverageAttempt]);
-  const alreadyCovered = coverage?.studentId === targetStudentId && !!coverage?.expiresAt &&
-    +new Date(coverage.expiresAt) > Date.now();
+  const subscription = useLearnerSubscription(targetStudentId);
+  const alreadyCovered = subscription.status === "active";
   const payTodayAmount = subscriptionPlans[paymentPlan].amountInPaise / 100;
-  const mayRenew = coverage?.studentId === targetStudentId && !!coverage?.expiresAt && !alreadyCovered;
+  const mayRenew = subscription.status === "expired";
 
   const handlePayAndEnrol = async (event: React.FormEvent<HTMLFormElement>) => {
     event.preventDefault();
@@ -129,7 +115,7 @@ export default function CheckoutPage() {
       setErrorMessage("Enter the school code provided by your school.");
       return;
     }
-    if (coverage?.studentId !== targetStudent.id || !termsAccepted) return;
+    if (!subscription.status || !termsAccepted || (!renewOnly && !live)) return;
     setIsProcessing(true);
     setErrorMessage("");
 
@@ -148,8 +134,7 @@ export default function CheckoutPage() {
           renewOnly,
           termsAccepted,
           amountInRupees: payTodayAmount,
-          courseId: course.id,
-          courseTitle: course.title,
+          ...(!renewOnly && { courseId: course.id, courseTitle: course.title }),
         }),
       });
       if (cashfreeRes.status === 401) {
@@ -241,7 +226,7 @@ export default function CheckoutPage() {
       {!renewOnly && <Link className="block underline" href={addLearnerHref}>Add a learner</Link>}
     </main>;
   }
-  if(course.id!==courseId)return <main className="p-10">{unavailable?"Course unavailable":"Loading course..."}</main>;
+  if (!renewOnly && course.id !== courseId) return <main className="p-10">{unavailable ? "Course unavailable" : "Loading course..."}</main>;
   if (authLoading && !user) {
     return (
       <div className="relative flex min-h-screen w-full items-center justify-center bg-[#F4F3EE]">
@@ -252,6 +237,23 @@ export default function CheckoutPage() {
         />
       </div>
     );
+  }
+
+  if (renewOnly && targetStudent && (subscription.status === "none" || alreadyCovered)) {
+    return <div className="flex min-h-screen bg-[#F4F3EE]">
+      <AppSidebar activeItem="explore" />
+      <main id="main" className="min-w-0 flex-1 p-6 text-[#0B0C0F] sm:p-10">
+        <section className="mx-auto max-w-xl space-y-4 rounded-[28px] border border-[#E3E0D9] bg-white p-6">
+          <h1 className="text-xl font-bold">{alreadyCovered ? "Subscription is active" : "Start a learner subscription"}</h1>
+          <p className="text-[#5A5F6B]">{alreadyCovered ? `${studentFirstName} can keep learning on the current plan.`
+            : `${studentFirstName} doesn’t have a previous subscription. Choose a course to start a plan.`}</p>
+          <Link className="font-semibold text-[#A53F16] underline" href={alreadyCovered ? "/home" : "/explore"}
+            onClick={() => setActiveStudent(targetStudent)}>
+            {alreadyCovered ? "Back to Learner Home" : "Explore courses"}
+          </Link>
+        </section>
+      </main>
+    </div>;
   }
 
   return (
@@ -297,7 +299,8 @@ export default function CheckoutPage() {
                         </span>
                       </div>
                       <p className="mt-0.5 text-xs text-[#5A5F6B]">
-                        {studentGrade ? "Grade " + studentGrade : "Grade required"} · Course grades {course.grades.replace("Grades ", "")}
+                        {studentGrade ? "Grade " + studentGrade : "Grade required"}
+                        {!renewOnly && " · Course grades " + course.grades.replace("Grades ", "")}
                       </p>
                     </div>
                   </div>
@@ -329,8 +332,7 @@ export default function CheckoutPage() {
                   </h2>
                 </div>
                 <p className="mt-1 text-xs text-[#5A5F6B]">
-                  {renewOnly && alreadyCovered ? "This learner’s plan is still active." :
-                    renewOnly && !mayRenew ? "Renewal is available after a previous plan expires." :
+                  {renewOnly && !mayRenew ? "Checking whether this learner can renew." :
                     alreadyCovered ? "This course is included in the learner’s current plan." :
                     `Includes ${subscriptionGstPercent}% GST. Renew manually after each paid period.`}
                 </p>
@@ -509,16 +511,16 @@ export default function CheckoutPage() {
                 </label>
                 {/* Pay Button */}
                 {!renewOnly && unavailable && <button type="button" onClick={refresh}>Retry loading course</button>}
-                {targetStudentId && coverage?.studentId !== targetStudentId && (
-                  coverageFailure === targetStudentId
-                    ? <button type="button" onClick={() => { setCoverageFailure(null); setCoverageAttempt(attempt => attempt + 1); }}>Retry checking plan status</button>
+                {targetStudentId && !subscription.status && (
+                  subscription.error
+                    ? <button type="button" onClick={subscription.retry}>Retry checking plan status</button>
                     : <p role="status">Checking the learner’s subscription…</p>
                 )}
                 <button
                   type="submit"
                   form="checkout-parent-details"
                   disabled={isProcessing || !termsAccepted || (renewOnly ? !mayRenew : !live) ||
-                    (!!studentIdParam && !targetStudent) || (!!targetStudentId && coverage?.studentId !== targetStudentId)}
+                    !targetStudent || !subscription.status}
                   className="mt-6 flex w-full items-center justify-center gap-2 rounded-2xl bg-gradient-to-r from-[#FF6026] to-[#FF7A45] px-6 py-4 text-sm font-semibold text-white shadow-[0px_4px_16px_rgba(255,96,38,0.35)] transition-all duration-200 hover:scale-[1.01] active:scale-[0.99] disabled:opacity-70 cursor-pointer"
                 >
                   {isProcessing ? (

@@ -13,7 +13,9 @@ it("keeps admin accounts out of tutor profile and preserves tutor deep links", a
     .mockImplementationOnce(async () => Response.json({ role: "TUTOR" })));
   const admin = await middleware(request("/tutor#profile"));
   expect(admin.status).toBe(307);
-  expect(admin.headers.get("location")).toBe("/admin#");
+  const location = admin.headers.get("location")!;
+  expect(() => new URL(location)).not.toThrow();
+  expect(location.endsWith("/admin#")).toBe(true);
   expect((await middleware(request("/tutor#profile"))).headers.get("x-middleware-next")).toBe("1");
   expect(portalDestination("/admin", "/tutor#profile")).toBe("/admin");
   expect(portalDestination("/tutor", "/tutor#profile")).toBe("/tutor#profile");

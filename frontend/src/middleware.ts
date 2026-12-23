@@ -39,7 +39,8 @@ export async function middleware(req: NextRequest) {
     }
     if (tutor && role === "SUPER_ADMIN") {
       // Keep the browser origin and clear tutor-only fragments such as #profile.
-      return new NextResponse(null, { status: 307, headers: { Location: "/admin#", "Cache-Control": "no-store" } });
+      const adminUrl = new URL("/admin#", req.url);
+      return NextResponse.redirect(adminUrl, { status: 307, headers: { "Cache-Control": "no-store" } });
     }
     if (tutor && role !== "TUTOR") {
       login.searchParams.set("error", "tutor_only");

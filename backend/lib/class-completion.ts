@@ -8,6 +8,7 @@ export async function closeEndedClasses(db: Db, scope: Filter<Document> = {}, no
   }, [{
     $set: {
       status: "COMPLETED",
+      meetingUrl: "",
       completedAt: { $dateToString: { date: "$endsAt", timezone: "UTC" } },
       completionSource: "SCHEDULED_END",
       updatedAt: now,
