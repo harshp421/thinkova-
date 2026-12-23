@@ -183,7 +183,7 @@ export async function POST(req: NextRequest) {
             : action === "reopen"
               ? q.status === "answered"
               : action === "resolve"
-                ? q.status === "waiting"
+                ? q.status === "waiting" || (staff && q.status === "submitted" && Boolean(q.tutorReply))
                 : q.status === "waiting" || q.status === "answered";
         const conflict = () => fail("This conversation changed. Review the latest messages.", 409);
         if (!valid || revision !== (q.revision ?? 0)) return conflict();

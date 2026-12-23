@@ -4,6 +4,7 @@ import { ArrowRight, Maximize, Minimize, Pause, Play, Search, X, Volume2, Volume
 import { AdaptiveVideo } from "../learning/AdaptiveVideo";
 import { useAuth } from "@/lib/auth-context";
 import { uploadSourceRecording, queueRecording } from "@/lib/chunked-video-client";
+import { ACTIVE_RECORDING_POLL_MS, IDLE_RECORDING_POLL_MS, startRecordingPoll } from "@/lib/recording-poll";
 import type { RecordingReview } from "@shared/lib/recording-review";
 import s from "./RecordingLibrary.module.css";
 
@@ -217,26 +218,24 @@ export function RecordingLibrary() {
   const [error, setError] = useState(false);
   const [refresh, setRefresh] = useState(0);
   useEffect(() => {
-    const controller = new AbortController();
-    let pending = false;
-    function load() {
-      if (pending || document.hidden || !navigator.onLine) return;
-      pending = true;
-      void fetch("/api/tutor/recordings", { cache: "no-store", signal: controller.signal })
-      .then(async (response) => {
-        if (!response.ok) throw Error();
-        const body = await response.json();
-        if (!controller.signal.aborted) { setRows(body.recordings); setReviews(body.reviews || []); setError(false); }
-      })
-      .catch(() => {
-        if (!controller.signal.aborted) setError(true);
-      }).finally(() => { pending = false; });
-    }
-    load();
-    const timer = setInterval(load, 5000);
-    document.addEventListener("visibilitychange", load);
-    window.addEventListener("online", load);
-    return () => { controller.abort(); clearInterval(timer); document.removeEventListener("visibilitychange", load); window.removeEventListener("online", load); };
+    return startRecordingPoll(async (signal) => {
+      try {
+        const response = await fetch("/api/tutor/recordings", { cache: "no-store", signal });
+        if (!response.ok) throw new Error("Could not load recordings.");
+        const body: { recordings: Recording[]; reviews?: ReviewStatus[] } = await response.json();
+        const nextReviews = body.reviews ?? [];
+        if (!signal.aborted) {
+          setRows(body.recordings);
+          setReviews(nextReviews);
+          setError(false);
+        }
+        const processing = nextReviews.some(({ job }) => job?.state === "queued" || job?.state === "running");
+        return processing ? ACTIVE_RECORDING_POLL_MS : IDLE_RECORDING_POLL_MS;
+      } catch {
+        if (!signal.aborted) setError(true);
+        return IDLE_RECORDING_POLL_MS;
+      }
+    });
   }, [refresh]);
   const selected = rows?.find((r) => r.id === id);
   const matches = (rows || []).filter((r) =>

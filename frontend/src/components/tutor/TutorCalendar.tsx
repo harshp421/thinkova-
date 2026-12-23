@@ -2,6 +2,8 @@
 import { useEffect, useState, useRef } from "react";
 import { Check, ChevronLeft, ChevronRight } from "lucide-react";
 import type { ClassAssignment, TutorClassSession as Session } from "@shared/lib/class-session-schema";
+import { onClassCompletion } from "@/lib/class-completion-events";
+import { ClassAttendance } from "./ClassAttendance";
 import s from "./Calendar.module.css";
 const path = "/api/tutor/class-sessions";
 const ist = "Asia/Kolkata";
@@ -155,6 +157,8 @@ export function TutorCalendar({ name, history }: { name: string; history: boolea
   const [stage, setStage] = useState<"details" | "check" | "live">("details");
   const [stats, setStats] = useState<{ registered: number; present: number }>();
   const [joining, setJoining] = useState(false);
+  const [notice, setNotice] = useState("");
+  const openTabsRef = useRef<Map<string, Window>>(new Map());
   useEffect(() => {
     function sync() {
       setId(location.hash.startsWith("#calendar/") ? location.hash.slice(10) : "");
@@ -169,9 +173,14 @@ export function TutorCalendar({ name, history }: { name: string; history: boolea
   useEffect(() => {
     const controller = new AbortController();
     let pending = false;
+    let refreshQueued = false;
+    let hasLiveClass = false;
+    let lastLoad = 0;
     async function load() {
-      if (document.hidden || pending) return;
+      const hasOpenMeeting = openTabsRef.current.size > 0;
+      if (controller.signal.aborted || (!hasOpenMeeting && document.hidden) || pending) return;
       pending = true;
+      lastLoad = Date.now();
       try {
         const all: Session[] = [];
         for (let offset = 0; ; offset += 50) {
@@ -185,6 +194,26 @@ export function TutorCalendar({ name, history }: { name: string; history: boolea
           all.push(...data.classes);
           if (!data.hasMore) break;
         }
+        hasLiveClass = all.some((item) => item.status === "ONGOING");
+        const nowMs = Date.now();
+        let closedAny = false;
+        for (const [classIdKey, win] of Array.from(openTabsRef.current.entries())) {
+          if (win.closed) {
+            openTabsRef.current.delete(classIdKey);
+            continue;
+          }
+          const match = all.find((c) => c.id === classIdKey);
+          const stillLive = match && match.status === "ONGOING" && Date.parse(match.endsAt) > nowMs;
+          if (!stillLive) {
+            try { win.close(); } catch { /* ignore cross-origin close restrictions */ }
+            openTabsRef.current.delete(classIdKey);
+            closedAny = true;
+          }
+        }
+        if (closedAny) {
+          setStage("details");
+          setNotice("The host ended this class. The meeting link is no longer active.");
+        }
         setItems(all.sort((a, b) => a.startsAt.localeCompare(b.startsAt)));
         setError("");
       } catch (e) {
@@ -192,14 +221,25 @@ export function TutorCalendar({ name, history }: { name: string; history: boolea
       } finally {
         pending = false;
         setLoading(false);
+        if (refreshQueued) {
+          refreshQueued = false;
+          void load();
+        }
       }
     }
     void load();
-    const timer = setInterval(load, 15000);
+    const timer = setInterval(() => {
+      if (openTabsRef.current.size > 0 || hasLiveClass || Date.now() - lastLoad >= 15000) void load();
+    }, 5000);
+    const unsubscribe = onClassCompletion(() => {
+      if (pending) refreshQueued = true;
+      else void load();
+    });
     document.addEventListener("visibilitychange", load);
     return () => {
       controller.abort();
       clearInterval(timer);
+      unsubscribe();
       document.removeEventListener("visibilitychange", load);
     };
   }, []);
@@ -245,11 +285,13 @@ export function TutorCalendar({ name, history }: { name: string; history: boolea
     }
     tab.opener = null;
     setJoining(true);
+    setNotice("");
     try {
       const res = await fetch(path + "/" + encodeURIComponent(c.id), { method: "POST" });
       const data = await res.json();
       if (!res.ok) throw Error(data.error);
       tab.location.replace(data.joinUrl);
+      openTabsRef.current.set(c.id, tab);
       setStage("live");
       window.scrollTo(0, 0);
     } catch (e) {
@@ -310,6 +352,7 @@ export function TutorCalendar({ name, history }: { name: string; history: boolea
           </p>
         </header>
       )}
+      {notice && <p role="status">{notice}</p>}
       {error && <p role="alert">{error}</p>}
       {loading ? (
         <p>Loading classes…</p>
@@ -474,6 +517,13 @@ export function TutorCalendar({ name, history }: { name: string; history: boolea
               )}
             </div>
           </section>
+          {(live || done) && (
+            <section className={s.card}>
+              <h2>Class attendance</h2>
+              <p>Mark attending students as Present so they can submit class feedback once the session ends.</p>
+              <ClassAttendance key={item.id} session={item} />
+            </section>
+          )}
           {!room && !check && (
             <section className={s.card}>
               <h2>{done ? "After class" : "Before class"}</h2>

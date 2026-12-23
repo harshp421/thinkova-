@@ -272,7 +272,8 @@ export function updateTutorClass(req: NextRequest, id: string) {
       if(input.action==="status" && input.status==="ONGOING" && new Date()>=current.endsAt) throw new ClassError(409,"Reschedule this expired class before starting.");
       const changes = input.action === "edit" ? schedule(input) : { status: input.status,
         ...(input.status==="ONGOING"?{hostUserId:account.userId,hostName:account.fullName||account.username,startedAt:new Date().toISOString()}:
-        input.status==="COMPLETED"?{completedAt:new Date().toISOString()}:{}) };
+        input.status==="COMPLETED"?{completedAt:new Date().toISOString(),meetingUrl:""}:
+        input.status==="CANCELLED"?{meetingUrl:""}:{}) };
       if(input.action==="edit"){
         const batch=await assignedBatch(db,account,current.batchId,current.courseId,session);
         if(!await availableClassSlot(db,batch,current,current.tutorId,changes,session))
