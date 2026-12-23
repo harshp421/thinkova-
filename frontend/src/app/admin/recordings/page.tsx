@@ -7,6 +7,7 @@ import { CheckCircle2, CirclePlay, Upload, X } from "lucide-react";
 import { AdminDashboard } from "../AdminDashboard";
 import { useAuth } from "@/lib/auth-context";
 import { queueRecording, uploadSourceRecording } from "@/lib/chunked-video-client";
+import { ACTIVE_RECORDING_POLL_MS, IDLE_RECORDING_POLL_MS, startRecordingPoll } from "@/lib/recording-poll";
 import type { ClassAssignment, TutorClassSession } from "@shared/lib/class-session-schema";
 import { AdaptiveVideo } from "@/components/learning/AdaptiveVideo";
 import s from "./recordings.module.css";
@@ -68,38 +69,23 @@ export default function PublishedRecordings() {
 
   useEffect(() => {
     if (reviewId || (stage !== "list" && stage !== "confirmation")) return;
-    const controller = new AbortController();
-    let pending = false;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    let hasActiveWork = false;
-    async function load() {
-      clearTimeout(timer);
-      if (pending || controller.signal.aborted || document.hidden || !navigator.onLine) return;
-      pending = true;
+    return startRecordingPoll(async (signal) => {
       try {
-        const response = await fetch(endpoint, { cache: "no-store", signal: controller.signal });
-        const data = await response.json();
+        const response = await fetch(endpoint, { cache: "no-store", signal });
+        const data: { recordings: Entry[]; error?: string } = await response.json();
         if (!response.ok) throw Error(data.error);
-        if (!controller.signal.aborted) {
-          hasActiveWork = data.recordings.some((row: Entry) => row.status === "DELETING" ||
-            (["UPLOADING", "STAGED", "APPROVED"].includes(row.status) && row.job?.state !== "failed"));
+        if (!signal.aborted) {
           setRows(data.recordings); setError("");
-          select(previous => previous && data.recordings.find((row: Entry) => row.id === previous.id && row.status === "READY"));
+          select(previous => previous && data.recordings.find(row => row.id === previous.id && row.status === "READY"));
         }
-      } catch (err) { if (!controller.signal.aborted) setError((err as Error).message || "Could not load recordings."); }
-      finally {
-        pending = false;
-        if (!controller.signal.aborted && !document.hidden && navigator.onLine) {
-          timer = setTimeout(load, hasActiveWork ? 15000 : 60000);
-        }
+        const hasActiveWork = data.recordings.some(row => row.status === "DELETING" ||
+          (["UPLOADING", "STAGED", "APPROVED"].includes(row.status) && row.job?.state !== "failed"));
+        return hasActiveWork ? ACTIVE_RECORDING_POLL_MS : IDLE_RECORDING_POLL_MS;
+      } catch (err) {
+        if (!signal.aborted) setError((err as Error).message || "Could not load recordings.");
+        return IDLE_RECORDING_POLL_MS;
       }
-    }
-    void load();
-    document.addEventListener("visibilitychange", load);
-    window.addEventListener("online", load);
-    return () => {
-      controller.abort(); clearInterval(timer); document.removeEventListener("visibilitychange", load); window.removeEventListener("online", load);
-    };
+    });
   }, [refresh, reviewId, stage]);
 
   useEffect(() => {

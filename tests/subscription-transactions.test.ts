@@ -116,12 +116,15 @@ describe("learner subscription checkout", () => {
     expect((await verify(new Request(endpoint + "?studentId=" + a.studentId, { headers: staff }))).status).toBe(403);
     expect((await deliver(a.orderId, 349, false)).status).toBe(200);
     expect(await getLearnerSubscription(a.studentId)).toBeNull();
+    const planStatus = () => verify(new Request(endpoint + "?studentId=" + a.studentId, { headers }));
+    expect(await (await planStatus()).json()).toMatchObject({ expiresAt: null, plan: null });
     expect(await verifiedProgress(headers, a.studentId)).toMatchObject({ isEnrolled: false, progress: null });
     attempts.set(a.orderId, [attempt(a.orderId, 349)]);
     const verification = () => verify(new Request(endpoint + "?orderId=" + a.orderId, { headers }));
     const [lookup, callback] = await Promise.all([verification(), deliver(a.orderId, 349)]);
     expect(await lookup.json()).toMatchObject({ isPaid: true, subscriptionPlan: "monthly" });
     expect(callback.status).toBe(200);
+    expect(await (await planStatus()).json()).toMatchObject({ expiresAt: expect.any(String), plan: "monthly" });
     expect(await dbRouter.count("subscription_applied_orders", { studentId: a.studentId }, "commerce")).toBe(1);
     expect(await verifiedProgress(headers, a.studentId)).toMatchObject({ isEnrolled: true });
 
@@ -136,6 +139,7 @@ describe("learner subscription checkout", () => {
 
     const expired = new Date(Date.now() - 1000);
     await dbRouter.update("learner_subscriptions", a.studentId, { expiresAt: expired }, "commerce");
+    expect(await (await planStatus()).json()).toMatchObject({ expiresAt: expired.toISOString(), plan: "monthly" });
     const terms = await dbManager.commerce.getEnrollmentsByStudentId(a.studentId);
     for (const term of terms) await dbRouter.update("enrollments", term.id, { subscriptionAccessUntil: expired }, "commerce");
     expect(await verifiedProgress(headers, a.studentId)).toMatchObject({ isEnrolled: false, progress: null });
@@ -145,7 +149,8 @@ describe("learner subscription checkout", () => {
     await dbRouter.update("batches", "batch_dps_01", { status: "COMPLETED" }, "schools");
     expect((await checkout(request({ ...payload, studentId: a.studentId }, headers))).status).toBe(409);
     const beforeRenewal = await dbManager.commerce.getEnrollmentsByStudentId(a.studentId);
-    const renewBody = { ...payload, renewOnly: true, studentId: a.studentId, subscriptionPlan: "yearly", termsAccepted: true };
+    const renewBody = { parentName: payload.parentName, parentEmail: payload.parentEmail, parentPhone: payload.parentPhone,
+      renewOnly: true, studentId: a.studentId, subscriptionPlan: "yearly", termsAccepted: true };
     const renewal = () => checkout(request(renewBody, headers));
     const [b, duplicate] = await Promise.all([renewal(), renewal()].map(async result => (await result).json()));
     expect(b).toMatchObject({ amount: 2999, enrollmentId: a.enrollmentId });
