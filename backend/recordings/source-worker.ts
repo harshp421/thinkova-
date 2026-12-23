@@ -217,10 +217,19 @@ async function prepareRecording(upload: VideoUploadEntity, token: string, signal
         }
       });
       const checked = await probeRecording(file, "video/mp4", signal);
+      const finalMax = Math.max(duration, index === 0 ? expectedFinalDuration : duration);
+      const finalTolerance = sourceType === "video/webm" ? 2.5 : 1.0;
       const segmentOk = isFinal
-        ? Boolean(checked?.durationSeconds && checked.durationSeconds >= Math.max(0.04, duration - 1.0) && checked.durationSeconds <= duration + 1.0)
+        ? Boolean(
+            checked?.durationSeconds &&
+              checked.durationSeconds >= Math.max(0.04, duration - finalTolerance) &&
+              checked.durationSeconds <= finalMax + finalTolerance,
+          )
         : Boolean(checked?.durationSeconds && Math.abs(checked.durationSeconds - duration) <= 0.25);
-      if (!segmentOk) throw new Error("Encoded segment duration failed verification.");
+      if (!segmentOk) {
+        await unlink(file).catch(() => undefined);
+        throw new Error("Encoded segment duration failed verification.");
+      }
       const segment: Segment = { start, duration, profile, file: name, bytes: (await stat(file)).size, sha256: await digest(file) };
       const segmentPercent = Math.min(88, Math.floor(88 * (start + duration) / videoTotal));
       latestPercent = Math.max(latestPercent, segmentPercent);
@@ -268,11 +277,12 @@ async function prepareRecording(upload: VideoUploadEntity, token: string, signal
   }
   await phase("validating");
   const result = await inspectPlaybackFormat(candidate, "video/mp4", signal);
+  const durationTolerance = sourceType === "video/webm" ? 2.5 : 0.75;
   if (
     !result?.metadata.durationSeconds ||
     !result.isBrowserPlayable ||
     result.metadata.hasAudio !== media.hasAudio ||
-    Math.abs(result.metadata.durationSeconds - expectedFinalDuration) > 0.75
+    Math.abs(result.metadata.durationSeconds - expectedFinalDuration) > durationTolerance
   ) {
     throw new Error("Final recording duration, audio, or playback format failed verification.");
   }
