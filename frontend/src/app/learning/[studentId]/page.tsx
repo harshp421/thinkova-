@@ -20,7 +20,6 @@ import {
   CourseSubTab,
 
   CourseRoadmapSection,
-  LearnPlaySection,
   LiveClassesSection,
   ProgressCertificatesSection,
   LessonPlayerSection,
@@ -30,12 +29,15 @@ import {
 } from "@/components/learning";
 import { LoadingSessionOverlay } from "@/components/ui/LoadingSessionOverlay";
 import { ClassFeedback } from "@/components/learning/ClassFeedback";
+import { ManagedLearnPlay } from "@/components/learning/ManagedLearnPlay";
+import { GameProgress } from "@/components/learning/GameProgress";
+import type { LearningAttempt } from "@shared/lib/learning-checkpoint";
 
 export default function MyLearningPage() {
   const router = useRouter();
   const params = useParams();
   const searchParams = useSearchParams();
-  const { user, activeStudent, isLoading: authLoading, sessionError, retrySession } = useAuth();
+  const { user, activeStudent, students, isLoading: authLoading, sessionError, retrySession } = useAuth();
 
   // Authentication Guard: require login to view learning content
   useEffect(() => {
@@ -51,9 +53,12 @@ export default function MyLearningPage() {
   const requestedCourse = searchParams.get("courseId");
 
   const [completedLevels, setCompletedLevels] = useState<number>(0);
+  const [completedVideoWeeks, setCompletedVideoWeeks] = useState<number[]>([]);
   const [isEnrolled, setIsEnrolled] = useState<boolean>(Boolean(activeStudent?.isEnrolled));
   const [activeCourseId, setActiveCourseId] = useState<string>("");
   const [activeCourseTitle, setActiveCourseTitle] = useState<string>("");
+  const [progressRetry, setProgressRetry] = useState(0);
+  const [progressUnavailable, setProgressUnavailable] = useState(false);
   const [isSwitchCourseOpen, setIsSwitchCourseOpen] = useState<boolean>(false);
   const [otherCourses, setOtherCourses] = useState<Array<{ id: string; title: string; batchDate?: string; image?: string }>>([]);
   const [dynamicLevels, setDynamicLevels] = useState<Array<{
@@ -74,18 +79,35 @@ export default function MyLearningPage() {
 
   useEffect(() => {
     const controller = new AbortController();
+    setProgressUnavailable(false);
+    setIsEnrolled(false);
+    setActiveCourseId("");
+    setActiveCourseTitle("");
+    setCompletedLevels(0);
+    setDynamicLevels([]);
+    async function load(path: string) {
+      for (const timeout of [12_000, 30_000]) {
+        try {
+          const response = await fetch(path, { cache: "no-store", signal: AbortSignal.any([controller.signal, AbortSignal.timeout(timeout)]) });
+          if (response.ok || response.status < 500) return response;
+        } catch { if (controller.signal.aborted) throw new Error("Request cancelled"); }
+      }
+      throw new Error("Learning service unavailable");
+    }
     async function fetchStudentProgress() {
       if (!studentId) return;
       try {
         const course = requestedCourse ? "&courseId=" + encodeURIComponent(requestedCourse) : "";
-        const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(12000)]);
-        const [progressRes, studentDetailRes] = await Promise.all([
-          fetch(`/api/learning/progress?studentId=${encodeURIComponent(studentId)}${course}`, { signal }),
-          fetch(`/api/learning/student/${encodeURIComponent(studentId)}?${course.slice(1)}`, { signal }),
+        const [progress, studentDetail] = await Promise.allSettled([
+          load(`/api/learning/progress?studentId=${encodeURIComponent(studentId)}${course}`),
+          load(`/api/learning/student/${encodeURIComponent(studentId)}?${course.slice(1)}`),
         ]);
         if (controller.signal.aborted) return;
+        const progressRes = progress.status === "fulfilled" ? progress.value : undefined;
+        const studentDetailRes = studentDetail.status === "fulfilled" ? studentDetail.value : undefined;
+        if (!progressRes?.ok && !studentDetailRes?.ok) setProgressUnavailable(true);
 
-        if (progressRes.ok) {
+        if (progressRes?.ok) {
           const data = await progressRes.json();
           const hasEnrolment = Boolean(data.isEnrolled);
           setIsEnrolled(hasEnrolment);
@@ -105,9 +127,15 @@ export default function MyLearningPage() {
           } else if (data.detailedProgress) {
             setCompletedLevels(data.detailedProgress.levelsDone || 0);
           }
+          const videoWeeks = Array.isArray(data.completedVideoWeeks)
+            ? data.completedVideoWeeks
+            : Array.isArray(data.progress?.completedVideoWeeks)
+              ? data.progress.completedVideoWeeks
+              : [];
+          setCompletedVideoWeeks(videoWeeks);
         }
 
-        if (studentDetailRes.ok) {
+        if (studentDetailRes?.ok) {
           const detail = await studentDetailRes.json();
           if (detail.isEnrolled) {
             setIsEnrolled(true);
@@ -125,13 +153,20 @@ export default function MyLearningPage() {
             setOtherCourses(detail.otherCourses);
           }
         }
-      } catch {
-        // Fallback default 0 for new students
-      }
+      } catch { if (!controller.signal.aborted) setProgressUnavailable(true); }
     }
     fetchStudentProgress();
     return () => controller.abort();
-  }, [studentId, requestedCourse]);
+  }, [studentId, requestedCourse, progressRetry]);
+
+  useEffect(() => {
+    const learner = students.find(row => row.id === studentId);
+    const course = requestedCourse && learner?.activeCourseIds?.includes(requestedCourse) ? requestedCourse : !requestedCourse ? learner?.activeEnrollment?.courseId : undefined;
+    if (learner?.isEnrolled && course) {
+      setIsEnrolled(true);
+      setActiveCourseId(previous => previous || course);
+    }
+  }, [students, studentId, requestedCourse, progressRetry]);
 
   const totalLevels = dynamicLevels.length > 0 ? dynamicLevels.length : 8;
   const currentLevel = Math.min(totalLevels, completedLevels + 1);
@@ -175,6 +210,18 @@ export default function MyLearningPage() {
   const [activeRoadmapModuleId, setActiveRoadmapModuleId] = useState<string | null>(initialModuleId);
   const [completedModuleIds, setCompletedModuleIds] = useState<string[]>([]);
   const [totalXp, setTotalXp] = useState<number>(0);
+  const [verifiedGame, setVerifiedGame] = useState<{ scope: string; attempts: LearningAttempt[]; enabledModules: string[] }>();
+  const gameScope = studentId + ":" + activeCourseId;
+  useEffect(() => {
+    if (!studentId || !activeCourseId) return;
+    const controller = new AbortController();
+    fetch("/api/learning/games?" + new URLSearchParams({ studentId, courseId: activeCourseId, summary: "1" }), { signal: controller.signal, cache: "no-store" })
+      .then(response => response.ok ? response.json() : null)
+      .then(data => { if (!controller.signal.aborted && data?.enabled) setVerifiedGame({ scope: gameScope, attempts: data.attempts ?? [], enabledModules: data.enabledModules ?? [] }); })
+      .catch(() => undefined);
+    return () => controller.abort();
+  }, [studentId, activeCourseId, gameScope]);
+  const managedGame = verifiedGame?.scope === gameScope ? verifiedGame : undefined;
 
   // Load persisted Road map module progress & XP from localStorage per student + course
   const roadmapStorageKey = `thinkova_roadmap_v1_${studentId}_${activeCourseId || "default"}`;
@@ -182,6 +229,8 @@ export default function MyLearningPage() {
     if (!studentId) return;
     try {
       const raw = window.localStorage.getItem(roadmapStorageKey);
+      setCompletedModuleIds([]);
+      setTotalXp(0);
       if (raw) {
         const parsed = JSON.parse(raw) as { completedIds?: string[]; xp?: number };
         if (Array.isArray(parsed.completedIds)) setCompletedModuleIds(parsed.completedIds);
@@ -572,6 +621,13 @@ export default function MyLearningPage() {
                       <button className="rounded-full bg-[#ff6026] px-5 py-3 text-sm font-semibold text-white" onClick={() => setIsAskModalOpen(true)}>Ask a question</button></div>
                     {conversation}</section>}
                   {/* Subtab 1: Courses Roadmap */}
+                  {courseSubTab === "courses" && activeCourseId && (
+                    <GameProgress
+                      key={studentId + activeCourseId + ":" + (managedGame?.attempts.length ?? 0) + ":" + (managedGame?.attempts.filter(a => a.completed).length ?? 0)}
+                      studentId={studentId}
+                      courseId={activeCourseId}
+                    />
+                  )}
                   {courseSubTab === "courses" && (
                     <CourseRoadmapSection
                       isLessonCompleted={isLessonCompleted}
@@ -579,8 +635,10 @@ export default function MyLearningPage() {
                       currentLevel={currentLevel}
                       courseTitle={activeCourseTitle || "AI for Young Creators"}
                       dynamicLevels={dynamicLevels}
-                      completedModuleIds={completedModuleIds}
+                      completedModuleIds={managedGame ? [...completedModuleIds.filter(id => !managedGame.enabledModules.includes(id)), ...managedGame.attempts.filter(attempt => attempt.completed).map(attempt => attempt.moduleId)] : completedModuleIds}
+                      completedVideoWeeks={completedVideoWeeks}
                       totalXp={totalXp}
+                      verifiedXp={managedGame ? managedGame.attempts.reduce((sum, attempt) => sum + attempt.xp, 0) : undefined}
                       selectedWeekNumber={activeWeekNumber}
                       onSelectWeek={(wk) => {
                         setActiveWeekNumber(wk);
@@ -622,7 +680,9 @@ export default function MyLearningPage() {
                       onNavigateBuildTask={(tid) =>
                         navigateView("build-task", { taskId: tid || "level-6-memory" })
                       }
-                      onNavigateLesson={() => navigateView("lesson", { weekNumber: currentLevel })}
+                      onNavigateLesson={(weekStr) =>
+                        navigateView("lesson", { weekNumber: Number(weekStr) || currentLevel })
+                      }
                     />
                   )}
                 </>
@@ -634,9 +694,12 @@ export default function MyLearningPage() {
           {/* ========================================================================= */}
           {/* VIEW A2: INTERACTIVE LEARN & PLAY MODULE RUNNER                           */}
           {/* ========================================================================= */}
-          {activeView === "learn-play" && activeRoadmapModule && (
-            <LearnPlaySection
-              key={activeRoadmapModule.id}
+          {activeView === "learn-play" && activeRoadmapModule && activeCourseId && isEnrolled && (
+            <ManagedLearnPlay
+              key={studentId + activeCourseId + activeRoadmapModule.id}
+              studentId={studentId}
+              courseId={activeCourseId}
+              onVerifiedComplete={attempt => setVerifiedGame(previous => ({ scope: gameScope, enabledModules: previous?.scope === gameScope ? previous.enabledModules : [attempt.moduleId], attempts: [...(previous?.scope === gameScope ? previous.attempts.filter(row => row.moduleId !== attempt.moduleId) : []), attempt] }))}
               courseTitle={activeCourseTitle || "AI for Young Creators"}
               module={activeRoadmapModule}
               totalModulesInWeek={activeModuleWeek.modules.length}
@@ -659,37 +722,81 @@ export default function MyLearningPage() {
               }}
             />
           )}
+          {activeView === "learn-play" && (!activeCourseId || !isEnrolled) && (
+            <section className="rounded-2xl bg-white p-6" role="status">
+              <p>{progressUnavailable ? "Learning progress could not be loaded." : "Checking your course access…"}</p>
+              <button type="button" className="underline" onClick={() => setProgressRetry(value => value + 1)}>Retry</button>
+            </section>
+          )}
 
           {/* ========================================================================= */}
           {/* VIEW B: INTERACTIVE LESSON VIDEO PLAYER                                   */}
           {/* ========================================================================= */}
-          {activeView === "lesson" && (
-            <LessonPlayerSection
-              studentId={studentId}
-              courseId={activeCourseId}
-              courseTitle={activeCourseTitle}
-              weekNumber={activeWeekNumber}
-              onSelectWeek={(week) => navigateView("lesson", { weekNumber: week })}
-              isLessonCompleted={isLessonCompleted}
-              setIsLessonCompleted={setIsLessonCompleted}
-              onNavigateRoadmap={() => navigateView("course", { weekNumber: activeWeekNumber })}
-              onNextLesson={() => {
-                const wk = ROADMAP_WEEKS.find((w) => w.weekNumber === activeWeekNumber) || ROADMAP_WEEKS[0]!;
-                const firstMod = wk.modules[0];
-                if (firstMod) {
-                  handleCompleteRoadmapModule(firstMod, firstMod.xpReward);
+          {activeView === "lesson" && (() => {
+            const lessonWeek = ROADMAP_WEEKS.find((w) => w.weekNumber === activeWeekNumber) || ROADMAP_WEEKS[0]!;
+            const firstMod = lessonWeek.modules[0];
+            return (
+              <LessonPlayerSection
+                studentId={studentId}
+                courseId={activeCourseId}
+                courseTitle={activeCourseTitle}
+                weekNumber={activeWeekNumber}
+                onSelectWeek={(week) => {
+                  setIsLessonCompleted(false);
+                  navigateView("lesson", { weekNumber: week });
+                }}
+                isLessonCompleted={isLessonCompleted}
+                setIsLessonCompleted={setIsLessonCompleted}
+                onVideoEnded={({ weekNumber: wk, lessonTitle }) => {
+                  setCompletedVideoWeeks((prev) =>
+                    prev.includes(wk) ? prev : [...prev, wk].sort((a, b) => a - b)
+                  );
+                  if (!studentId || !activeCourseId) return;
+                  void fetch("/api/learning/progress", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({
+                      studentId,
+                      courseId: activeCourseId,
+                      action: "video_completed",
+                      weekNumber: wk,
+                      lessonTitle,
+                    }),
+                  }).catch(() => undefined);
+                }}
+                nextLabel={firstMod ? `Start Module 1: ${firstMod.gameLabel}` : "Start Learn & Play"}
+                nextSubtitle={
+                  firstMod
+                    ? `Up next: ${firstMod.title} · ${firstMod.gameLabel} · ${firstMod.durationMin} min`
+                    : undefined
                 }
-                setIsLessonCompleted(false);
-                navigateView("course", { weekNumber: activeWeekNumber });
-              }}
-              onNavigateQuiz={() => navigateView("quiz")}
-              onNavigateBuildTask={(tid) =>
-                navigateView("build-task", { taskId: tid || "level-6-memory" })
-              }
-              onOpenAskModal={() => setIsAskModalOpen(true)}
-              conversation={conversation}
-            />
-          )}
+                onNavigateRoadmap={() => {
+                  setIsLessonCompleted(false);
+                  navigateView("course", { weekNumber: activeWeekNumber });
+                }}
+                onNextLesson={() => {
+                  setIsLessonCompleted(false);
+                  if (firstMod) {
+                    if (!managedGame?.enabledModules.includes(firstMod.id)) {
+                      handleCompleteRoadmapModule(firstMod, firstMod.xpReward);
+                    }
+                    navigateView("learn-play", {
+                      weekNumber: firstMod.weekNumber,
+                      moduleId: firstMod.id,
+                    });
+                  } else {
+                    navigateView("course", { weekNumber: activeWeekNumber });
+                  }
+                }}
+                onNavigateQuiz={() => navigateView("quiz")}
+                onNavigateBuildTask={(tid) =>
+                  navigateView("build-task", { taskId: tid || "level-6-memory" })
+                }
+                onOpenAskModal={() => setIsAskModalOpen(true)}
+                conversation={conversation}
+              />
+            );
+          })()}
 
           {/* ========================================================================= */}
           {/* VIEW C: TEST QUIZ ENGINE                                                  */}

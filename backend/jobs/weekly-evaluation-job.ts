@@ -5,6 +5,7 @@ import { dbManager } from "../database/client";
 import { emailTemplates } from "../templates/email-templates";
 import { whatsappTemplates } from "../templates/whatsapp-templates";
 import { defaultDispatcher } from "../notifications/dispatcher";
+import { completedDelivery, deliverOnce } from "../notifications/delivery";
 
 export const weeklyEvaluationJob: JobDefinition<WeeklyAssessmentRecord> = {
   id: "job.weekly_evaluation_dispatch",
@@ -51,7 +52,7 @@ export const weeklyEvaluationJob: JobDefinition<WeeklyAssessmentRecord> = {
       });
 
       // 3. Dispatch Email
-      await defaultDispatcher.sendEmail({
+      const emailDelivery = await deliverOnce("assessment_deliveries", record.assessmentId + ":email", () => defaultDispatcher.sendEmail({
         to: record.parentEmail,
         subject: email.subject,
         html: email.html,
@@ -62,10 +63,11 @@ export const weeklyEvaluationJob: JobDefinition<WeeklyAssessmentRecord> = {
           levelNumber: record.levelNumber,
           jobId: context.jobId,
         },
-      });
+      }));
 
       // 4. Dispatch WhatsApp
-      await defaultDispatcher.sendWhatsApp({
+      const whatsappDelivery = !record.parentPhone?.trim() || completedDelivery(await deliverOnce("assessment_deliveries", record.assessmentId + ":whatsapp", idempotencyKey => defaultDispatcher.sendWhatsApp({
+        idempotencyKey,
         to: record.parentPhone,
         templateName: wa.templateName,
         fallbackText: wa.fallbackText,
@@ -75,7 +77,8 @@ export const weeklyEvaluationJob: JobDefinition<WeeklyAssessmentRecord> = {
           studentId: record.studentId,
           jobId: context.jobId,
         },
-      });
+      })));
+      if (!completedDelivery(emailDelivery) || !whatsappDelivery) continue;
 
       // 5. Mark as sent for idempotency
       await dbManager.commerce.markAlertSent("ASSESSMENT", record.assessmentId);

@@ -4,6 +4,7 @@ import { getSessionFromRequest } from "@backend/lib/auth-session";
 import { cashfreeClient } from "@backend/payments/cashfree";
 import { dbManager, dbRouter } from "@backend/database/client";
 import type { RefundEntity } from "@backend/database/types";
+import { owner } from "@backend/admin/learner-refunds";
 
 export const runtime = "nodejs";
 
@@ -66,8 +67,8 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "Order unavailable" }, { status: 404 });
     }
 
-    if(process.env.THINKOVA_OWNER_USER_ID?.trim()&&session.userId!==process.env.THINKOVA_OWNER_USER_ID.trim())return NextResponse.json({error:"Owner approval required."},{status:403})
     if (!isAdmin) return NextResponse.json({ error: "ThinkOva must review and approve refunds. Contact support to request one." }, { status: 403 });
+    if (!owner(session.userId)) return NextResponse.json({ error: "Owner approval required." }, { status: 403 });
 
     if (order.status !== "PAID") {
       return NextResponse.json(

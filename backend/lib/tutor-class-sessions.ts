@@ -1,5 +1,6 @@
 import { availableClassSlot, lockClassSchedule } from "@backend/admin/batch-schedule";
 import { closeEndedClasses } from "./class-completion";
+import { closeGoogleMeet, createGoogleMeet, googleMeetConfigured } from "./google-meet";
 import { isDashboardOrigin } from "@backend/lib/dashboard-origin";
 import {allowsLive,allowsReplay} from "@backend/lib/enrolment-access";
 import { publications } from "@backend/recordings/library";
@@ -24,6 +25,8 @@ import {
 import type { z } from "zod";
 
 type StoredClass = Omit<TutorClassSession, "startsAt" | "endsAt"> & {
+  googleMeetSpace?: string;
+  googleMeetOpeningUntil?: Date;
   hostUserId?:string;
   isSubstitution?:boolean;
   _id: string;
@@ -129,7 +132,8 @@ function classView(row: StoredClass): TutorClassSession {
   return {
     id: row.id, batchId: row.batchId, courseId: row.courseId, tutorId: row.tutorId,
     hostName:row.hostName,startedAt:row.startedAt,completedAt:row.completedAt,
-    title: row.title, weekNumber: row.weekNumber, prepNotes: row.prepNotes, meetingUrl: row.meetingUrl,
+    title: row.title, weekNumber: row.weekNumber, prepNotes: row.prepNotes, meetingUrl: row.googleMeetClosing ? "" : row.meetingUrl,
+    managedGoogleMeet: row.managedGoogleMeet, googleMeetClosing: row.googleMeetClosing,
     provider: row.provider, startsAt: row.startsAt.toISOString(), endsAt: row.endsAt.toISOString(),
     timezone: row.timezone, status: row.status, revision: row.revision,
     scheduleUpdatedAt: row.updatedAt?.toISOString(),
@@ -137,14 +141,16 @@ function classView(row: StoredClass): TutorClassSession {
 }
 
 function schedule(fields: z.infer<typeof createClassInput> | Extract<z.infer<typeof editClassInput>, { action: "edit" }>) {
-  const link = meetingLink(fields.meetingUrl, process.env.CLASS_MEETING_ALLOWED_HOSTS);
+  if (fields.managedGoogleMeet && fields.meetingUrl) throw new ClassError(400, "Choose a managed Google Meet or enter a meeting link.");
+  if (fields.managedGoogleMeet && !googleMeetConfigured()) throw new ClassError(503, "The Google Meet organizer is unavailable.");
+  const link = fields.managedGoogleMeet ? { meetingUrl: "", provider: "Google Meet" } : meetingLink(fields.meetingUrl, process.env.CLASS_MEETING_ALLOWED_HOSTS);
   if (!link) throw new ClassError(400, "Enter a supported HTTPS meeting link.");
   const startsAt = new Date(fields.startsAt);
   const endsAt = new Date(fields.endsAt);
   if (!(endsAt > startsAt)) throw new ClassError(400, "Class end must be after its start.");
   return {
     title: fields.title, weekNumber: fields.weekNumber, prepNotes: fields.prepNotes,
-    startsAt, endsAt, timezone: fields.timezone, ...link,
+    startsAt, endsAt, timezone: fields.timezone, ...link, managedGoogleMeet: Boolean(fields.managedGoogleMeet),
   };
 }
 
@@ -156,22 +162,26 @@ function audit(db: Db, actorUserId: string, row: StoredClass, action: string, se
 
 export function listTutorClasses(req: NextRequest) {
   return tutorClassRequest(req, async (account, driver) => driver.withDatabase(async (db) => {
-    const tutor = await tutorForAccount(db, account);
-    if (tutor) {
-      const day = new Date().toISOString().slice(0, 10);
-      await dashboard(db).collection<{ _id: string }>("tutor_activity").updateOne(
-        { _id: `${tutor.id}:${day}` }, { $setOnInsert: { tutorId: tutor.id, day } }, { upsert: true },
-      ).catch(error => console.error("[TutorClasses] Activity write failed", error instanceof Error ? error.name : "Unknown"));
-    }
     const query = req.nextUrl.searchParams;
     const batchId = query.get("batchId");
     const courseId = query.get("courseId");
     if ((batchId && !classId.safeParse(batchId).success) || (courseId && !classId.safeParse(courseId).success)) {
       throw new ClassError(400, "Invalid class filters.");
     }
+    const [tutor, hiddenSchoolIds] = await Promise.all([
+      tutorForAccount(db, account),
+      generatedSchoolIds(db),
+    ]);
+    const activityWrite = tutor
+      ? dashboard(db).collection<{ _id: string }>("tutor_activity").updateOne(
+          { _id: `${tutor.id}:${new Date().toISOString().slice(0, 10)}` },
+          { $setOnInsert: { tutorId: tutor.id, day: new Date().toISOString().slice(0, 10) } },
+          { upsert: true },
+        ).catch(error => console.error("[TutorClasses] Activity write failed", error instanceof Error ? error.name : "Unknown"))
+      : Promise.resolve();
     const substitutes = tutor ? await dashboard(db).collection("class_sessions").find({tutorId:tutor.id,isSubstitution:true},{projection:{batchId:1,courseId:1}}).toArray() : [];
     const batches = await db.collection<CohortBatchEntity>("batches")
-      .find({ schoolId: { $nin: await generatedSchoolIds(db) }, ...(tutor ? { $or:[{tutorId:tutor.id},{id:{$in:substitutes.map(row=>row.batchId)}}] } : {}), ...(batchId ? { id: batchId } : {}) })
+      .find({ schoolId: { $nin: hiddenSchoolIds }, ...(tutor ? { $or:[{tutorId:tutor.id},{id:{$in:substitutes.map(row=>row.batchId)}}] } : {}), ...(batchId ? { id: batchId } : {}) })
       .project<Pick<CohortBatchEntity, "id" | "batchCode" | "tutorId">>({ id: 1, batchCode: 1, tutorId: 1 })
       .sort({ id: 1 }).limit(200).toArray();
     const byBatch = new Map(batches.map((batch) => [batch.id, batch]));
@@ -198,16 +208,28 @@ export function listTutorClasses(req: NextRequest) {
     const rows = scope.length ? await dashboard(db).collection<StoredClass>("class_sessions").find({
       $or: scope, ...(upcoming ? { status: { $in: ["SCHEDULED", "ONGOING"] }, endsAt: { $gt: new Date() } } : completed ? { status: "COMPLETED" } : {})
     }).sort({ startsAt: upcoming ? 1 : -1, _id: -1 }).skip(offset).limit(51).toArray() : [];
-    const completedIds=rows.filter(row=>row.status==="COMPLETED").map(row=>row.id);
-    const published=new Set(completedIds.length?await dashboard(db).collection("tutor_recording_publications").distinct("classId",{classId:{$in:completedIds},unpublishedAt:{$exists:false}}):[]);
-    const tutorTotals = account.role === "SUPER_ADMIN" ? {
-      activeProfiles: await db.collection("tutors").countDocuments({ status: "ACTIVE" }),
-      loginAccounts: await dbRouter.count("users", { role: "TUTOR" }, "commerce"),
-      activeLastSevenDays: (await dashboard(db).collection("tutor_activity").distinct("tutorId", {
-        day: { $gte: new Date(Date.now() - 6 * 86400_000).toISOString().slice(0, 10) },
-      })).length,
-    } : undefined;
-    return response({ success: true, assignments, classes: rows.slice(0, 50).map(row=>({...classView(row),published:published.has(row.id),meetingUrl:tutor?"":row.meetingUrl})), hasMore: rows.length > 50, tutorTotals });
+    const completedIds = rows.filter(row => row.status === "COMPLETED").map(row => row.id);
+    const [publishedList, tutorTotals] = await Promise.all([
+      completedIds.length
+        ? dashboard(db).collection("tutor_recording_publications").distinct("classId", { classId: { $in: completedIds }, unpublishedAt: { $exists: false } })
+        : Promise.resolve([]),
+      account.role === "SUPER_ADMIN"
+        ? Promise.all([
+            db.collection("tutors").countDocuments({ status: "ACTIVE" }),
+            dbRouter.count("users", { role: "TUTOR" }, "commerce"),
+            dashboard(db).collection("tutor_activity").distinct("tutorId", {
+              day: { $gte: new Date(Date.now() - 6 * 86400_000).toISOString().slice(0, 10) },
+            }),
+          ]).then(([activeProfiles, loginAccounts, activeIds]) => ({
+            activeProfiles,
+            loginAccounts,
+            activeLastSevenDays: activeIds.length,
+          }))
+        : Promise.resolve(undefined),
+      activityWrite,
+    ]);
+    const published = new Set(publishedList);
+    return response({ success: true, assignments, classes: rows.slice(0, 50).map(row=>({...classView(row),published:published.has(row.id),...(tutor && {meetingUrl:""})})), hasMore: rows.length > 50, tutorTotals, googleMeetConfigured: account.role === "SUPER_ADMIN" && googleMeetConfigured() });
   }));
 }
 
@@ -257,6 +279,43 @@ export function updateTutorClass(req: NextRequest, id: string) {
     const parsed = editClassInput.safeParse(await readJson(req));
     if (!parsed.success) throw new ClassError(400, "Check the class details and revision.");
     const input = parsed.data;
+    let opened: Awaited<ReturnType<typeof createGoogleMeet>> | undefined;
+    let openingUntil: Date | undefined;
+    let providerClosed = false;
+    if (input.action === "status") {
+      const current = await driver.withDatabase(db => getAssignedClass(db, account, id));
+      if (current.managedGoogleMeet && current.revision === input.expectedRevision && stateTransitions[current.status].includes(input.status)) {
+        if (input.status === "ONGOING" && Date.now() >= current.startsAt.getTime() - 600_000 && Date.now() < +current.endsAt) {
+          openingUntil = new Date(Date.now() + 30_000);
+          const claim = await driver.withDatabase(db => dashboard(db).collection<StoredClass>("class_sessions").updateOne({
+            _id: id, revision: input.expectedRevision, status: "SCHEDULED",
+            $or: [{ googleMeetOpeningUntil: { $exists: false } }, { googleMeetOpeningUntil: { $lte: new Date() } }],
+          }, { $set: { googleMeetOpeningUntil: openingUntil } }));
+          if (!claim.matchedCount) throw new ClassError(409, "Google Meet is already being opened. Refresh and retry.");
+          try {
+            opened = await createGoogleMeet();
+          } catch {
+            await driver.withDatabase(db => dashboard(db).collection<StoredClass>("class_sessions")
+              .updateOne({ _id: id, googleMeetOpeningUntil: openingUntil }, { $unset: { googleMeetOpeningUntil: "" } }));
+            throw new ClassError(503, "Google Meet could not be opened. Retry Start class.");
+          }
+        } else if (input.status !== "ONGOING" && current.status === "ONGOING") {
+          const target = input.status;
+          if (!current.googleMeetSpace) throw new ClassError(503, "This class has no managed Google Meet room.");
+          const claim = await driver.withDatabase(db => dashboard(db).collection<StoredClass>("class_sessions").updateOne({
+            _id: id, revision: input.expectedRevision, status: "ONGOING",
+            $or: [{ googleMeetClosing: { $exists: false } }, { googleMeetClosing: target }],
+          }, { $set: { googleMeetClosing: target } }));
+          if (!claim.matchedCount) throw new ClassError(409, "Another class status change is in progress.");
+          try {
+            await closeGoogleMeet(current.googleMeetSpace);
+            providerClosed = true;
+          } catch {
+            throw new ClassError(503, "ThinkOva joins are blocked. Google Meet closure is unconfirmed. Retry the class action.");
+          }
+        }
+      }
+    }
     const row = await driver.transaction(() => driver.withDatabase(async (db, session) => {
       await lockClassSchedule(db,session);
       const current = await getAssignedClass(db, account, id, session);
@@ -267,10 +326,17 @@ export function updateTutorClass(req: NextRequest, id: string) {
       if (input.action === "edit" && current.status !== "SCHEDULED") {
         throw new ClassError(409, "Only a scheduled class can be edited.");
       }
-      if(input.action==="status" && input.status==="ONGOING" && !meetingLink(current.meetingUrl,process.env.CLASS_MEETING_ALLOWED_HOSTS)) throw new ClassError(409,"Add the meeting link before starting.");
+      if (current.googleMeetOpeningUntil && current.googleMeetOpeningUntil > new Date() &&
+          current.googleMeetOpeningUntil.getTime() !== openingUntil?.getTime())
+        throw new ClassError(409, "Google Meet is already being opened. Refresh and retry.");
+      if (opened && current.googleMeetOpeningUntil?.getTime() !== openingUntil?.getTime())
+        throw new ClassError(409, "Google Meet opening changed. Refresh and retry.");
+      if (current.googleMeetClosing && !providerClosed) throw new ClassError(409, "Retry the pending Google Meet closure.");
+      if(input.action==="status" && input.status==="ONGOING" && !opened && !meetingLink(current.meetingUrl,process.env.CLASS_MEETING_ALLOWED_HOSTS)) throw new ClassError(409,"Add the meeting link before starting.");
       if(input.action==="status"&&input.status==="ONGOING"&&Date.now()<current.startsAt.getTime()-600000)throw new ClassError(409,"Open this class within ten minutes of its scheduled start.");
       if(input.action==="status" && input.status==="ONGOING" && new Date()>=current.endsAt) throw new ClassError(409,"Reschedule this expired class before starting.");
       const changes = input.action === "edit" ? schedule(input) : { status: input.status,
+        ...(opened && { meetingUrl: opened.meetingUrl, googleMeetSpace: opened.name }),
         ...(input.status==="ONGOING"?{hostUserId:account.userId,hostName:account.fullName||account.username,startedAt:new Date().toISOString()}:
         input.status==="COMPLETED"?{completedAt:new Date().toISOString(),meetingUrl:""}:
         input.status==="CANCELLED"?{meetingUrl:""}:{}) };
@@ -281,7 +347,8 @@ export function updateTutorClass(req: NextRequest, id: string) {
       }
       const updated = await dashboard(db).collection<StoredClass>("class_sessions").findOneAndUpdate(
         { _id: id, revision: input.expectedRevision },
-        { $set: { ...changes, updatedAt: new Date() }, $inc: { revision: 1 } },
+        { $set: { ...changes, updatedAt: new Date() }, $inc: { revision: 1 },
+          $unset: { googleMeetOpeningUntil: "", googleMeetClosing: "" } },
         { session, returnDocument: "after" },
       );
       if (!updated) throw new ClassError(409, "This class changed. Refresh and try again.");
@@ -374,7 +441,7 @@ export async function studentLiveClasses(req: NextRequest) {
         if (req.nextUrl.searchParams.get("recordings") === "1") return response({ success: true, replays: await loadReplays() });
         if (scope.length) await closeEndedClasses(db, { $or: scope }, now);
         const rows = scope.length ? await classes.find({
-          $or: scope, status: { $in: ["SCHEDULED", "ONGOING"] }, endsAt: { $gte: now },
+          $or: scope, status: { $in: ["SCHEDULED", "ONGOING"] }, endsAt: { $gte: now }, googleMeetClosing: { $exists: false },
         }).sort({ startsAt: 1 }).limit(25).toArray() : [];
         const eligible = await Promise.all(rows.map(async row => await hasActiveClassAssignment(db, row) ? {
           id: row.id, weekNumber:row.weekNumber,status:row.status, hostName:row.hostName, title: row.title, startsAt: row.startsAt, endsAt: row.endsAt, timezone: row.timezone, provider: row.provider,
@@ -401,7 +468,7 @@ export async function studentLiveClasses(req: NextRequest) {
         return response({ success: true, classes: sessions, completedClasses, replays });
       }
       if (typeof body?.classId !== "string" || !classId.safeParse(body.classId).success || !scope.length) throw new ClassError(404, "Class unavailable.");
-      const row = await classes.findOne({ _id: body.classId, $or: scope, status: { $in: ["SCHEDULED", "ONGOING"] } });
+      const row = await classes.findOne({ _id: body.classId, $or: scope, status: { $in: ["SCHEDULED", "ONGOING"] }, googleMeetClosing: { $exists: false } });
       if (!row || !await hasActiveClassAssignment(db, row)) throw new ClassError(404, "Class unavailable.");
       if(row.status!=="ONGOING")throw new ClassError(409,"Waiting for the administrator to start class.");
       if (now.getTime() < row.startsAt.getTime() - 600_000 || now >= row.endsAt) throw new ClassError(409, "Joining opens ten minutes before class and closes at the scheduled end.");
@@ -481,7 +548,7 @@ export function joinTutorClass(req:NextRequest,id:string){
  return tutorClassRequest(req,async(account,driver)=>driver.withDatabase(async db=>{
   const row=await getAssignedClass(db,account,id);
   if(!await hasActiveClassAssignment(db,row))throw new ClassError(403,"Class unavailable.");
-  if(row.status!=="ONGOING"||Date.now()<row.startsAt.getTime()-600000||Date.now()>=row.endsAt.getTime())
+  if(row.status!=="ONGOING"||row.googleMeetClosing||Date.now()<row.startsAt.getTime()-600000||Date.now()>=row.endsAt.getTime())
     throw new ClassError(409,"The host has not opened this class or the session has ended.");
   const link=meetingLink(row.meetingUrl,process.env.CLASS_MEETING_ALLOWED_HOSTS);
   if(!link)throw new ClassError(409,"Meeting unavailable.");

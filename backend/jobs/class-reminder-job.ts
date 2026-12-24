@@ -3,27 +3,32 @@ import type { ClassReminderRecord } from "../aggregators/types";
 import { preAggregators } from "../aggregators";
 import { whatsappTemplates } from "../templates/whatsapp-templates";
 import { defaultDispatcher } from "../notifications/dispatcher";
+import { openwaClient } from "../notifications/openwa";
+import { dbRouter } from "../database/router/db-router";
+import { deliverOnce } from "../notifications/delivery";
+import { indiaDay } from "@shared/lib/admin-learners";
 
-// In-memory idempotency cache to prevent duplicate reminder notifications and over-logging
-// Key format: `${studentId}:${sessionId}:${normalizedDate}`
-const sentRemindersCache = new Set<string>();
-
-export function getSentRemindersCount(): number {
-  return sentRemindersCache.size;
+export function getSentRemindersCount() {
+  return dbRouter.count("class_reminder_deliveries", { status: "SENT" }, "commerce");
 }
 
-export function clearSentRemindersCache(): void {
-  sentRemindersCache.clear();
+function reminderId(record: ClassReminderRecord) {
+  return JSON.stringify([record.studentId, record.sessionId, record.deliveryDate ?? indiaDay()]);
 }
 
-export function isReminderAlreadySent(studentId: string, sessionId: string, dateStr: string): boolean {
-  const key = `${studentId}:${sessionId}:${dateStr.toLowerCase().trim()}`;
-  return sentRemindersCache.has(key);
-}
-
-export function markReminderAsSent(studentId: string, sessionId: string, dateStr: string): void {
-  const key = `${studentId}:${sessionId}:${dateStr.toLowerCase().trim()}`;
-  sentRemindersCache.add(key);
+export function deliverClassReminder(record: ClassReminderRecord, metadata: Record<string, unknown>) {
+  const id = reminderId(record);
+  const message = whatsappTemplates.classReminder(record);
+  return deliverOnce("class_reminder_deliveries", id, idempotencyKey => defaultDispatcher.sendWhatsApp({
+    idempotencyKey,
+    to: record.parentPhone,
+    templateName: message.templateName,
+    fallbackText: message.fallbackText,
+    components: message.components,
+    metadata: {
+      ...metadata, studentId: record.studentId, sessionId: record.sessionId, classDate: record.classDate,
+    },
+  }));
 }
 
 export const classReminderJob: JobDefinition<ClassReminderRecord> = {
@@ -47,40 +52,13 @@ export const classReminderJob: JobDefinition<ClassReminderRecord> = {
     let failedCount = 0;
 
     for (const record of records) {
-      const key = `${record.studentId}:${record.sessionId}:${record.classDate.toLowerCase().trim()}`;
-
-      // Prevent over-logging & redundant message spam (idempotency check)
-      if (sentRemindersCache.has(key)) {
-        skippedCount++;
-        continue;
-      }
-
       try {
-        const wa = whatsappTemplates.classReminder(record);
-
-        const result = await defaultDispatcher.sendWhatsApp({
-          to: record.parentPhone,
-          templateName: wa.templateName,
-          fallbackText: wa.fallbackText,
-          components: wa.components,
-          metadata: {
-            studentId: record.studentId,
-            sessionId: record.sessionId,
-            classDate: record.classDate,
-            jobId: context.jobId,
-            channel: "OPENWA",
-          },
-        });
-
-        if (result.status === "FAILED") {
-          failedCount++;
-        } else {
-          sentRemindersCache.add(key);
-          sentCount++;
-        }
-      } catch (err: unknown) {
+        const outcome = await deliverClassReminder(record, { jobId: context.jobId });
+        if (outcome === "SENT") sentCount++;
+        else if (outcome === "FAILED") failedCount++;
+        else skippedCount++;
+      } catch {
         failedCount++;
-        // Quietly record failure without crashing the whole batch
       }
     }
 
@@ -99,5 +77,28 @@ export const classReminderJob: JobDefinition<ClassReminderRecord> = {
         failed: failedCount,
       },
     };
+  },
+};
+
+export const classReminderRetryJob: JobDefinition<ClassReminderRecord> = {
+  ...classReminderJob,
+  id: "job.class_reminder_retry",
+  name: "Retry rejected class reminders",
+  description: "Retries due reminders for today's still-eligible classes.",
+  trigger: { type: "interval", intervalMs: 300_000 },
+  preAggregator: async () => {
+    if (!openwaClient.isConfigured() && !(process.env.WATI_API_ENDPOINT && process.env.WATI_BEARER_TOKEN)) {
+      return { count: 0, data: [] };
+    }
+    const today = indiaDay();
+    const rows = await dbRouter.find<{ id: string }>("class_reminder_deliveries", {
+      status: "FAILED", attempts: { $lt: 4 },
+      retryAt: { $gte: new Date(`${today}T00:00:00+05:30`), $lte: new Date() },
+    }, undefined, "commerce");
+    const due = new Set(rows.map(row => row.id).filter(id => id.endsWith(`,"${today}"]`)));
+    if (!due.size) return { count: 0, data: [] };
+    const eligible = await preAggregators.classReminders();
+    const data = eligible.data.filter(record => due.has(reminderId(record)));
+    return { ...eligible, data, count: data.length };
   },
 };

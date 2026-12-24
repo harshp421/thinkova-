@@ -52,31 +52,98 @@ export function GET(req: NextRequest) {
         const now = new Date();
         const local = new Date(+now + ist);
         const start = new Date(Math.floor(+local / day) * day - ist);
+        const endOfDay = new Date(+start + day);
         const sessions = tutorDashboardDb(schools).collection("class_sessions");
-        const draftIds = await schools.collection("batches").distinct("id", {status:"DRAFT"});
-        const published = {batchId:{$nin:draftIds}};
+        const sidebarOnly = req.nextUrl.searchParams.get("sidebar") === "1";
+
+        if (sidebarOnly) {
+          const [draftIds, user, refundsDue] = await Promise.all([
+            schools.collection("batches").distinct("id", { status: "DRAFT" }),
+            commerce.collection("users").findOne({ id: actor }, { projection: fields("fullName username") }),
+            commerce.collection("learner_refund_requests").countDocuments({ status: "PENDING_APPROVAL" }),
+          ]);
+          const today = {
+            batchId: { $nin: draftIds },
+            status: { $in: ["SCHEDULED", "ONGOING", "LIVE", "COMPLETED"] },
+            startsAt: { $gte: start, $lt: endOfDay },
+          };
+          const [todayCount, live, upcoming, completed] = await Promise.all([
+            sessions.countDocuments(today),
+            sessions.countDocuments({
+              ...today,
+              status: { $in: ["ONGOING", "LIVE"] },
+              startsAt: { $gte: start, $lte: now },
+              endsAt: { $gt: now },
+            }),
+            sessions.countDocuments({
+              ...today,
+              status: "SCHEDULED",
+              startsAt: { $gt: now, $lt: endOfDay },
+            }),
+            sessions.countDocuments({ ...today, status: "COMPLETED" }),
+          ]);
+          return {
+            name: user?.fullName || user?.username || "Admin",
+            todayCount,
+            live,
+            upcoming,
+            completed,
+            alerts: { ordersDue: 0, refundsDue, batchesDue: 0 },
+          };
+        }
+
+        const [draftIds, hiddenSchoolIds] = await Promise.all([
+          schools.collection("batches").distinct("id", { status: "DRAFT" }),
+          generatedSchoolIds(schools),
+        ]);
+        const published = { batchId: { $nin: draftIds } };
         const today = {
           ...published,
           status: { $in: ["SCHEDULED", "ONGOING", "LIVE", "COMPLETED"] },
-          startsAt: { $gte: start, $lt: new Date(+start + day) },
+          startsAt: { $gte: start, $lt: endOfDay },
         };
-        await closeEndedClasses(schools, { ...published, startsAt: today.startsAt }, now);
         const enrollments = commerce.collection("enrollments");
         const unassigned = {
           status: { $in: ["RUNNING", "UPCOMING"] },
           tutorId: { $in: [null, ""] },
-          schoolId: { $nin: await generatedSchoolIds(schools) },
+          schoolId: { $nin: hiddenSchoolIds },
         };
+        const sessionSummary = closeEndedClasses(schools, { ...published, startsAt: today.startsAt }, now).then(() =>
+          Promise.all([
+            sessions.countDocuments(today),
+            sessions.countDocuments({
+              ...today,
+              status: { $in: ["ONGOING", "LIVE"] },
+              startsAt: { $gte: start, $lte: now },
+              endsAt: { $gt: now },
+            }),
+            sessions.countDocuments({
+              ...today,
+              status: "SCHEDULED",
+              startsAt: { $gt: now, $lt: endOfDay },
+            }),
+            sessions.countDocuments({ ...today, status: "COMPLETED" }),
+            sessions
+              .find(
+                {
+                  ...published,
+                  status: { $in: ["SCHEDULED", "ONGOING", "LIVE"] },
+                  endsAt: { $gt: now },
+                  startsAt: { $lt: new Date(+start + 7 * day) },
+                },
+                { projection: fields("id title tutorId courseId batchId startsAt endsAt") },
+              )
+              .sort({ startsAt: 1 })
+              .limit(3)
+              .toArray(),
+          ]),
+        );
         const [
           user,
           paymentTotals,
           active,
           recent,
-          todayCount,
-          live,
-          upcoming,
-          completed,
-          classes,
+          [todayCount, live, upcoming, completed, classes],
           rows,
           batchesDue,
           lowFeedback,
@@ -95,32 +162,7 @@ export function GET(req: NextRequest) {
             status: "ENROLLED",
             enrolledAt: { $gte: new Date(+now - 30 * day), $lte: now },
           }),
-          sessions.countDocuments(today),
-          sessions.countDocuments({
-            ...today,
-            status: { $in: ["ONGOING", "LIVE"] },
-            startsAt: { $gte: start, $lte: now },
-            endsAt: { $gt: now },
-          }),
-          sessions.countDocuments({
-            ...today,
-            status: "SCHEDULED",
-            startsAt: { $gt: now, $lt: new Date(+start + day) },
-          }),
-          sessions.countDocuments({ ...today, status: "COMPLETED" }),
-          sessions
-            .find(
-              {
-                ...published,
-                status: { $in: ["SCHEDULED", "ONGOING", "LIVE"] },
-                endsAt: { $gt: now },
-                startsAt: { $lt: new Date(+start + 7 * day) },
-              },
-              { projection: fields("id title tutorId courseId batchId startsAt endsAt") },
-            )
-            .sort({ startsAt: 1 })
-            .limit(3)
-            .toArray(),
+          sessionSummary,
           enrollments
             .aggregate([
               { $sort: { enrolledAt: -1 } },

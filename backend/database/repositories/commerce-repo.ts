@@ -1,4 +1,4 @@
-import { activateLearnerSubscription } from "@backend/payments/subscriptions";
+import { activateLearnerSubscription, lockLearnerSubscription, revokeRefundedSubscriptionPeriod } from "@backend/payments/subscriptions";
 import { enrollmentPricing } from "@shared/lib/enrollment-pricing";
 import { allCourses } from "@shared/data/tracks";
 import type {
@@ -438,6 +438,12 @@ export class PreSchemaCommerceRepository implements ICommerceRepository {
     if (existing.status === "FAILED" && params.status !== "COMPLETED") return existing;
     if (existing.status === "PROCESSING" && existing.gatewayRefundId && params.status === "INITIATED") return existing;
 
+    const payment = params.status === "COMPLETED"
+      ? await this.router.get<PaymentEntity>("payments", existing.paymentId, "commerce") : null;
+    const order = payment && await this.getOrderById(payment.orderId);
+    const subscriptionStudentId = order?.subscriptionPlan && order.subscriptionStudentId;
+    if (subscriptionStudentId) await lockLearnerSubscription(subscriptionStudentId, this.router);
+
     const patch: Partial<RefundEntity> = {
       status: params.status,
       ...(params.gatewayRefundId ? { gatewayRefundId: params.gatewayRefundId } : {}),
@@ -446,14 +452,21 @@ export class PreSchemaCommerceRepository implements ICommerceRepository {
     await this.router.update<RefundEntity>("refunds", existing.id, patch, "commerce");
 
     if (params.status === "COMPLETED") {
-      const payment = await this.router.get<PaymentEntity>("payments", existing.paymentId, "commerce");
-      if (payment && existing.amountInPaise >= payment.amountInPaise) {
+      const refunds = await this.getRefundsByEnrollmentId(existing.enrollmentId);
+      const completed = refunds.filter(refund => refund.status === "COMPLETED");
+      const fullyRefunded = payment && completed.filter(refund => refund.paymentId === payment.id)
+        .reduce((total, refund) => total + refund.amountInPaise, 0) >= payment.amountInPaise;
+      if (payment && fullyRefunded) {
         await this.router.update<PaymentEntity>("payments", payment.id, { status: "REFUNDED" }, "commerce");
+        if (order && subscriptionStudentId) await revokeRefundedSubscriptionPeriod(order, this.router);
+      }
+      if (subscriptionStudentId) {
+        if (existing.removeAccess === true) await this.updateEnrollmentStatus(existing.enrollmentId, "REFUNDED");
+        return await this.getRefundById(existing.id);
       }
       const orders = await this.router.find<OrderEntity>("orders", { enrollmentId: existing.enrollmentId, status: "PAID" }, undefined, "commerce");
       const paid = orders.reduce((total, order) => total + order.amountInPaise, 0);
-      const refunds = await this.getRefundsByEnrollmentId(existing.enrollmentId);
-      const refunded = refunds.filter(refund => refund.status === "COMPLETED").reduce((total, refund) => total + refund.amountInPaise, 0);
+      const refunded = completed.reduce((total, refund) => total + refund.amountInPaise, 0);
       if (existing.removeAccess === true || (existing.removeAccess !== false && paid > 0 && refunded >= paid)) await this.updateEnrollmentStatus(existing.enrollmentId, "REFUNDED");
     }
 

@@ -60,6 +60,9 @@ export interface LessonPlayerSectionProps {
   onNavigateBuildTask: (taskId?: string) => void;
   onOpenAskModal: () => void;
   onNextLesson?: () => void;
+  onVideoEnded?: (info: { weekNumber: number; lessonTitle?: string }) => void;
+  nextLabel?: string;
+  nextSubtitle?: string;
   conversation: React.ReactNode;
   isLessonCompleted: boolean;
   setIsLessonCompleted: React.Dispatch<React.SetStateAction<boolean>>;
@@ -90,6 +93,9 @@ export function LessonPlayerSection({
   onNavigateBuildTask,
   onOpenAskModal,
   onNextLesson,
+  onVideoEnded,
+  nextLabel,
+  nextSubtitle,
   conversation,
   isLessonCompleted,
   setIsLessonCompleted,
@@ -123,6 +129,7 @@ export function LessonPlayerSection({
   const playerContainerRef = useRef<HTMLDivElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const pendingSeekRef = useRef<{ time: number; shouldPlay: boolean } | null>(null);
+  const reportedVideoRef = useRef<string | null>(null);
   const [playbackNonce, setPlaybackNonce] = useState(0);
   const [playbackRetryCount, setPlaybackRetryCount] = useState(0);
   const [playbackError, setPlaybackError] = useState<string | null>(null);
@@ -234,7 +241,16 @@ export function LessonPlayerSection({
     return () => clearInterval(interval);
   }, [tutorVideo?.videoUrl, isPlaying, isLessonCompleted, playbackSpeed, setIsLessonCompleted]);
 
-  // Auto countdown upon completion
+  // Auto countdown upon completion & report video completion once per week
+  useEffect(() => {
+    if (!isLessonCompleted) return;
+    const key = `${weekNumber}:${tutorVideo?.title || ""}`;
+    if (reportedVideoRef.current !== key) {
+      reportedVideoRef.current = key;
+      onVideoEnded?.({ weekNumber, lessonTitle: tutorVideo?.title });
+    }
+  }, [isLessonCompleted, weekNumber, tutorVideo?.title, onVideoEnded]);
+
   useEffect(() => {
     if (!isLessonCompleted || isPausedCountdown) return;
     if (countdown <= 0) {
@@ -295,6 +311,7 @@ export function LessonPlayerSection({
   }, [tutorVideo?.videoUrl, playbackRetryCount, playbackNonce, studentId]);
 
   const handleWatchAgain = () => {
+    reportedVideoRef.current = null;
     setCurrentTimeSeconds(0);
     setIsLessonCompleted(false);
     setIsPlaying(true);
@@ -420,7 +437,7 @@ export function LessonPlayerSection({
 
                 {/* Subtitle */}
                 <p className="mt-1.5 text-xs sm:text-sm text-white/80">
-                  Up next: Test two tasks · Quiz · 14 min
+                  {nextSubtitle || "Up next: Interactive Learn & Play"}
                 </p>
 
                 {/* Action Buttons */}
@@ -430,9 +447,22 @@ export function LessonPlayerSection({
                     onClick={onNextLesson || onNavigateQuiz}
                     className="rounded-full bg-[#FF6026] hover:bg-[#E8531C] px-7 py-3 text-xs sm:text-sm font-semibold text-white shadow-lg transition active:scale-95 cursor-pointer flex items-center gap-1.5"
                   >
-                    <span>{onNextLesson ? "Back to road map" : "Start quiz"}</span>
+                    <span>{nextLabel || (onNextLesson ? "Start Learn & Play" : "Start quiz")}</span>
                     <span className="leading-none">→</span>
                   </button>
+
+                  {onNextLesson && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setIsLessonCompleted(false);
+                        onNavigateRoadmap();
+                      }}
+                      className="rounded-full border border-white/30 bg-white/10 hover:bg-white/20 px-5 py-3 text-xs sm:text-sm font-semibold text-white transition active:scale-95 cursor-pointer"
+                    >
+                      Back to road map
+                    </button>
+                  )}
 
                   <button
                     type="button"

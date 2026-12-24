@@ -531,13 +531,14 @@ it.skipIf(!uri)("restricts tutor provisioning to verified one-time management in
 
 it.skipIf(!uri)("claims a rejected signup email once and holds uncertain sends for review", async () => {
   if (!uri?.startsWith("mongodb://127.0.0.1:")) throw Error("Local Mongo required.");
-  const driver = new MongoDatabaseDriver(uri.replace("thinkova_class_test", "retry_commerce"));
+  const driver = new MongoDatabaseDriver(uri.replace("thinkova_class_test", "retry_commerce_" + crypto.randomUUID().slice(0, 8)));
   dbRouter.registerDriver("retry-commerce", driver);
   dbRouter.setDomainRoute("commerce", "retry-commerce");
   vi.stubEnv("ENABLE_EMAIL_FAILOVER", "false");
   vi.spyOn(graphMailer, "isConfigured").mockReturnValue(true);
   const reject = { code: "MailboxNotEnabledForRESTAPI" };
-  const send = vi.spyOn(graphMailer, "sendEmail").mockRejectedValueOnce(reject)
+  const throttled = { statusCode: 429, headers: new Headers({ "Retry-After": "480" }) };
+  const send = vi.spyOn(graphMailer, "sendEmail").mockRejectedValueOnce(throttled)
     .mockResolvedValueOnce({ sentAt: new Date(), messageId: "test" } as never)
     .mockRejectedValueOnce(reject).mockRejectedValue(new Error("lost ack"));
   try {
@@ -548,7 +549,7 @@ it.skipIf(!uri)("claims a rejected signup email once and holds uncertain sends f
         metadata: { event: "TUTOR_APPLICATION", userId: "u1" } });
       const first = await dispatch();
       const later = new Date(Date.now() + 600_000);
-      await retrySignupEmail(db);
+      await retrySignupEmail(db, new Date(Date.now() + 360_000));
       expect(send).toHaveBeenCalledTimes(1);
       await Promise.all(Array.from({ length: 12 }, () => retrySignupEmail(db, later)));
       expect(send).toHaveBeenCalledTimes(2);

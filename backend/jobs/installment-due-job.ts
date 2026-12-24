@@ -5,19 +5,11 @@ import { preAggregators } from "../aggregators";
 import { dbManager } from "../database/client";
 import { emailTemplates } from "../templates/email-templates";
 import { defaultDispatcher } from "../notifications/dispatcher";
+import { completedDelivery, deliverOnce } from "../notifications/delivery";
 import { ruleDefaults, type RuleValues } from "@shared/lib/admin-settings";
 
-async function sendReminderOnce(id: string, send: () => Promise<{ status: string }>) {
-  const claimed = await dbRouter.commerceTransaction(async () => {
-    const previous = await dbRouter.get<{ status: string }>("installment_deliveries", id, "commerce");
-    if (previous && previous.status !== "FAILED") return previous.status;
-    await dbRouter.upsert("installment_deliveries", { id, status: "PENDING" }, "commerce");
-    return "CLAIMED";
-  });
-  if (claimed !== "CLAIMED") return claimed === "SENT";
-  const delivery = await send();
-  await dbRouter.update("installment_deliveries", id, { status: delivery.status }, "commerce");
-  return delivery.status === "SENT";
+async function sendReminderOnce(id: string, send: Parameters<typeof deliverOnce>[2]) {
+  return completedDelivery(await deliverOnce("installment_deliveries", id, send));
 }
 
 export const installmentDueJob: JobDefinition<InstallmentDueRecord> = {
@@ -58,7 +50,8 @@ export const installmentDueJob: JobDefinition<InstallmentDueRecord> = {
       }));
 
       // 2. Dispatch WhatsApp Reminder
-      const whatsappSent = !record.parentPhone || await sendReminderOnce(record.enrollmentId + ":whatsapp", () => defaultDispatcher.sendWhatsApp({
+      const whatsappSent = !record.parentPhone || await sendReminderOnce(record.enrollmentId + ":whatsapp", idempotencyKey => defaultDispatcher.sendWhatsApp({
+        idempotencyKey,
         to: record.parentPhone,
         templateName: "thinkova_installment_due_v1",
         fallbackText: `Hi ${record.parentName}, installment 2 for ${record.studentName} (${record.installmentAmount}) is due by ${record.dueDate}. Pay online: ${record.paymentUrl}`,

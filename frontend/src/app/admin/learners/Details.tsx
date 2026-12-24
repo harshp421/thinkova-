@@ -6,6 +6,7 @@ import { type Profile, type Entry } from "@shared/lib/admin-learners";
 import { useAdminRecordFormat } from "../AdminPreferences";
 import { api, request, Avatar, Badge, Bar, Modal } from "./Common";
 import s from "./learners.module.css";
+import { GameProgress } from "@/components/learning/GameProgress";
 
 function fields(values: Record<string, ReactNode>) {
   return Object.entries(values).map(([label, v]) => (
@@ -116,6 +117,9 @@ export function Details({
             ))}
           </div>
         </div>
+      )}
+      {tab === "Enrolments" && (
+        <GameProgress studentId={p.id} />
       )}
       {tab === "Enrolments" && (
         <div className={s.card}>

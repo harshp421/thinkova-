@@ -27,7 +27,6 @@ export async function GET(req: NextRequest) {
       (e) => (e.status === "ENROLLED" && hasSubscriptionAccess(e)) || e.status === "PENDING_PAYMENT"
     );
     const enrollment = activeLearningEnrollment(enrollments, requestedCourse);
-    const progress = enrollment ? await enrollmentProgress(enrollment, enrollments) : null;
     const courseId = enrollment?.courseId || requestedCourse;
     const isEnrolled = Boolean(enrollment);
     const courseIds = [...new Set(enrollments.map((row) => row.courseId).filter((id): id is string => !!id))];
@@ -35,10 +34,15 @@ export async function GET(req: NextRequest) {
       const row = activeLearningEnrollment(enrollments, id);
       return row ? [row] : [];
     });
-    const [catalog, courseRows] = activeCourses.length ? await Promise.all([
-      dbRouter.find<CourseEntity>("courses", { id: { $in: activeCourses.map((row) => row.courseId) } }, undefined, "schools"),
-      dbRouter.find<CourseProgressEntity>("course_progress", { studentId, enrollmentId: { $in: activeCourses.map((row) => row.id) } }, undefined, "commerce"),
-    ]) : [[], []];
+    const [progress, catalog, courseRows] = await Promise.all([
+      enrollment ? enrollmentProgress(enrollment, enrollments) : Promise.resolve(null),
+      activeCourses.length
+        ? dbRouter.find<CourseEntity>("courses", { id: { $in: activeCourses.map((row) => row.courseId) } }, undefined, "schools")
+        : Promise.resolve([] as CourseEntity[]),
+      activeCourses.length
+        ? dbRouter.find<CourseProgressEntity>("course_progress", { studentId, enrollmentId: { $in: activeCourses.map((row) => row.id) } }, undefined, "commerce")
+        : Promise.resolve([] as CourseProgressEntity[]),
+    ]);
 
     const studentName = student?.fullName || "Learner";
     const completedLevels = progress
@@ -59,6 +63,8 @@ export async function GET(req: NextRequest) {
           totalLevels: current?.totalWeeks || course?.weeklyPlan?.length || 0, percentage: current?.completionPercentage || 0 }];
       })).values()],
       progress: isEnrolled ? progress : null,
+      completedVideoWeeks: isEnrolled ? (progress?.completedVideoWeeks ?? []) : [],
+      videoCompletionLogs: isEnrolled ? (progress?.videoCompletionLogs ?? []) : [],
       analysis: analysis || null,
       detailedProgress: isEnrolled ? detailedProgress : null,
     });
@@ -75,6 +81,7 @@ export async function POST(req: NextRequest) {
     const studentId = String(body.studentId || "").trim();
     const denied = await requireStudentAccess(req, studentId);
     if (denied) return denied;
+    const action = typeof body.action === "string" ? body.action.trim() : "";
     const milestoneId = String(body.milestoneId || "").trim();
 
     if (!studentId) {
@@ -82,6 +89,73 @@ export async function POST(req: NextRequest) {
     }
 
     const courseId = typeof body.courseId === "string" ? body.courseId.trim() : undefined;
+    if (action === "video_completed") {
+      const weekNumber = Number(body.weekNumber);
+      if (!Number.isInteger(weekNumber) || weekNumber < 1 || weekNumber > 52) {
+        return NextResponse.json({ error: "Invalid weekNumber parameter." }, { status: 400 });
+      }
+      const lessonTitle = typeof body.lessonTitle === "string" ? body.lessonTitle.trim().slice(0, 160) : undefined;
+      return await dbRouter.commerceTransaction(async () => {
+        const terms = await dbManager.commerce.getEnrollmentsByStudentId(studentId);
+        const enrollment = activeLearningEnrollment(terms, courseId);
+        if (!enrollment || !enrollment.courseId) {
+          return NextResponse.json({ error: "Course unavailable." }, { status: 403 });
+        }
+        const [current, student, course] = await Promise.all([
+          enrollmentProgress(enrollment, terms),
+          dbManager.commerce.getStudentById(studentId),
+          dbManager.schools.getCourseById(enrollment.courseId),
+        ]);
+        const now = new Date();
+        const existingWeeks = Array.isArray(current?.completedVideoWeeks) ? current.completedVideoWeeks : [];
+        const completedVideoWeeks = [...new Set([...existingWeeks, weekNumber])].sort((a, b) => a - b);
+        const existingLogs = Array.isArray(current?.videoCompletionLogs) ? current.videoCompletionLogs : [];
+        const videoCompletionLogs = [
+          ...existingLogs,
+          { weekNumber, ...(lessonTitle ? { lessonTitle } : {}), completedAt: now },
+        ].slice(-50);
+        const totalWeeks = current?.totalWeeks || course?.weeklyPlan?.length || 6;
+        const updated = await dbManager.commerce.upsertCourseProgress({
+          ...(current ?? {
+            id: `prog_${enrollment.id}`,
+            studentId,
+            courseId: enrollment.courseId,
+            courseTitle: course?.title || enrollment.courseId,
+            trackId: course?.trackId || "ai",
+            enrollmentId: enrollment.id,
+            parentUserId: student?.parentUserId || "usr_parent",
+            status: "ACTIVE" as const,
+            currentWeek: 1,
+            totalWeeks,
+            completedMinutes: 0,
+            totalEstimatedMinutes: totalWeeks * 90,
+            lengthLeftMinutes: totalWeeks * 90,
+            completionPercentage: 0,
+            milestones: (course?.weeklyPlan ?? []).map((wp) => ({
+              id: `m_${wp.week}`,
+              weekNumber: wp.week,
+              title: wp.title,
+              summary: wp.subtitle,
+              completed: false,
+            })),
+            streakDays: 1,
+            createdAt: now,
+          }),
+          enrollmentId: enrollment.id,
+          completedVideoWeeks,
+          videoCompletionLogs,
+          lastActiveAt: now,
+          updatedAt: now,
+        });
+        return NextResponse.json({
+          success: true,
+          progress: updated,
+          completedVideoWeeks: updated.completedVideoWeeks ?? completedVideoWeeks,
+          videoCompletionLogs: updated.videoCompletionLogs ?? videoCompletionLogs,
+        });
+      });
+    }
+
     return await dbRouter.commerceTransaction(async () => {
       const terms = await dbManager.commerce.getEnrollmentsByStudentId(studentId);
       const enrollment = activeLearningEnrollment(terms, courseId);

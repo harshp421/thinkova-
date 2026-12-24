@@ -3,7 +3,7 @@ import { createTestSession } from "./fixtures";
 import {POST as ticket} from "../backend/app/api/tutor/videos/upload/route";
 import {POST as publish} from "../backend/app/api/tutor/videos/route";
 import { tutorDashboardDb } from "../backend/database/tutor-dashboard";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 import { randomUUID } from "node:crypto";
 import { MongoDatabaseDriver } from "../backend/database/drivers/mongo-driver";
@@ -215,13 +215,102 @@ describe.skipIf(!disposableUri)("Tutor scheduling with a MongoDB replica set", (
     await commerce.withDatabase(db => db.collection("enrollments").deleteOne({ id: "term-" + unique }));
   });
 
+  it("locks a managed Google Meet before ending it and keeps joins closed while Google retries", async () => {
+    const tutorCookie = credentials;
+    const host = { userId: `meet-host-${unique}`, email: `meet-host-${unique}@example.test`, fullName: "Meet fixture host", username: "meet-host", role: "SUPER_ADMIN" as const };
+    const parent = { userId: `meet-parent-${unique}`, email: `meet-parent-${unique}@example.test`, fullName: "Meet fixture parent", username: "meet-parent", role: "PARENT" as const };
+    const studentId = `meet-student-${unique}`;
+    await commerce.withDatabase(async db => {
+      await db.collection("users").insertMany([{ ...host, id: host.userId }, { ...parent, id: parent.userId }]);
+      await db.collection("students").insertOne({ id: studentId, parentUserId: parent.userId });
+      await db.collection("enrollments").insertOne({ id: studentId, studentId, courseId, cohortBatchId: batchId, status: "ENROLLED" });
+    });
+    const adminCookie = SESSION_COOKIE_NAME + "=" + await createSessionToken(host);
+    const parentCookie = SESSION_COOKIE_NAME + "=" + await createSessionToken(parent);
+    const meetingUrl = "https://meet.google.com/abc-defg-hij";
+    const provider = { active: true, publicEntry: true, endAttempts: 0 };
+    const calls: string[] = [];
+    let managedId: string | undefined;
+    vi.stubEnv("GOOGLE_MEET_CLIENT_ID", "local-fixture");
+    vi.stubEnv("GOOGLE_MEET_CLIENT_SECRET", "local-fixture");
+    vi.stubEnv("GOOGLE_MEET_REFRESH_TOKEN", "local-fixture");
+    vi.stubGlobal("fetch", vi.fn(async (url: string, init?: RequestInit) => {
+      const target = new URL(url);
+      const method = init?.method;
+      if (target.hostname === "oauth2.googleapis.com") return Response.json({ access_token: "fixture-token" });
+      expect(target.hostname).toBe("meet.googleapis.com");
+      expect(new Headers(init?.headers).get("authorization")).toBe("Bearer fixture-token");
+      calls.push(`${method} ${target.pathname}`);
+      if (target.pathname === "/v2/spaces") {
+        expect(JSON.parse(String(init?.body))).toMatchObject({ config: { accessType: "RESTRICTED", entryPointAccess: "ALL" } });
+        return Response.json({ name: "spaces/isolated", meetingUri: meetingUrl });
+      }
+      if (method === "PATCH") {
+        expect(target.searchParams.get("updateMask")).toBe("config.entryPointAccess");
+        expect(JSON.parse(String(init?.body))).toEqual({ config: { entryPointAccess: "CREATOR_APP_ONLY" } });
+        provider.publicEntry = false;
+        return Response.json({ config: { entryPointAccess: "CREATOR_APP_ONLY" } });
+      }
+      expect(target.pathname).toBe("/v2/spaces/isolated:endActiveConference");
+      expect(provider.publicEntry).toBe(false);
+      if (++provider.endAttempts === 1) return Response.json({}, { status: 503 });
+      provider.active = false;
+      return Response.json({});
+    }));
+
+    try {
+      credentials = adminCookie;
+      const path = "/api/tutor/class-sessions";
+      const scheduled = await create(req("POST", path, { ...body, managedGoogleMeet: true,
+        meetingUrl: "", startsAt: new Date(Date.now() - 60000).toISOString(),
+        endsAt: new Date(Date.now() + 600000).toISOString() }));
+      expect(scheduled.status).toBe(201);
+      const { class: { id } } = await scheduled.json();
+      managedId = id;
+      const params = { params: Promise.resolve({ classId: id }) };
+      const route = `${path}/${id}`;
+      const setStatus = (status: "ONGOING" | "COMPLETED", expectedRevision: number) =>
+        update(req("PATCH", route, { action: "status", status, expectedRevision }), params);
+      const learnerJoin = () => join(new NextRequest("https://thinkova.test/api/learning/class-sessions", {
+        method: "POST", headers: { cookie: parentCookie, "content-type": "application/json" },
+        body: JSON.stringify({ studentId, classId: id }),
+      }));
+      expect(await (await setStatus("ONGOING", 1)).json()).toMatchObject({ class: { status: "ONGOING", meetingUrl } });
+      expect((await learnerJoin()).status).toBe(200);
+      expect((await setStatus("COMPLETED", 2)).status).toBe(503);
+      expect(provider).toMatchObject({ active: true, publicEntry: false });
+      expect((await learnerJoin()).status).toBe(404);
+      credentials = tutorCookie;
+      expect((await tutorJoin(req("POST", route, {}), params)).status).toBe(409);
+      credentials = adminCookie;
+      expect(await (await list(req("GET", path))).json()).toMatchObject({ classes: expect.arrayContaining([
+        expect.objectContaining({ id, meetingUrl: "", googleMeetClosing: "COMPLETED" }),
+      ]) });
+      expect(await (await setStatus("COMPLETED", 2)).json()).toMatchObject({ class: { status: "COMPLETED", meetingUrl: "" } });
+      expect(provider).toMatchObject({ active: false, publicEntry: false, endAttempts: 2 });
+      expect((await learnerJoin()).status).toBe(404);
+      expect(calls).toEqual([
+        "POST /v2/spaces", "PATCH /v2/spaces/isolated", "POST /v2/spaces/isolated:endActiveConference",
+        "PATCH /v2/spaces/isolated", "POST /v2/spaces/isolated:endActiveConference",
+      ]);
+    } finally {
+      credentials = tutorCookie;
+      vi.unstubAllGlobals();
+      vi.unstubAllEnvs();
+      if (managedId) await driver.withDatabase(db => tutorDashboardDb(db).collection("class_sessions").deleteOne({ id: managedId }));
+      await commerce.withDatabase(db => db.collection("enrollments").deleteOne({ id: studentId }));
+    }
+  });
+
   it("creates and edits an assigned class, enforces revisions, and stores one completion event", async () => {
     const base = "/api/tutor/class-sessions";
     expect((await create(req("POST", base, body, false))).status).toBe(401);
     expect((await create(req("POST", base, body, true, "https://elsewhere.test"))).status).toBe(403);
     const tutorCookie=credentials;
     expect((await create(req("POST",base,body))).status).toBe(403);
-    expect((await ticket(req("POST","/api/tutor/videos/upload",{}))).status).toBe(403);
+    expect((await ticket(req("POST", "/api/tutor/videos/upload", {
+      batchId, courseId, weekNumber: 2, fileName: "fixture.mp4", contentType: "video/mp4", sizeBytes: 4096,
+    }))).status).toBe(403);
     expect((await publish(req("POST","/api/tutor/videos",{}))).status).toBe(403);
     const host={userId:"admin-"+unique,email:"admin-"+unique+"@example.test",fullName:"Admin Host",username:"host",role:"SUPER_ADMIN" as const};
     await commerce.withDatabase(db=>db.collection("users").insertOne({...host,id:host.userId}));
@@ -238,7 +327,7 @@ describe.skipIf(!disposableUri)("Tutor scheduling with a MongoDB replica set", (
     const id = data.class.id as string;
     const params = { params: Promise.resolve({ classId: id }) };
     const classPath = `${base}/${id}`;
-    const listing = await list(req("GET", base));
+    const listing = await list(req("GET", `${base}?batchId=${batchId}`));
     expect(await listing.json()).toMatchObject({ classes: [{ id, revision: 1, status: "SCHEDULED" }] });
     credentials=tutorCookie;
     expect((await (await list(req("GET",base))).json()).classes[0]).toMatchObject({meetingUrl:"",hostName:"Admin Host"});
@@ -301,7 +390,15 @@ describe.skipIf(!disposableUri)("Tutor scheduling with a MongoDB replica set", (
     expect(await (await attendance(req("GET", attendancePath), params)).json()).toMatchObject({ registered: 1, linkOpened: 1, present: 0 });
     expect((await mark(req("PATCH", attendancePath, { studentId, status: "PRESENT" }), params)).status).toBe(200);
     expect(await (await attendance(req("GET", attendancePath), params)).json()).toMatchObject({ registered: 1, linkOpened: 1, present: 1 });
-    expect((await update(req("PATCH", classPath, { action: "status", status: "COMPLETED", expectedRevision: 3 }), params)).status).toBe(200);
+    const ended = await update(req("PATCH", classPath, { action: "status", status: "COMPLETED", expectedRevision: 3 }), params);
+    expect(ended.status).toBe(200);
+    expect(await ended.json()).toMatchObject({ class: { id, status: "COMPLETED", meetingUrl: "" } });
+    const learnerAfterEnd = await (await studentClasses(studentRequest("GET"))).json();
+    expect(learnerAfterEnd.classes).toEqual([]);
+    expect(learnerAfterEnd.completedClasses).toEqual(expect.arrayContaining([expect.objectContaining({ id, status: "COMPLETED" })]));
+    const learnerRejoin = await join(studentRequest("POST"));
+    expect([404, 409]).toContain(learnerRejoin.status);
+    expect(await learnerRejoin.json()).not.toHaveProperty("joinUrl");
     const recorded = { eventId: randomUUID(), mimeType: "video/webm", sizeBytes: 7000, durationSeconds: 12 };
     for (const event of [recorded, recorded]) {
       expect((await capture(req("POST", `${classPath}/capture`, event), params)).status).toBe(200);
@@ -315,7 +412,12 @@ describe.skipIf(!disposableUri)("Tutor scheduling with a MongoDB replica set", (
       { ...recorded, delivery: "queued", createdAt: expect.any(String) },
     ] });
     credentials=tutorCookie;
-    expect((await tutorJoin(req("POST",classPath,{}),params)).status).toBe(409);
+    const tutorRejoin = await tutorJoin(req("POST",classPath,{}),params);
+    expect(tutorRejoin.status).toBe(409);
+    expect(await tutorRejoin.json()).not.toHaveProperty("joinUrl");
+    expect((await (await list(req("GET",base))).json()).classes).toEqual(
+      expect.arrayContaining([expect.objectContaining({ id, status: "COMPLETED", meetingUrl: "" })]),
+    );
     expect((await tutorBatches(req("GET", "/api/tutor/batches?batchId=unassigned"))).status).toBe(404);
     const batchResponse = await tutorBatches(req("GET", "/api/tutor/batches?batchId=" + batchId));
     expect(await batchResponse.json()).toMatchObject({ success: true, activeBatch: { id: batchId } });

@@ -11,6 +11,8 @@ interface ModulePreviewModalProps {
   status: "completed" | "active" | "locked";
   onClose: () => void;
   onStart: (module: RoadmapModule) => void;
+  videoActionLabel?: string;
+  onWatchVideo?: () => void;
 }
 
 export function ModulePreviewModal({
@@ -19,6 +21,8 @@ export function ModulePreviewModal({
   status,
   onClose,
   onStart,
+  videoActionLabel,
+  onWatchVideo,
 }: ModulePreviewModalProps) {
   useEffect(() => {
     if (!module) return;
@@ -172,6 +176,16 @@ export function ModulePreviewModal({
             </>
           )}
         </button>
+
+        {onWatchVideo && (
+          <button
+            type="button"
+            onClick={onWatchVideo}
+            className="mt-2.5 flex w-full items-center justify-center gap-2 rounded-full border border-[#E6E3DC] bg-[#FAF9F5] py-3 text-xs font-semibold text-[#3F434D] hover:bg-[#F1EFE9] transition cursor-pointer"
+          >
+            <span>{videoActionLabel || "Watch lesson video"}</span>
+          </button>
+        )}
       </div>
     </div>
   );

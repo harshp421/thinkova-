@@ -1,7 +1,7 @@
 "use client";
 
 import { TutorSettings, TutorHelp, type Activity } from "./TutorSettings";
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import Image from "next/image";
 import {
   Bell,
@@ -178,10 +178,12 @@ export function TutorWorkspace({
     setSession(undefined);
     window.scrollTo(0, 0);
   };
+  const lastOverviewFetch = useRef(0);
   useEffect(() => {
     setNow(new Date());
     setError("");
     if (!["dashboard", "batches", "notifications", "reviews", "recordings", "builder"].includes(section)) return;
+    if (lastOverviewFetch.current && Date.now() - lastOverviewFetch.current < 30000) return;
     const controller = new AbortController();
     async function load(url: string) {
       const res = await fetch(url, { cache: "no-store",
@@ -194,12 +196,25 @@ export function TutorWorkspace({
     const report = (section: string) => {
       if (!controller.signal.aborted) setError((previous) => `${previous}${previous ? " " : ""}${section} is temporarily unavailable.`);
     };
-    void load("/api/tutor/batches?view=overview").then((data) => {
+    const overviewReq = load("/api/tutor/batches?view=overview").then((data) => {
       if (!controller.signal.aborted) setSummary(data);
-    }).catch(() => report("Tutor overview"));
-    void load("/api/tutor/class-sessions?view=upcoming").then((data) => {
+      return true;
+    }).catch(() => {
+      report("Tutor overview");
+      return false;
+    });
+    const calendarReq = load("/api/tutor/class-sessions?view=upcoming").then((data) => {
       if (!controller.signal.aborted) setCalendar(data);
-    }).catch(() => report("Calendar"));
+      return true;
+    }).catch(() => {
+      report("Calendar");
+      return false;
+    });
+    void Promise.all([overviewReq, calendarReq]).then(([okOverview, okCalendar]) => {
+      if (!controller.signal.aborted && okOverview && okCalendar) {
+        lastOverviewFetch.current = Date.now();
+      }
+    });
     return () => controller.abort();
   }, [section]);
   const [profileCard,setProfileCard]=useState<{fullName:string;roleTitle:string;photo:string}>();

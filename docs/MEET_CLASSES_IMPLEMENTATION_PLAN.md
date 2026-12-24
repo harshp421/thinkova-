@@ -54,7 +54,15 @@ flowchart TD
     B -->|MP4 bytes| S
 ```
 
-ThinkOva's ONGOING/COMPLETED controls record tutor-reported status; they do not start or end Google Meet. A join event is not attendance proof. Admission remains the tutor's responsibility because an authorized user can copy the disclosed Meet URL. Built-in Meet recording is subject to the tutor account's capabilities; external recording must be checked before the pilot.
+For manually pasted meeting URLs, ThinkOva controls its own class status and Join actions. The meeting organizer controls the provider room. A join event records that the learner opened the link. Built-in Meet recording depends on the organizer account's capabilities.
+
+### Managed Google Meet
+
+Enable the Google Meet API on the organizer's Google Cloud OAuth project. Configure `GOOGLE_MEET_CLIENT_ID`, `GOOGLE_MEET_CLIENT_SECRET`, and `GOOGLE_MEET_REFRESH_TOKEN` through backend secret configuration using organizer consent for `https://www.googleapis.com/auth/meetings.space.created`. Schedule the class with **Create a managed Google Meet at class start**. The organizer opens the new room with the authorized Google account and admits attendees.
+
+**End class** first blocks new ThinkOva joins. Google must confirm the switch to creator-app-only entry before ThinkOva calls `endActiveConference`. The application does not provide a creator-owned join entry point. The public Meet URL is expected to stop admitting guests once Google applies the entry restriction. If Google closure is unconfirmed, the admin can retry from class management. The app records completion after Google accepts termination. Managed classes require this explicit closure, including after scheduled time elapses.
+
+For live verification, create a fresh test class, join with the organizer and a second test Google account, copy the public URL, then click **End class**. Verify both test accounts are disconnected and that pasting the copied URL into a fresh guest browser context cannot enter the room. Record provider behavior separately from ThinkOva API results. [Google Meet entry-point policy](https://developers.google.com/workspace/meet/api/guides/meeting-spaces-configuration) · [Google Meet termination](https://developers.google.com/workspace/meet/api/reference/rest/v2/spaces/endActiveConference)
 
 ## 3. Dashboard frames and fixtures
 

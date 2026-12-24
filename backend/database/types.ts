@@ -393,6 +393,8 @@ export interface CourseProgressEntity {
   completionPercentage: number; // 0 - 100
   persona: StudentPersona;
   milestones: CourseMilestone[];
+  completedVideoWeeks?: number[];
+  videoCompletionLogs?: Array<{ weekNumber: number; lessonTitle?: string; completedAt: Date }>;
   streakDays: number;
   lastActiveAt: Date;
   nextSessionAt?: Date;

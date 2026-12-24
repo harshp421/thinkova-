@@ -15,8 +15,10 @@ export default function WhoIsLearningPage() {
   const [selectedId, setSelectedId] = useState<string>("");
 
   useEffect(() => {
-    refreshStudents();
-  }, []);
+    if (!authLoading && user && students.length === 0) {
+      refreshStudents();
+    }
+  }, [authLoading, user, students.length]);
 
   // Ensure effective list of students even if students array is still synchronizing
   const effectiveStudents = useMemo(() => {

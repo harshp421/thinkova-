@@ -29,19 +29,38 @@ export async function GET(req: NextRequest) {
       (session.role === "SUPER_ADMIN" && selected
         ? (await dbManager.schools.getBatch(selected))?.tutorId
         : undefined);
-    const tutor =
-      session.role === "TUTOR"
-        ? (
+    const chooseBatch = session.role === "SUPER_ADMIN" && !requested;
+    let tutor: TutorEntity | null = null;
+    let prefetchedBatches: Awaited<ReturnType<typeof dbManager.schools.listBatchesByTutorId>> | null = null;
+    if (session.role === "TUTOR") {
+      if (session.tutorProfileId) {
+        const [matchedTutors, candidateBatches] = await Promise.all([
+          dbRouter.find<TutorEntity>(
+            "tutors",
+            { userId: session.userId, status: "ACTIVE" },
+            { limit: 1 },
+            "schools",
+          ),
+          dbManager.schools.listBatchesByTutorId(session.tutorProfileId),
+        ]);
+        tutor = matchedTutors[0] ?? null;
+        if (tutor && tutor.id === session.tutorProfileId) {
+          prefetchedBatches = candidateBatches;
+        }
+      } else {
+        tutor =
+          (
             await dbRouter.find<TutorEntity>(
               "tutors",
               { userId: session.userId, status: "ACTIVE" },
               { limit: 1 },
               "schools",
             )
-          )[0]
-        : tutorId
-          ? await dbManager.schools.getTutor(tutorId)
-          : null;
+          )[0] ?? null;
+      }
+    } else if (tutorId) {
+      tutor = (await dbManager.schools.getTutor(tutorId)) ?? null;
+    }
     if (session.role === "TUTOR" && !tutor)
       return NextResponse.json(
         { error: "Your active tutor profile must be linked to this login." },
@@ -49,16 +68,37 @@ export async function GET(req: NextRequest) {
       );
     if (tutorId && tutor?.id !== tutorId)
       return NextResponse.json({ error: "Tutor unavailable." }, { status: 404 });
-    const chooseBatch = session.role === "SUPER_ADMIN" && !requested;
     const linked = chooseBatch
       ? await dbManager.schools.listAllBatches()
-      : tutor
-        ? await dbManager.schools.listBatchesByTutorId(tutor.id)
-        : [];
+      : prefetchedBatches !== null
+        ? prefetchedBatches
+        : tutor
+          ? await dbManager.schools.listBatchesByTutorId(tutor.id)
+          : [];
+    const view = req.nextUrl.searchParams.get("view");
     const schoolIds = [...new Set(linked.map((row) => row.schoolId).filter(Boolean))];
-    const schools = schoolIds.length
-      ? await dbRouter.find<SchoolEntity>("schools", { id: { $in: schoolIds } }, undefined, "schools")
-      : [];
+    const linkedIds = linked.map((b) => b.id);
+    const [schools, overviewLinks, overviewEnrollments] = await Promise.all([
+      schoolIds.length
+        ? dbRouter.find<SchoolEntity>("schools", { id: { $in: schoolIds } }, undefined, "schools")
+        : Promise.resolve([] as SchoolEntity[]),
+      view === "overview" && linkedIds.length
+        ? dbRouter.find<{ batchId: string; courseId: string }>(
+            "batch_course_assignments",
+            { batchId: { $in: linkedIds }, status: "ACTIVE" },
+            undefined,
+            "schools",
+          )
+        : Promise.resolve([] as { batchId: string; courseId: string }[]),
+      view === "overview" && linkedIds.length
+        ? dbRouter.find<EnrollmentEntity>(
+            "enrollments",
+            { status: "ENROLLED", cohortBatchId: { $in: linkedIds } },
+            undefined,
+            "commerce",
+          )
+        : Promise.resolve([] as EnrollmentEntity[]),
+    ]);
     const byId = new Map(schools.map((row) => [row.id, row]));
     const batches = linked.filter((row) => {
       const profile = byId.get(row.schoolId);
@@ -73,53 +113,67 @@ export async function GET(req: NextRequest) {
       return NextResponse.json({ error: "Assigned batch unavailable." }, { status: 404 });
     const school = activeBatch && byId.get(activeBatch.schoolId);
 
-    const view = req.nextUrl.searchParams.get("view");
     if (view === "students" || view === "student") {
-      if (!selected || !activeBatch || !school)
+      if (!selected || !activeBatch)
         return NextResponse.json({ error: "Assigned batch required." }, { status: 404 });
       return await batchStudents(activeBatch, req.nextUrl.searchParams, view);
     }
 
     // Overview uses only currently assigned courses. No family contact details are returned.
-    if (req.nextUrl.searchParams.get("view") === "overview") {
-      const links = batches.length
-        ? await dbRouter.find<{ batchId: string; courseId: string }>(
-            "batch_course_assignments",
-            { batchId: { $in: batches.map((b) => b.id) }, status: "ACTIVE" },
-            undefined,
-            "schools",
-          )
-        : [];
-      const courses = links.length
-        ? await dbRouter.find<CourseEntity>(
-            "courses",
-            { id: { $in: links.map((l) => l.courseId) }, status: "ACTIVE" },
-            undefined,
-            "schools",
-          )
-        : [];
+    if (view === "overview") {
+      const validBatchIds = new Set(batches.map((b) => b.id));
+      const links = overviewLinks.filter((l) => validBatchIds.has(l.batchId));
+      const courseIds = [...new Set(links.map((l) => l.courseId))];
+      const linkKeys = new Set(links.map((l) => `${l.batchId}\0${l.courseId}`));
+      const candidateEnrollments = overviewEnrollments.filter(
+        (e) => e.cohortBatchId && e.courseId && linkKeys.has(`${e.cohortBatchId}\0${e.courseId}`),
+      );
+      const ids = [...new Set(candidateEnrollments.map((e) => e.studentId))];
+      const tutorIds = [...new Set(batches.map((b) => b.tutorId))];
+      const [courses, students, work, teachers] = await Promise.all([
+        courseIds.length
+          ? dbRouter.find<CourseEntity>(
+              "courses",
+              { id: { $in: courseIds }, status: "ACTIVE" },
+              undefined,
+              "schools",
+            )
+          : Promise.resolve([] as CourseEntity[]),
+        ids.length
+          ? dbRouter.find<StudentEntity>("students", { id: { $in: ids } }, undefined, "commerce")
+          : Promise.resolve([] as StudentEntity[]),
+        ids.length
+          ? database("commerce").withDatabase((db) =>
+              db
+                .collection<Work>("build_submissions")
+                .find(
+                  {
+                    status: "submitted",
+                    batchId: { $in: batches.map((b) => b.id) },
+                    termId: { $in: candidateEnrollments.map((e) => e.id) },
+                  },
+                  { projection: { "files.data": 0, draftReview: 0 } },
+                )
+                .sort({ submittedAt: -1 })
+                .toArray(),
+            )
+          : Promise.resolve([] as Work[]),
+        tutor
+          ? Promise.resolve([tutor])
+          : tutorIds.length
+            ? dbRouter.find<TutorEntity>(
+                "tutors",
+                { id: { $in: tutorIds }, status: "ACTIVE" },
+                undefined,
+                "schools",
+              )
+            : Promise.resolve([] as TutorEntity[]),
+      ]);
       const active = new Set(courses.map((c) => c.id));
       const pairs = links
         .filter((l) => active.has(l.courseId))
         .map((l) => ({ cohortBatchId: l.batchId, courseId: l.courseId }));
-      const enrollments = pairs.length
-        ? await dbRouter.find<EnrollmentEntity>(
-            "enrollments",
-            { status: "ENROLLED", $or: pairs },
-            undefined,
-            "commerce",
-          )
-        : [];
-      const ids = [...new Set(enrollments.map((e) => e.studentId))];
-      const [students, work] = ids.length
-        ? await Promise.all([
-            dbRouter.find<StudentEntity>("students", { id: { $in: ids } }, undefined, "commerce"),
-            database("commerce").withDatabase(db=>db.collection<Work>("build_submissions").find(
-              { status:"submitted",batchId:{$in:batches.map(b=>b.id)},termId:{$in:enrollments.map(e=>e.id)} },
-              { projection: { "files.data":0, draftReview:0 } },
-            ).sort({submittedAt:-1}).toArray()),
-          ])
-        : [[], []];
+      const enrollments = candidateEnrollments.filter((e) => e.courseId && active.has(e.courseId));
       const names = new Map(students.map((s) => [s.id, s.fullName]));
       const membership = new Set(enrollments.map((e) => JSON.stringify([e.courseId, e.studentId,e.id,e.cohortBatchId])));
       const reviews = work.flatMap((w) => {
@@ -138,17 +192,6 @@ export async function GET(req: NextRequest) {
           },
         ];
       });
-      const tutorIds = [...new Set(batches.map((b) => b.tutorId))];
-      const teachers = tutor
-        ? [tutor]
-        : tutorIds.length
-          ? await dbRouter.find<TutorEntity>(
-              "tutors",
-              { id: { $in: tutorIds }, status: "ACTIVE" },
-              undefined,
-              "schools",
-            )
-          : [];
       const offerings = pairs.map(({ cohortBatchId: batchId, courseId }) => {
         const course = courses.find((c) => c.id === courseId)!;
         const group = batches.find((b) => b.id === batchId);

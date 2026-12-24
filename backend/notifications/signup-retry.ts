@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { Db } from "mongodb";
 import { database } from "@backend/admin/access";
 import { graphMailer } from "./graph-mailer";
+import { graphRejection } from "./delivery";
 
 // Atomically claim one rejected delivery. Never replay uncertain sends after
 // process death or an acknowledgement timeout. Those need manual review.
@@ -36,11 +37,10 @@ export async function retrySignupEmail(db: Db, now = new Date()) {
       to: row.recipient, subject: row.subject, text: row.content, html: row.retryHtml,
     });
   } catch (err) {
-    const failure = (err ?? {}) as { code?: string; statusCode?: number };
-    const rejected = failure.code === "MailboxNotEnabledForRESTAPI" || failure.statusCode === 429;
+    const { retryable: rejected, retryAfterMs } = graphRejection(err);
     if (rejected && row.retryAttempts < 3) {
       await rows.updateOne(claim, {
-        $set: { retryAt: new Date(now.getTime() + 300_000 * 4 ** row.retryAttempts) },
+        $set: { retryAt: new Date(now.getTime() + Math.max(retryAfterMs, 300_000 * 4 ** row.retryAttempts)) },
         $unset: { retryToken: "" },
       });
     } else {

@@ -1,5 +1,6 @@
-import { describe, it, expect, beforeEach } from "vitest";
-import { classReminderJob, clearSentRemindersCache } from "../backend/jobs/class-reminder-job";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import { classReminderJob, classReminderRetryJob } from "../backend/jobs/class-reminder-job";
+import { openwaClient } from "../backend/notifications/openwa";
 import { preAggregators } from "../backend/aggregators";
 import { whatsappTemplates } from "../backend/templates/whatsapp-templates";
 import { GET, POST } from "../backend/app/api/cron/class-reminders/route";
@@ -10,9 +11,12 @@ import { dbManager } from "../backend/database/client";
 
 describe("OpenWA Daily Class Reminder Automation", () => {
   beforeEach(async () => {
-    clearSentRemindersCache();
     await seedDynamicTestData();
+    vi.spyOn(openwaClient, "isConfigured").mockReturnValue(true);
+    vi.spyOn(openwaClient, "sendText").mockResolvedValue({ messageId: "fixture", status: "SENT", isSimulation: false, recipientJid: "fixture@c.us" });
+    vi.spyOn(openwaClient, "getSessionStatus").mockResolvedValue({ sessionId: "fixture", status: "CONNECTED", isSimulation: false });
   });
+  afterEach(() => { vi.restoreAllMocks(); vi.useRealTimers(); });
 
   it("1. Configures the daily class reminder job with correct cron schedule and timezone", () => {
     expect(classReminderJob.id).toBe("job.class_reminder_daily");
@@ -88,6 +92,9 @@ describe("OpenWA Daily Class Reminder Automation", () => {
       attempt: 1,
     });
     expect(secondRunSummary.recordsProcessed).toBe(0);
+    const endpoint = new NextRequest("http://localhost:3000/api/cron/class-reminders?date=Wednesday&force=true");
+    expect((await (await GET(endpoint)).json()).summary.dispatched).toBe(0);
+    expect(openwaClient.sendText).toHaveBeenCalledTimes(1);
   });
 
   it("6. API Route GET handler returns structured execution summary and supports status query", async () => {
@@ -117,6 +124,29 @@ describe("OpenWA Daily Class Reminder Automation", () => {
     expect(runData.automation).toBe("OpenWA Daily Class Reminders");
     expect(runData.summary.dispatched).toBeGreaterThan(0);
     expect(runData.quietMode).toBe(true);
+  });
+
+  it("retries today's throttled reminder when due without replaying it after acceptance", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-11-25T04:00:00Z"));
+    vi.mocked(openwaClient.sendText).mockResolvedValueOnce({
+      messageId: "", status: "FAILED", isSimulation: false, recipientJid: "fixture@c.us",
+      retryable: true, retryAfterMs: 90_000,
+    });
+    const context = { jobId: classReminderJob.id, runId: "retry-fixture", scheduledTime: new Date(), attempt: 1 };
+    const initial = await classReminderJob.preAggregator!();
+    expect(initial.count).toBe(1);
+    expect((await classReminderJob.handler(initial.data, context)).recordsProcessed).toBe(0);
+    expect((await classReminderRetryJob.preAggregator!()).count).toBe(0);
+    vi.setSystemTime(Date.now() + 90_000);
+    const due = await classReminderRetryJob.preAggregator!();
+    expect(due.count).toBe(1);
+    expect((await classReminderRetryJob.handler(due.data, context)).recordsProcessed).toBe(1);
+    expect((await classReminderRetryJob.preAggregator!()).count).toBe(0);
+    expect(openwaClient.sendText).toHaveBeenCalledTimes(2);
+    const [first, second] = vi.mocked(openwaClient.sendText).mock.calls;
+    expect(first?.[2]).toMatch(/^[a-f\d]{64}$/);
+    expect(second?.[2]).toBe(first?.[2]);
   });
 
   it("7. API Route POST handler handles JSON body with target date and force bypass", async () => {

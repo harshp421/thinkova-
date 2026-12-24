@@ -1,3 +1,5 @@
+import { retryAfterMs } from "./delivery";
+
 /**
  * OpenWA (Open-Source WhatsApp API Gateway) Client Singleton
  * Connects LvlUp to self-hosted OpenWA instance for free automated WhatsApp messaging.
@@ -9,6 +11,8 @@ export interface OpenWASendResult {
   recipientJid: string;
   isSimulation: boolean;
   error?: string;
+  retryable?: boolean;
+  retryAfterMs?: number;
 }
 
 export interface OpenWASessionStatus {
@@ -16,6 +20,7 @@ export interface OpenWASessionStatus {
   status: "CONNECTED" | "WORKING" | "QR_READY" | "SCAN_QR_CODE" | "DISCONNECTED" | "STARTING" | "STOPPED" | "SIMULATION";
   phone?: string;
   isSimulation: boolean;
+  error?: "UNAUTHORIZED" | "SESSION_NOT_FOUND" | "UNKNOWN_SESSION_STATUS" | "GATEWAY_UNAVAILABLE";
 }
 
 /**
@@ -23,13 +28,7 @@ export interface OpenWASessionStatus {
  */
 function getEnvFresh(key: string, defaultValue: string = ""): string {
   const envVal = process.env[key]?.trim();
-  if (envVal) {
-    if (envVal.includes("127.0.0.1") || envVal.includes("localhost")) {
-      return "http://172.169.233.17:8008/api";
-    }
-    return envVal;
-  }
-  return defaultValue;
+  return envVal || defaultValue;
 }
 
 export class OpenWAClient {
@@ -37,19 +36,18 @@ export class OpenWAClient {
   private apiKey: string;
   private sessionId: string;
   private resolvedSessionId?: string;
+  private resolvedSessionKey?: string;
+  private readonly baseUrlOverride?: string;
 
   constructor(apiKey?: string, baseUrl?: string, sessionId?: string) {
+    this.baseUrlOverride = baseUrl;
     this.apiKey = apiKey !== undefined ? apiKey : getEnvFresh("OPENWA_API_KEY", "");
-    this.baseUrl = this.normalizeUrl(baseUrl || getEnvFresh("OPENWA_API_URL", "http://172.169.233.17:8008/api"));
+    this.baseUrl = this.normalizeUrl(baseUrl || getEnvFresh("OPENWA_API_URL", "http://localhost:2785/api"));
     this.sessionId = sessionId || getEnvFresh("OPENWA_SESSION_ID", "thinkova-notifications");
   }
 
   private normalizeUrl(url: string): string {
     let clean = (url || "").trim().replace(/\/$/, "");
-    if (!clean) return "http://172.169.233.17:8008/api";
-    if (clean.includes("127.0.0.1") || clean.includes("localhost")) {
-      clean = "http://172.169.233.17:8008/api";
-    }
     if (!clean.endsWith("/api")) {
       clean = `${clean}/api`;
     }
@@ -57,8 +55,7 @@ export class OpenWAClient {
   }
 
   private getBaseUrl(): string {
-    const fresh = getEnvFresh("OPENWA_API_URL", this.baseUrl || "http://172.169.233.17:8008/api");
-    return this.normalizeUrl(fresh);
+    return this.normalizeUrl(this.baseUrlOverride || getEnvFresh("OPENWA_API_URL", this.baseUrl));
   }
 
   private getApiKey(): string {
@@ -73,23 +70,17 @@ export class OpenWAClient {
   }
 
   private getCandidateBaseUrls(): string[] {
-    const configured = this.getBaseUrl();
-    const urls: string[] = [configured];
-
-    // Deployed production VM WhatsApp gateway endpoint
-    urls.push("http://172.169.233.17:8008/api");
-
-    return Array.from(new Set(urls.map((u) => this.normalizeUrl(u))));
+    return [this.getBaseUrl()];
   }
 
   /**
    * Automatically resolves session identifier from friendly name (e.g. "thinkova-notifications")
    */
   public async getActiveSessionId(): Promise<string> {
-    if (this.resolvedSessionId) return this.resolvedSessionId;
-
     const apiKey = this.getApiKey();
     const configuredSessionId = this.getSessionId();
+    const sessionKey = JSON.stringify([this.getBaseUrl(), configuredSessionId]);
+    if (this.resolvedSessionId && this.resolvedSessionKey === sessionKey) return this.resolvedSessionId;
     const candidates = this.getCandidateBaseUrls();
 
     for (const baseUrl of candidates) {
@@ -99,17 +90,16 @@ export class OpenWAClient {
         const res = await fetch(`${baseUrl}/sessions`, {
           headers,
           signal: AbortSignal.timeout(3000),
+          redirect: "error",
         });
         if (res.ok) {
           const raw: any = await res.json().catch(() => null);
           const list: any[] = Array.isArray(raw) ? raw : (raw && typeof raw === "object" ? [raw] : []);
-          const found =
-            list.find((s) => s.id === configuredSessionId || s.name === configuredSessionId) ||
-            list.find((s) => s.status === "WORKING" || s.status === "ready" || s.status === "connected") ||
-            list[0];
+          const found = list.find((s) => s.id === configuredSessionId || s.name === configuredSessionId);
           if (found) {
             // OpenWA session routes strictly require the session UUID id, NOT the name
             this.resolvedSessionId = found.id || found.name;
+            this.resolvedSessionKey = sessionKey;
             this.baseUrl = baseUrl;
             return this.resolvedSessionId as string;
           }
@@ -148,7 +138,7 @@ export class OpenWAClient {
   /**
    * Dispatches text message via OpenWA REST API or Dynamic Simulation.
    */
-  public async sendText(phone: string, text: string): Promise<OpenWASendResult> {
+  public async sendText(phone: string, text: string, idempotencyKey?: string): Promise<OpenWASendResult> {
     const chatId = this.formatChatId(phone);
 
     if (!this.isConfigured()) {
@@ -164,58 +154,34 @@ export class OpenWAClient {
 
     const apiKey = this.getApiKey();
     const targetSessionId = await this.getActiveSessionId();
-    const candidates = this.getCandidateBaseUrls();
-    let lastError = "";
+    const url = `${this.getBaseUrl()}/sessions/${encodeURIComponent(targetSessionId)}/messages/send-text`;
+    const failure = { messageId: "", status: "FAILED" as const, recipientJid: chatId, isSimulation: false };
+    try {
+      const headers: Record<string, string> = { "Content-Type": "application/json" };
+      if (apiKey) headers["X-API-Key"] = apiKey;
+      if (idempotencyKey) headers["Idempotency-Key"] = idempotencyKey;
+      const res = await fetch(url, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ chatId, text }),
+        signal: AbortSignal.timeout(10000),
+        redirect: "error",
+      });
 
-    for (const baseUrl of candidates) {
-      const url = `${baseUrl}/sessions/${encodeURIComponent(targetSessionId)}/messages/send-text`;
-      try {
-        const headers: Record<string, string> = { "Content-Type": "application/json" };
-        if (apiKey) headers["X-API-Key"] = apiKey;
-        const res = await fetch(url, {
-          method: "POST",
-          headers,
-          body: JSON.stringify({ chatId, text }),
-          signal: AbortSignal.timeout(10000),
-        });
-
-        if (!res.ok) {
-          const errText = await res.text().catch(() => "");
-          throw new Error(`OpenWA HTTP ${res.status}: ${errText}`);
-        }
-
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        const data: any = await res.json().catch(() => ({}));
-        this.baseUrl = baseUrl;
-        return {
-          messageId: data?.id || data?.messageId || `wa_${Date.now()}`,
-          status: "SENT",
-          recipientJid: chatId,
-          isSimulation: false,
-        };
-      } catch (err: unknown) {
-        const cause = (err as any)?.cause?.code || (err as any)?.cause?.message || "";
-        lastError = cause ? `${(err as Error).message} (${cause} on ${url})` : (err as Error).message;
-
-        // If it's a 4xx error (e.g. invalid phone number) other than 404 session not found, don't keep cycling
-        if (lastError.includes("OpenWA HTTP 4") && !lastError.includes("404") && !lastError.includes("not active")) {
-          break;
-        }
+      if (!res.ok) {
+        return { ...failure, error: `OpenWA HTTP ${res.status}`,
+          retryable: res.status === 429, retryAfterMs: retryAfterMs(res.headers.get("Retry-After")) };
       }
-    }
 
-    if (lastError.includes("is not registered")) {
-      console.warn(`[OpenWA] Recipient ${chatId} does not have an active WhatsApp account.`);
-    } else {
-      console.error(`[OpenWA] Failed to dispatch text to ${chatId}:`, lastError);
+      const data = await res.json().catch(() => null);
+      const messageId = data?.id || data?.messageId || data?.data?.id || data?.data?.messageId;
+      if (typeof messageId !== "string" || !messageId.trim())
+        return { ...failure, error: "OpenWA acknowledgement did not contain a message ID." };
+      return { messageId, status: "SENT", recipientJid: chatId, isSimulation: false };
+    } catch (err: unknown) {
+      const cause = (err as { cause?: { code?: string } })?.cause?.code;
+      return { ...failure, error: "OpenWA request failed.", retryable: cause === "ECONNREFUSED" };
     }
-    return {
-      messageId: "",
-      status: "FAILED",
-      recipientJid: chatId,
-      isSimulation: false,
-      error: lastError,
-    };
   }
 
   /**
@@ -315,14 +281,22 @@ export class OpenWAClient {
         const res = await fetch(url, {
           headers,
           signal: AbortSignal.timeout(3000),
+          redirect: "error",
         });
+        if (res.status === 401 || res.status === 403) {
+          return { sessionId: targetSessionId, status: "DISCONNECTED", isSimulation: false, error: "UNAUTHORIZED" };
+        }
+        if (res.status === 404) {
+          this.resolvedSessionId = undefined;
+          return { sessionId: targetSessionId, status: "DISCONNECTED", isSimulation: false, error: "SESSION_NOT_FOUND" };
+        }
         if (res.ok) {
           // eslint-disable-next-line @typescript-eslint/no-explicit-any
           const data: any = await res.json();
           this.baseUrl = baseUrl;
-          const rawStatus = data?.status;
-          let mappedStatus: OpenWASessionStatus["status"] = "CONNECTED";
-          if (rawStatus === "ready" || rawStatus === "WORKING" || rawStatus === "connected") {
+          const rawStatus = String(data?.status ?? "").toUpperCase();
+          let mappedStatus: OpenWASessionStatus["status"] = "DISCONNECTED";
+          if (rawStatus === "READY" || rawStatus === "WORKING" || rawStatus === "CONNECTED") {
             mappedStatus = "WORKING";
           } else if (rawStatus === "QR_READY" || rawStatus === "SCAN_QR_CODE") {
             mappedStatus = "QR_READY";
@@ -330,8 +304,8 @@ export class OpenWAClient {
             mappedStatus = "STARTING";
           } else if (rawStatus === "STOPPED") {
             mappedStatus = "STOPPED";
-          } else if (rawStatus === "DISCONNECTED") {
-            mappedStatus = "DISCONNECTED";
+          } else if (!["DISCONNECTED", "FAILED", "AUTH_FAILURE"].includes(rawStatus)) {
+            return { sessionId: targetSessionId, status: "DISCONNECTED", isSimulation: false, error: "UNKNOWN_SESSION_STATUS" };
           }
 
           return {
@@ -346,7 +320,7 @@ export class OpenWAClient {
       }
     }
 
-    return { sessionId: targetSessionId, status: "DISCONNECTED", isSimulation: false };
+    return { sessionId: targetSessionId, status: "DISCONNECTED", isSimulation: false, error: "GATEWAY_UNAVAILABLE" };
   }
 }
 

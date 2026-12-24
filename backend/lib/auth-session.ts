@@ -132,36 +132,92 @@ export function signedSessionClaims(token: string): AuthSessionPayload | null {
   return payload;
 }
 
-// Concurrent dashboard GETs may share the same outstanding database check.
-// Mutations always read independently. Never retain a completed authorization.
-const adminReads = new Map<string, Promise<AuthSessionPayload | null>>();
-
-export async function verifySessionToken(token: string, adminRead = false): Promise<AuthSessionPayload | null> {
-  const payload = signedSessionClaims(token);
-  if (!payload) return null;
-  if (!adminRead || payload.role !== "SUPER_ADMIN") return verifyAccount(payload);
-  const key = token.split(".")[2]!;
-  const active = adminReads.get(key);
-  if (active) return active;
-  const pending = verifyAccount(payload);
-  adminReads.set(key, pending);
-  try { return await pending; }
-  finally { adminReads.delete(key); }
+export interface VerifiedUserAccount {
+  id: string;
+  fullName?: string;
+  username: string;
+  email: string;
+  phone?: string;
+  role: string;
+  adminDisabled?: boolean;
 }
 
-async function verifyAccount(payload: AuthSessionPayload): Promise<AuthSessionPayload | null> {
+export interface VerifiedSessionContext {
+  session: AuthSessionPayload;
+  account: VerifiedUserAccount;
+}
+
+// Concurrent GETs may share the same outstanding database check.
+// Mutations always read independently. Never retain a completed authorization.
+const inFlightReads = new Map<string, Promise<VerifiedSessionContext | null>>();
+
+async function verifyTokenContext(token: string, coalesceRead = false): Promise<VerifiedSessionContext | null> {
+  const payload = signedSessionClaims(token);
+  if (!payload) return null;
+  if (!coalesceRead) return verifyAccountWithUser(payload);
+  const key = token.split(".")[2]!;
+  const active = inFlightReads.get(key);
+  if (active) return active;
+  const pending = verifyAccountWithUser(payload);
+  inFlightReads.set(key, pending);
+  try { return await pending; }
+  finally { inFlightReads.delete(key); }
+}
+
+export async function verifySessionToken(token: string, coalesceRead = false): Promise<AuthSessionPayload | null> {
+  const verified = await verifyTokenContext(token, coalesceRead);
+  return verified?.session ?? null;
+}
+
+async function verifyAccountWithUser(payload: AuthSessionPayload): Promise<VerifiedSessionContext | null> {
   const session = await dbRouter.get<{ userId: string }>("sessions", payload.sessionId, "commerce");
   if (session?.userId !== payload.userId) return null;
-  const account = await dbRouter.get<{ role: string; email: string; adminDisabled?: boolean }>("users", payload.userId, "commerce");
+  const [account, tutorMatches] = await Promise.all([
+    dbRouter.get<VerifiedUserAccount>("users", payload.userId, "commerce"),
+    payload.role === "TUTOR" && payload.tutorProfileId
+      ? dbRouter.find("tutors", {
+          id: payload.tutorProfileId, userId: payload.userId, status: "ACTIVE", backgroundVerified: true,
+        }, { limit: 1 }, "schools")
+      : Promise.resolve([true]),
+  ]);
   if (!account || account.role !== payload.role || account.email !== payload.email) return null;
   if (payload.role === "SUPER_ADMIN" && account.adminDisabled) return null;
-  if (payload.role === "TUTOR" && payload.tutorProfileId) {
-    const [profile] = await dbRouter.find("tutors", {
-      id: payload.tutorProfileId, userId: payload.userId, status: "ACTIVE", backgroundVerified: true,
-    }, { limit: 1 }, "schools");
-    if (!profile) return null;
+  if (payload.role === "TUTOR" && payload.tutorProfileId && !tutorMatches[0]) return null;
+  return Date.now() < payload.expiresAt ? { session: payload, account } : null;
+}
+
+async function extractSessionToken(request?: Request): Promise<string | undefined> {
+  if (request) {
+    const cookieToken = request.headers
+      .get("cookie")
+      ?.split(";")
+      .map(cookie => cookie.trim())
+      .find(cookie => cookie.startsWith(SESSION_COOKIE_NAME + "="))
+      ?.slice(SESSION_COOKIE_NAME.length + 1);
+    if (cookieToken) return cookieToken;
+    const authHeader = request.headers.get("authorization");
+    if (authHeader?.startsWith("Bearer ")) {
+      return authHeader.slice(7).trim();
+    }
+    return undefined;
   }
-  return Date.now() < payload.expiresAt ? payload : null;
+  try {
+    const cookieStore = await cookies();
+    return cookieStore.get(SESSION_COOKIE_NAME)?.value;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * Reads the session token and returns both session claims and the freshly verified user document.
+ */
+export async function getSessionWithAccount(
+  request?: Request
+): Promise<VerifiedSessionContext | null> {
+  const token = await extractSessionToken(request);
+  if (!token) return null;
+  return await verifyTokenContext(token, request?.method === "GET");
 }
 
 /**
@@ -170,27 +226,8 @@ async function verifyAccount(payload: AuthSessionPayload): Promise<AuthSessionPa
 export async function getSessionFromRequest(
   request?: Request
 ): Promise<AuthSessionPayload | null> {
-  let token: string | undefined;
-
-  if (request) {
-    token = request.headers.get("cookie")?.split(";").map(cookie => cookie.trim()).find(cookie => cookie.startsWith(SESSION_COOKIE_NAME + "="))?.slice(SESSION_COOKIE_NAME.length + 1);
-    if (!token) {
-      const authHeader = request.headers.get("authorization");
-      if (authHeader?.startsWith("Bearer ")) {
-        token = authHeader.slice(7).trim();
-      }
-    }
-  } else {
-    try {
-      const cookieStore = await cookies();
-      token = cookieStore.get(SESSION_COOKIE_NAME)?.value;
-    } catch {
-      token = undefined;
-    }
-  }
-
-  if (!token) return null;
-  return await verifySessionToken(token, request?.method === "GET" && new URL(request.url).pathname.startsWith("/api/admin/"));
+  const verified = await getSessionWithAccount(request);
+  return verified?.session ?? null;
 }
 
 /**

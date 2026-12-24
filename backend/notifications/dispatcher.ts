@@ -2,6 +2,7 @@ import { graphMailer } from "./graph-mailer";
 import { openwaClient } from "./openwa";
 import { smtpMailer } from "./smtp";
 import { dbRouter } from "../database/router/db-router";
+import { graphRejection } from "./delivery";
 
 /**
  * Unified Dispatcher & Outbox Ledger for Emails and WhatsApp Messages
@@ -80,10 +81,10 @@ export class NotificationDispatcher {
         const errorMsg = err instanceof Error ? err.message : String(err);
         const { code, statusCode } = (err ?? {}) as { code?: string; statusCode?: number };
         // Only switch after a definitive rejection, never an ambiguous timeout.
-        const retryable = code === "MailboxNotEnabledForRESTAPI" || statusCode === 429;
+        const rejection = graphRejection(err);
         console.error("[Dispatcher] Graph email failed", code || statusCode || "unknown");
         record.status = "FAILED";
-        record.metadata = { ...record.metadata, transport: "MICROSOFT_GRAPH", error: errorMsg, graphCode: code, retryable };
+        record.metadata = { ...record.metadata, transport: "MICROSOFT_GRAPH", error: errorMsg, graphCode: code, ...rejection };
       }
     }
     const backup = record.metadata?.retryable === true && record.status === "FAILED"
@@ -163,7 +164,7 @@ export class NotificationDispatcher {
     const retry = record.status === "FAILED" && record.metadata?.transport === "MICROSOFT_GRAPH"
       && record.metadata.retryable === true && ["TUTOR_APPLICATION", "PARENT_SIGNUP"].includes(String(record.metadata.event))
       && record.metadata.userId
-      ? { retryAt: new Date(Date.now() + 300_000), retryAttempts: 0, retryHtml: payload.html } : {};
+      ? { retryAt: new Date(Date.now() + Math.max(300_000, Number(record.metadata.retryAfterMs) || 0)), retryAttempts: 0, retryHtml: payload.html } : {};
     try {
       await dbRouter.upsert("notifications", {
         id: record.id,
@@ -191,6 +192,7 @@ export class NotificationDispatcher {
    * Dispatches a WhatsApp message and stores it in the outbox ledger
    */
   public async sendWhatsApp(payload: {
+    idempotencyKey?: string;
     to: string;
     templateName: string;
     fallbackText: string;
@@ -211,15 +213,18 @@ export class NotificationDispatcher {
     // 1. Prioritize self-hosted OpenWA gateway if configured:
     if (openwaClient.isConfigured()) {
       try {
-        const waResult = await openwaClient.sendText(payload.to, payload.fallbackText);
+        const waResult = await openwaClient.sendText(payload.to, payload.fallbackText, payload.idempotencyKey);
         record.metadata = {
           ...record.metadata,
           transport: "OPENWA",
           messageId: waResult.messageId,
           recipientJid: waResult.recipientJid,
-          deliveredLive: !waResult.isSimulation,
+          deliveredLive: waResult.status === "SENT" && !waResult.isSimulation,
+          ...(waResult.isSimulation && { mode: "SIMULATED_OUTBOX" }),
+          retryable: waResult.retryable,
+          retryAfterMs: waResult.retryAfterMs,
         };
-        if (waResult.status === "FAILED") {
+        if (waResult.status !== "SENT") {
           record.status = "FAILED";
           record.metadata.error = waResult.error;
         } else {
@@ -234,7 +239,7 @@ export class NotificationDispatcher {
     } else if (process.env.WATI_API_ENDPOINT && process.env.WATI_BEARER_TOKEN) {
       // 2. Fallback to external WhatsApp provider (WATI/Interakt) if configured:
       try {
-        await fetch(`${process.env.WATI_API_ENDPOINT}/api/v1/sendTemplateMessage`, {
+        const response = await fetch(`${process.env.WATI_API_ENDPOINT}/api/v1/sendTemplateMessage`, {
           method: "POST",
           headers: {
             Authorization: `Bearer ${process.env.WATI_BEARER_TOKEN}`,
@@ -245,9 +250,13 @@ export class NotificationDispatcher {
             template_name: payload.templateName,
             broadcast_name: "thinkova_notification",
           }),
+          redirect: "error", signal: AbortSignal.timeout(10_000),
         });
+        record.status = response.ok ? "SENT" : "FAILED";
+        record.metadata = { ...record.metadata, deliveredLive: response.ok };
       } catch (err) {
         console.error(`[Dispatcher] Failed to dispatch live WhatsApp via WATI:`, err);
+        record.status = "FAILED";
       }
     } else {
       record.metadata = { ...record.metadata, deliveredLive: false, mode: "SIMULATED_OUTBOX" };

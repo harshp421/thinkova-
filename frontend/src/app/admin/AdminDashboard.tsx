@@ -147,7 +147,8 @@ function Records({ panel, close }: { panel: Panel; close: () => void }) {
 }
 
 export function AdminDashboard({ learners = false, module, activePath }: { learners?: boolean; module?: import("react").ReactNode; activePath?: string }) {
-  const { preferences, profile } = useAdminPreferences();
+  const { preferences, profile, sidebar, syncSidebar } = useAdminPreferences();
+  const isSubView = Boolean(module || learners);
   const settingsPage = activePath === "/admin/settings";
   const { date: time, money } = useAdminFormat();
   const clock = (value: string) => time(value, { hour: "numeric", minute: "2-digit" });
@@ -158,26 +159,39 @@ export function AdminDashboard({ learners = false, module, activePath }: { learn
   const [results, show] = useState<SearchItem[]>();
   const [searchError, setSearchError] = useState(false);
   const [all, expand] = useState(false);
+  const lastFetched = useRef(0);
   useEffect(() => {
+    if (isSubView) return;
     const abort = new AbortController();
-    function refresh() {
-      if (!document.hidden)
-        get("home", abort.signal)
-          .then((data) => {
-            update(data);
-            fail(false);
-          })
-          .catch(() => {
-            if (!abort.signal.aborted) fail(true);
+    function refresh(force = false) {
+      if (document.hidden) return;
+      if (!force && Date.now() - lastFetched.current < 15000) return;
+      lastFetched.current = Date.now();
+      get("home", abort.signal)
+        .then((data) => {
+          update(data);
+          fail(false);
+          syncSidebar({
+            name: data.name || "Admin",
+            todayCount: data.todayCount ?? 0,
+            live: data.live ?? 0,
+            upcoming: data.upcoming ?? 0,
+            completed: data.completed ?? 0,
+            refundsDue: data.alerts?.refundsDue ?? 0,
           });
+        })
+        .catch(() => {
+          if (!abort.signal.aborted) fail(true);
+        });
     }
-    refresh();
-    document.addEventListener("visibilitychange", refresh);
+    refresh(true);
+    const onVisible = () => refresh(false);
+    document.addEventListener("visibilitychange", onVisible);
     return () => {
       abort.abort();
-      document.removeEventListener("visibilitychange", refresh);
+      document.removeEventListener("visibilitychange", onVisible);
     };
-  }, []);
+  }, [isSubView, syncSidebar]);
   useEffect(() => {
     if (!query.trim()) return;
     const abort = new AbortController();
@@ -195,7 +209,7 @@ export function AdminDashboard({ learners = false, module, activePath }: { learn
       abort.abort();
     };
   }, [query]);
-  if (!module && (error || !overview))
+  if (!isSubView && (error || !overview))
     return (
       <main className={css.wait}>
         {error ? (
@@ -205,11 +219,20 @@ export function AdminDashboard({ learners = false, module, activePath }: { learn
         )}
       </main>
     );
-  const home = overview ?? emptyHome;
+  const home = overview ?? (sidebar ? {
+    ...emptyHome,
+    name: sidebar.name,
+    todayCount: sidebar.todayCount,
+    live: sidebar.live,
+    upcoming: sidebar.upcoming,
+    completed: sidebar.completed,
+    alerts: { ...emptyHome.alerts, refundsDue: sidebar.refundsDue },
+  } : emptyHome);
+  const hasTodaySummary = Boolean(overview || sidebar);
   const ordersDue = preferences.alerts.ordersDue ? home.alerts.ordersDue : 0;
   const refundsDue = preferences.alerts.refundsDue ? home.alerts.refundsDue : 0;
   const batchesDue = preferences.alerts.batchesDue ? home.alerts.batchesDue : 0;
-  const name = preferences.displayName || profile?.fullName || overview?.name || emptyHome.name;
+  const name = preferences.displayName || profile?.fullName || overview?.name || sidebar?.name || emptyHome.name;
   const now = new Date().toISOString();
   const hour = Number(time(now, { hour: "2-digit", hourCycle: "h23" }));
   const quiet = preferences.alerts.quietHours && (hour >= 21 || hour < 7);
@@ -298,7 +321,7 @@ export function AdminDashboard({ learners = false, module, activePath }: { learn
             <CircleHelp />
             Help &amp; Support
           </a>
-          {overview && <Link className={css.today} href="/admin/calendar">
+          {hasTodaySummary && <Link className={css.today} href="/admin/calendar">
             <small>{settingsPage ? "TODAY" : "TODAY · IST"}</small>
             <strong>{home.todayCount} classes today</strong>
             {home.live} live now · {home.upcoming} upcoming{!settingsPage && " · " + home.completed + " completed"}

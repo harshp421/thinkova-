@@ -5,10 +5,15 @@ const nextConfig: NextConfig = {
   output: "standalone",
   agentRules: false,
   outputFileTracingRoot: path.resolve(__dirname, ".."),
+  turbopack: { root: path.resolve(__dirname, "..") },
   reactStrictMode: true,
   poweredByHeader: false,
   devIndicators: false,
-  experimental: { cpus: 2, proxyTimeout: 30 * 60 * 1000 },
+  experimental: {
+    ...(process.env.CI ? { cpus: 2 } : {}),
+    optimizePackageImports: ["lucide-react"],
+    proxyTimeout: 30 * 60 * 1000,
+  },
   images: {
     remotePatterns: [{ protocol: "https", hostname: "images.unsplash.com", port: "", pathname: "/photo-*" }],
     formats: ["image/webp"],

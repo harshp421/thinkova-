@@ -45,7 +45,7 @@ export const preAggregators: PreAggregatorCollection = {
         studentName: item.student.fullName,
         schoolName: school?.officialName || item.student.schoolUid,
         seatsRemaining,
-        checkoutUrl: item.order.checkoutUrl || `${siteUrl}/enrol/checkout?orderId=${item.order.id}`,
+        checkoutUrl: item.order.checkoutUrl || `${siteUrl}/confirmation?orderId=${encodeURIComponent(item.order.id)}`,
         holdExpiresAt: item.order.expiresAt.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
         createdAt: item.order.createdAt,
       });
@@ -156,7 +156,7 @@ export const preAggregators: PreAggregatorCollection = {
         studentName: item.student.fullName,
         amount: formatPaiseToRupees(item.order.amountInPaise),
         failureReason: item.order.failureReason || "Transaction declined or gateway timeout",
-        retryUrl: item.order.checkoutUrl || `${siteUrl}/enrol/checkout?orderId=${item.order.id}`,
+        retryUrl: item.order.checkoutUrl || `${siteUrl}/confirmation?orderId=${encodeURIComponent(item.order.id)}`,
       });
     }
 
@@ -227,7 +227,7 @@ export const preAggregators: PreAggregatorCollection = {
         projectCreated: item.assessment.projectTitle,
         tutorName: tutor?.fullName,
         tutorFeedback: item.assessment.tutorFeedback,
-        reportUrl: item.assessment.projectArtifactUrl || `${siteUrl}/parent/progress/${item.student.id}?level=${item.assessment.levelNumber}`,
+        reportUrl: item.assessment.projectArtifactUrl || `${siteUrl}/learning/${encodeURIComponent(item.student.id)}?${new URLSearchParams({ tab: "progress", ...(item.assessment.courseId ? { courseId: item.assessment.courseId } : {}) })}`,
       });
     }
 
@@ -262,6 +262,8 @@ export const preAggregators: PreAggregatorCollection = {
     }); // e.g. "Wed 25 Nov"
 
     const filter = targetDateStr?.trim().toLowerCase();
+    const deliveryDate = /^\d{4}-\d{2}-\d{2}$/.test(filter ?? "") ? filter! : indiaDay(now);
+    const targetWeekday = new Date(`${deliveryDate}T12:00:00Z`).toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata", weekday: "long" }).toLowerCase();
 
     // Query strictly real active enrolled learners with learning in progress from database
     const activeLearners = await dbManager.commerce.getActiveLearningEnrollments();
@@ -298,9 +300,9 @@ export const preAggregators: PreAggregatorCollection = {
       // If a target date/filter was provided, match against batch dayOfWeek, date, or "all"
       // Otherwise match against today's day of the week in IST or RUNNING batch.
       const isDayMatch = !filter || filter === "today" || filter === "current"
-        ? (batchDay === istDayOfWeek.toLowerCase() || batch?.status === "RUNNING")
+        ? batchDay === istDayOfWeek.toLowerCase()
         : (
-            batchDay.includes(filter) ||
+            (filter === deliveryDate ? batchDay === targetWeekday : batchDay.includes(filter)) ||
             filter === "all" ||
             filter === "force" ||
             (batch?.batchCode && batch.batchCode.toLowerCase().includes(filter)) ||
@@ -316,7 +318,7 @@ export const preAggregators: PreAggregatorCollection = {
       const courseId = enrollment.courseId || "robotics-starter";
       const course = await dbManager.schools.getCourseById(courseId);
       const scheduled = batch?.scheduleManaged ?
-        await scheduledClassReminder(batch.id, courseId, /^\d{4}-\d{2}-\d{2}$/.test(filter||"")?filter!:indiaDay(now)) : null;
+        await scheduledClassReminder(batch.id, courseId, deliveryDate) : null;
       if(batch?.scheduleManaged&&!scheduled) continue;
       const currentLevel = scheduled?.weekNumber || progress?.currentWeek || enrollment.currentLevel || 1;
 
@@ -331,13 +333,12 @@ export const preAggregators: PreAggregatorCollection = {
         : "5:00 PM – 6:30 PM IST";
 
       const prepItem = planItem?.subtitle || "Bring your project kit and charged laptop";
-      const joinUrl = scheduled
-        ? `${siteUrl}/learning/${encodeURIComponent(student.id)}/live`
-        : `${siteUrl}/learning/lab-session?studentId=${student.id}&courseId=${courseId}&level=${currentLevel}`;
+      const joinUrl = `${siteUrl}/learning/${encodeURIComponent(student.id)}?${new URLSearchParams({ tab: "live", courseId })}`;
 
       records.push({
         studentId: student.id,
-        sessionId: scheduled?.id || `session_${enrollment.cohortBatchId || "batch"}_lvl_${currentLevel}`,
+        deliveryDate,
+        sessionId: scheduled?.id || JSON.stringify([enrollment.cohortBatchId, courseId]),
         parentPhone: user.phone!,
         parentName: user.fullName || user.username || "Parent",
         parentEmail: user.email,

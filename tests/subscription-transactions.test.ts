@@ -8,7 +8,7 @@ import { createTestSession } from "./fixtures";
 import { GET as getProgress } from "@backend/app/api/learning/progress/route";
 import { dbManager, dbRouter } from "@backend/database/client";
 import { MongoDatabaseDriver } from "@backend/database/drivers/mongo-driver";
-import type { EnrollmentEntity, OrderEntity } from "@backend/database/types";
+import type { EnrollmentEntity, OrderEntity, PaymentEntity, RefundEntity } from "@backend/database/types";
 import { activateLearnerSubscription, getLearnerSubscription } from "@backend/payments/subscriptions";
 import { confirmCashfreePayment } from "@backend/payments/confirmation";
 import { subscriptionPeriodEnd } from "@shared/lib/subscription-pricing";
@@ -55,10 +55,14 @@ function attempt(orderId: string, amount: number, success = true) {
 }
 
 function deliver(orderId: string, amount: number, success = true) {
-  const body = JSON.stringify({
+  return signedWebhook({
     type: success ? "PAYMENT_SUCCESS_WEBHOOK" : "PAYMENT_FAILED_WEBHOOK",
     data: { order: { order_id: orderId }, payment: attempt(orderId, amount, success) },
   });
+}
+
+function signedWebhook(event: object) {
+  const body = JSON.stringify(event);
   const timestamp = String(Date.now());
   return webhook(new Request("https://sandbox.example.test/api/cashfree/webhook", {
     method: "POST", body, headers: {
@@ -66,6 +70,23 @@ function deliver(orderId: string, amount: number, success = true) {
       "x-webhook-signature": createHmac("sha256", secret).update(timestamp + body).digest("base64"),
     },
   }));
+}
+
+async function seedRefund(order: OrderEntity, amount: number) {
+  const [payment] = await dbRouter.find<PaymentEntity>("payments", { orderId: order.id }, undefined, "commerce");
+  const refund: RefundEntity = {
+    id: randomUUID(), paymentId: payment!.id, enrollmentId: order.enrollmentId, amountInPaise: amount,
+    reason: "CLIENT_WITHDRAWAL", initiatedBy: "MANAGEMENT", status: "PROCESSING",
+    initiatedAt: new Date(), estimatedCreditDays: "5–7",
+  };
+  await dbManager.commerce.upsertRefund(refund);
+  return refund;
+}
+
+function deliverRefund(refund: RefundEntity, status: "PENDING" | "SUCCESS") {
+  return signedWebhook({ type: "REFUND_STATUS_WEBHOOK", data: { refund: {
+    refund_id: refund.id, refund_amount: refund.amountInPaise / 100, refund_currency: "INR", refund_status: status,
+  } } });
 }
 
 const payload = {
@@ -137,12 +158,19 @@ describe("learner subscription checkout", () => {
       expect.objectContaining({ id: a.studentId, activeCourseIds: expect.arrayContaining(["robotics-starter", "ai-study-helper"]) }),
     ]));
 
-    const expired = new Date(Date.now() - 1000);
-    await dbRouter.update("learner_subscriptions", a.studentId, { expiresAt: expired }, "commerce");
+    const originalOrder = (await dbManager.commerce.getOrderById(a.orderId))!;
+    const fullRefund = await seedRefund(originalOrder, originalOrder.amountInPaise);
+    expect((await deliverRefund(fullRefund, "PENDING")).status).toBe(200);
+    expect(await verifiedProgress(headers, a.studentId)).toMatchObject({ isEnrolled: true });
+    expect((await deliverRefund(fullRefund, "SUCCESS")).status).toBe(200);
+    expect((await deliverRefund(fullRefund, "SUCCESS")).status).toBe(200);
+    const expired = new Date(0);
     expect(await (await planStatus()).json()).toMatchObject({ expiresAt: expired.toISOString(), plan: "monthly" });
     const terms = await dbManager.commerce.getEnrollmentsByStudentId(a.studentId);
-    for (const term of terms) await dbRouter.update("enrollments", term.id, { subscriptionAccessUntil: expired }, "commerce");
+    expect(terms).toHaveLength(2);
+    expect(terms.every(term => term.status === "ENROLLED" && +new Date(term.subscriptionAccessUntil!) === +expired)).toBe(true);
     expect(await verifiedProgress(headers, a.studentId)).toMatchObject({ isEnrolled: false, progress: null });
+    expect(await verifiedProgress(headers, a.studentId, "ai-study-helper")).toMatchObject({ isEnrolled: false, progress: null });
     expect(await verifiedProgress(headers, "stu_01")).toMatchObject({ isEnrolled: true });
     expect((await checkout(request({ ...payload, studentId: a.studentId, joinOnly: true }, headers))).status).toBe(409);
 
@@ -233,6 +261,26 @@ it.skipIf(!uri)("rolls back every subscription write on failure and serializes p
     expect(await dbRouter.count("subscription_applied_orders", { studentId: anchor.studentId }, "commerce")).toBe(3);
     for (const term of [anchor, other]) {
       expect((await dbManager.commerce.getEnrollmentById(term.id))?.subscriptionAccessUntil).toEqual(after.expiresAt);
+    }
+    const partialRefund = await seedRefund(b, 1000);
+    expect((await deliverRefund(partialRefund, "SUCCESS")).status).toBe(200);
+    expect(await getLearnerSubscription(anchor.studentId)).toEqual(after);
+
+    const fullRefund = await seedRefund(a, a.amountInPaise);
+    const failRecalculation = vi.spyOn(dbRouter, "update").mockImplementation(async (...args) => {
+      if (args[0] === "learner_subscriptions") throw Error("injected refund access failure");
+      return write(...args);
+    });
+    expect((await deliverRefund(fullRefund, "SUCCESS")).status).toBe(503);
+    failRecalculation.mockRestore();
+    expect(await getLearnerSubscription(anchor.studentId)).toEqual(after);
+    expect(await dbManager.commerce.getRefundById(fullRefund.id)).toMatchObject({ status: "PROCESSING" });
+    expect((await deliverRefund(fullRefund, "SUCCESS")).status).toBe(200);
+    const surviving = await dbRouter.find<{ id: string; paidAt: Date }>("subscription_applied_orders", { studentId: anchor.studentId, id: { $ne: a.id } }, { sort: { paidAt: "asc", startsAt: "asc" } }, "commerce");
+    const expectedExpiry = subscriptionPeriodEnd(subscriptionPeriodEnd(surviving[0]!.paidAt, "monthly"), "monthly");
+    expect(await getLearnerSubscription(anchor.studentId)).toMatchObject({ orderId: surviving[1]!.id, expiresAt: expectedExpiry });
+    for (const term of [anchor, other]) {
+      expect(await dbManager.commerce.getEnrollmentById(term.id)).toMatchObject({ status: "ENROLLED", subscriptionAccessUntil: expectedExpiry });
     }
   } finally {
     await driver.withDatabase(db => db.dropDatabase());

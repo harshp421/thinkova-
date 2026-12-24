@@ -1,4 +1,3 @@
-import { dbRouter } from "../database/router/db-router";
 import type { JobDefinition } from "../cron/types";
 import type { EnrolmentSuccessRecord } from "../aggregators/types";
 import { preAggregators } from "../aggregators";
@@ -6,37 +5,28 @@ import { dbManager } from "../database/client";
 import { emailTemplates } from "../templates/email-templates";
 import { whatsappTemplates } from "../templates/whatsapp-templates";
 import { defaultDispatcher } from "../notifications/dispatcher";
+import { completedDelivery, deliverOnce } from "../notifications/delivery";
 
 // Reserve each delivery before contacting the provider, ONLY after re-verifying inside
 // the transaction that the order is PAID, payment is SUCCESS, and enrollment is ENROLLED.
-async function deliverOnce(
+async function deliverEnrollment(
   orderId: string,
   channel: "email" | "whatsapp",
-  send: () => Promise<{ status: string }>
+  send: Parameters<typeof deliverOnce>[2],
 ) {
   const id = `${orderId}:${channel}`;
-  const state = await dbRouter.commerceTransaction(async () => {
+  const state = await deliverOnce("enrollment_deliveries", id, send, async () => {
     const order = await dbManager.commerce.getOrderById(orderId);
     if (!order || order.status !== "PAID" || order.enrolmentNotificationSentAt) {
-      return "INELIGIBLE";
+      return false;
     }
     const [enrollment, payment] = await Promise.all([
       dbManager.commerce.getEnrollmentById(order.enrollmentId),
       dbManager.commerce.getPaymentByOrderId(orderId),
     ]);
-    if (!enrollment || enrollment.status !== "ENROLLED" || !payment || payment.status !== "SUCCESS") {
-      return "INELIGIBLE";
-    }
-
-    const previous = await dbRouter.get<{ status: string }>("enrollment_deliveries", id, "commerce");
-    if (previous) return previous.status;
-    await dbRouter.upsert("enrollment_deliveries", { id, status: "PENDING", createdAt: new Date() }, "commerce");
-    return "CLAIMED";
+    return enrollment?.status === "ENROLLED" && payment?.status === "SUCCESS";
   });
-  if (state !== "CLAIMED") return state === "SENT";
-  const result = await send();
-  await dbRouter.update("enrollment_deliveries", id, { status: result.status }, "commerce");
-  return result.status === "SENT";
+  return completedDelivery(state);
 }
 
 export const enrollmentSuccessJob: JobDefinition<EnrolmentSuccessRecord> = {
@@ -66,7 +56,7 @@ export const enrollmentSuccessJob: JobDefinition<EnrolmentSuccessRecord> = {
       });
 
       // 1. Dispatch Email
-      const emailSent = await deliverOnce(record.orderId, "email", () => defaultDispatcher.sendEmail({
+      const emailSent = await deliverEnrollment(record.orderId, "email", () => defaultDispatcher.sendEmail({
         to: record.parentEmail,
         subject: email.subject,
         html: email.html,
@@ -78,7 +68,8 @@ export const enrollmentSuccessJob: JobDefinition<EnrolmentSuccessRecord> = {
       }));
 
       // 2. Dispatch WhatsApp Confirmation
-      const whatsAppSent = !record.parentPhone || await deliverOnce(record.orderId, "whatsapp", () => defaultDispatcher.sendWhatsApp({
+      const whatsAppSent = !record.parentPhone?.trim() || await deliverEnrollment(record.orderId, "whatsapp", idempotencyKey => defaultDispatcher.sendWhatsApp({
+        idempotencyKey,
         to: record.parentPhone,
         templateName: wa.templateName,
         fallbackText: wa.fallbackText,

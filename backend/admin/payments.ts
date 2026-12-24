@@ -93,17 +93,49 @@ export async function paymentDirectory(actor: string, summaryOnly = false): Prom
             },
           )
           .toArray(),
-        db.collection("enrollments").find({}).toArray(),
-        db.collection("orders").find({}).sort({ createdAt: -1 }).toArray(),
-        db.collection("payments").find({}).sort({ paidAt: 1 }).toArray(),
-        db.collection("refunds").find({}).toArray(),
+        db.collection("enrollments").find({}, {
+          projection: {
+            id: 1, studentId: 1, courseId: 1, cohortBatchId: 1, status: 1, enrolledAt: 1,
+            accessSource: 1, paymentPlan: 1, installmentBalanceInPaise: 1, installment2Paid: 1,
+            subscriptionStatus: 1, pausedAt: 1, expiresAt: 1, accessUntil: 1, plan: 1,
+          },
+        }).toArray(),
+        db.collection("orders").find({}, {
+          projection: {
+            id: 1, enrollmentId: 1, userId: 1, orderType: 1, status: 1,
+            amountInPaise: 1, createdAt: 1, expiresAt: 1, failureReason: 1, checkoutUrl: 1,
+          },
+        }).sort({ createdAt: -1 }).toArray(),
+        db.collection("payments").find({}, {
+          projection: {
+            id: 1, orderId: 1, gateway: 1, gatewayPaymentId: 1, status: 1,
+            paymentMethod: 1, paidAt: 1, amountInPaise: 1, receiptNumber: 1, gstInPaise: 1,
+          },
+        }).sort({ paidAt: 1 }).toArray(),
+        db.collection("refunds").find({}, {
+          projection: {
+            id: 1, paymentId: 1, enrollmentId: 1, studentId: 1, status: 1,
+            amountInPaise: 1, approvedAmount: 1, amount: 1, requestedAt: 1, initiatedAt: 1,
+            completedAt: 1, reason: 1, submissionReviewRequired: 1, actor: 1, initiatedBy: 1,
+            reviewedBy: 1, approvedBy: 1, decisionNote: 1,
+          },
+        }).toArray(),
         summaryOnly ? [] : db
           .collection("learner_messages")
-          .find({ kind: "reminder", status: "sent" })
+          .find({ kind: "reminder", status: "sent" }, { projection: { id: 1, student: 1, sentAt: 1 } })
           .sort({ sentAt: -1 })
           .toArray(),
-        db.collection("payment_attempts").find({}).sort({ date: -1 }).toArray(),
-        db.collection("learner_refund_requests").find({}).sort({ requestedAt: -1 }).toArray(),
+        db.collection("payment_attempts").find({}, {
+          projection: { id: 1, orderId: 1, reference: 1, status: 1, method: 1, date: 1, reason: 1, code: 1, amount: 1 },
+        }).sort({ date: -1 }).toArray(),
+        db.collection("learner_refund_requests").find({}, {
+          projection: {
+            id: 1, refundId: 1, paymentId: 1, enrollmentId: 1, studentId: 1, status: 1,
+            approvedAmount: 1, amount: 1, amountInPaise: 1, requestedAt: 1, initiatedAt: 1,
+            reason: 1, submissionReviewRequired: 1, actor: 1, initiatedBy: 1,
+            reviewedBy: 1, approvedBy: 1, decisionNote: 1,
+          },
+        }).sort({ requestedAt: -1 }).toArray(),
         schools
           .collection("courses")
           .find({}, { projection: { id: 1, title: 1, price: 1 } })

@@ -1,28 +1,41 @@
 "use client";
 
-import { createContext, useContext, useEffect, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
 import { defaultAdminPreferences, type AdminPreferences } from "@shared/lib/admin-preferences";
 
 export type AdminProfile = { id: string; fullName?: string; username: string; email: string; createdAt?: string; adminRole?: string };
+export type AdminSidebarSummary = {
+  name: string;
+  todayCount: number;
+  live: number;
+  upcoming: number;
+  completed: number;
+  refundsDue: number;
+};
 type AdminPreferencesPatch = Partial<Omit<AdminPreferences, "alerts">> & { alerts?: Partial<AdminPreferences["alerts"]> };
 
 const endpoint = "/api/admin/settings";
 const Context = createContext<{
   preferences: AdminPreferences;
   profile: AdminProfile | null;
+  sidebar: AdminSidebarSummary | null;
+  syncSidebar: (summary: AdminSidebarSummary) => void;
   ready: boolean;
   error: string;
   save: (changes: AdminPreferencesPatch) => Promise<void>;
 }>({
-  preferences: defaultAdminPreferences, profile: null, ready: false, error: "",
+  preferences: defaultAdminPreferences, profile: null, sidebar: null, syncSidebar: () => {}, ready: false, error: "",
   save: async () => {},
 });
 
 export function AdminPreferencesProvider({ children }: { children: ReactNode }) {
   const [preferences, setPreferences] = useState(defaultAdminPreferences);
   const [profile, setProfile] = useState<AdminProfile | null>(null);
+  const [sidebar, setSidebar] = useState<AdminSidebarSummary | null>(null);
   const [ready, setReady] = useState(false);
   const [error, setError] = useState("");
+  const syncSidebar = useCallback((summary: AdminSidebarSummary) => setSidebar(summary), []);
+
   useEffect(() => {
     const controller = new AbortController();
     void fetch(endpoint, { signal: controller.signal, cache: "no-store" }).then(async response => {
@@ -34,6 +47,20 @@ export function AdminPreferencesProvider({ children }: { children: ReactNode }) 
         setReady(true);
       }
     }).catch(() => { if (!controller.signal.aborted) setError("Admin settings could not be loaded."); });
+    void fetch("/api/admin/home?sidebar=1", { signal: controller.signal, cache: "no-store" }).then(async response => {
+      if (!response.ok) return;
+      const data = await response.json();
+      if (!controller.signal.aborted && typeof data.todayCount === "number") {
+        setSidebar({
+          name: data.name || "Admin",
+          todayCount: data.todayCount,
+          live: data.live ?? 0,
+          upcoming: data.upcoming ?? 0,
+          completed: data.completed ?? 0,
+          refundsDue: data.alerts?.refundsDue ?? 0,
+        });
+      }
+    }).catch(() => {});
     return () => controller.abort();
   }, []);
 
@@ -51,7 +78,7 @@ export function AdminPreferencesProvider({ children }: { children: ReactNode }) 
     }));
   }
 
-  return <Context.Provider value={{ preferences, profile, ready, error, save }}>{children}</Context.Provider>;
+  return <Context.Provider value={{ preferences, profile, sidebar, syncSidebar, ready, error, save }}>{children}</Context.Provider>;
 }
 
 export const useAdminPreferences = () => useContext(Context);

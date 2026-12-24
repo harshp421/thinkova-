@@ -12,6 +12,8 @@ import { GET as checkOrder, POST as createOrderHandler } from "../backend/app/ap
 import { POST as webhookHandler } from "../backend/app/api/cashfree/webhook/route";
 import { dbManager, dbRouter } from "../backend/database/client";
 import { defaultDispatcher } from "../backend/notifications/dispatcher";
+import { graphMailer } from "../backend/notifications/graph-mailer";
+import { openwaClient } from "../backend/notifications/openwa";
 import { CronEngine } from "../backend/cron/engine";
 import { enrollmentSuccessJob, abandonedCartJob } from "../backend/jobs";
 import { seedDynamicTestData } from "./fixtures";
@@ -29,6 +31,12 @@ describe("Cashfree Live Payment & Automated Email Pipeline", () => {
     process.env.CASHFREE_SECRET_KEY = testSecret;
     process.env.CASHFREE_ENV = "SANDBOX";
     process.env.CASHFREE_SITE_URL = "https://sandbox.example.test";
+    vi.spyOn(graphMailer, "isConfigured").mockReturnValue(true);
+    vi.spyOn(graphMailer, "sendEmail").mockResolvedValue({ success: true, messageId: "fixture-graph",
+      sender: "test@example.test", sentAt: new Date(), recipientCount: 1, transport: "MICROSOFT_GRAPH" });
+    vi.spyOn(openwaClient, "isConfigured").mockReturnValue(true);
+    vi.spyOn(openwaClient, "sendText").mockResolvedValue({ messageId: "fixture-openwa",
+      status: "SENT", recipientJid: "fixture@c.us", isSimulation: false });
 
     const gatewayOrders = new Map<string, object>();
     const mockFetch = vi.fn().mockImplementation(async (url: string | Request | URL, opts?: RequestInit) => {
