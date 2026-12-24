@@ -22,6 +22,7 @@ import {
   type Directory,
 } from "@shared/lib/admin-batches";
 import { indiaDay } from "@shared/lib/admin-learners";
+import { formatSupportStatusLabel, formatSupportTime, ticketRequesterName, type SupportTicket } from "@shared/lib/support";
 import { Assignment, ClassDialog, CreateBatch, useQuery } from "./Forms";
 
 function Badge({ value }: { value: string }) {
@@ -453,7 +454,25 @@ function Calendar({
     [view, setView] = useState("Week"),
     [course, setCourse] = useState(""),
     [tutor, setTutor] = useState(""),
-    [selected, select] = useState("");
+    [selected, select] = useState(""),
+    [rescheduleRows, setRescheduleRows] = useState<SupportTicket[]>([]);
+  const todayKey = indiaDay();
+  useEffect(() => {
+    if (hosting) return;
+    const controller = new AbortController();
+    fetch("/api/admin/support?audience=tutor&status=active&topic=schedule", {
+      cache: "no-store",
+      signal: controller.signal,
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((json) => {
+        if (!controller.signal.aborted && json?.rows) {
+          setRescheduleRows(json.rows as SupportTicket[]);
+        }
+      })
+      .catch(() => {});
+    return () => controller.abort();
+  }, [hosting, revision]);
   const monthDay = day.slice(0, 7) + "-01";
   const weekStart = (key: string) => addDays(key, -((new Date(key).getUTCDay() + 6) % 7));
   const from = weekStart(view === "Month" ? monthDay : day),
@@ -515,18 +534,18 @@ function Calendar({
         </section>
       ) : (
         <>
-          <div className={s.row}>
-            <div className={s.actions}>
-              <button className={s.btn} onClick={() => setDay(indiaDay())}>
+          <div className={css.calToolbar}>
+            <div className={css.calNav}>
+              <button type="button" className={s.btn} onClick={() => setDay(indiaDay())}>
                 Today
               </button>
-              <button aria-label="Previous period" onClick={() => go(-1)}>
-                <ChevronLeft size={19} />
+              <button type="button" className={css.calArrow} aria-label="Previous period" onClick={() => go(-1)}>
+                <ChevronLeft size={16} />
               </button>
-              <button aria-label="Next period" onClick={() => go(1)}>
-                <ChevronRight size={19} />
+              <button type="button" className={css.calArrow} aria-label="Next period" onClick={() => go(1)}>
+                <ChevronRight size={16} />
               </button>
-              <h2>
+              <h2 className={css.calRange}>
                 {view === "Month"
                   ? new Intl.DateTimeFormat("en-IN", { month: "long", year: "numeric" }).format(
                       new Date(monthDay + "T12:00Z"),
@@ -534,18 +553,28 @@ function Calendar({
                   : dateLabel(from) + " – " + dateLabel(addDays(to, -1))}
               </h2>
             </div>
-            <div className={s.actions}>
-              <select aria-label="Course filter" value={course} onChange={(e) => setCourse(e.target.value)}>
+            <div className={css.calControls}>
+              <select
+                className={css.calSelect}
+                aria-label="Course filter"
+                value={course}
+                onChange={(e) => setCourse(e.target.value)}
+              >
                 <option value="">Course</option>
                 <Options items={data.courses} />
               </select>
-              <select aria-label="Tutor filter" value={tutor} onChange={(e) => setTutor(e.target.value)}>
+              <select
+                className={css.calSelect}
+                aria-label="Tutor filter"
+                value={tutor}
+                onChange={(e) => setTutor(e.target.value)}
+              >
                 <option value="">Tutor</option>
                 <Options items={data.tutors} />
               </select>
               <div className={css.switch}>
                 {["Week", "Month", "List"].map((mode) => (
-                  <button key={mode} aria-pressed={view === mode} onClick={() => setView(mode)}>
+                  <button key={mode} type="button" aria-pressed={view === mode} onClick={() => setView(mode)}>
                     {mode}
                   </button>
                 ))}
@@ -553,7 +582,7 @@ function Calendar({
             </div>
           </div>
           {error && <p role="alert">{error}</p>}
-          <div className={css.layout}>
+          <div className={css.calLayout}>
             <section className={s.card} aria-label={view + " calendar"}>
               {!value ? (
                 <p>Loading classes…</p>
@@ -574,14 +603,14 @@ function Calendar({
                   <div className={view === "Month" ? css.month : css.week}>
                     {view === "Week" && <span />}
                     {days.slice(0, 7).map((key) => (
-                      <b className={css.column} key={key}>
+                      <b className={css.column} data-today={key === todayKey} key={key}>
                         {weekdays[new Date(key).getUTCDay()]!.slice(0, 3)}{" "}
                         {view === "Week" ? Number(key.slice(-2)) : ""}
                       </b>
                     ))}
                     {view === "Month"
                       ? days.map((key) => (
-                          <div key={key} className={css.cell}>
+                          <div key={key} className={css.cell} data-today={key === todayKey}>
                             <small>{Number(key.slice(-2))}</small>
                             {rows.filter((row) => indiaDay(new Date(row.startsAt)) === key).map(event)}
                           </div>
@@ -590,7 +619,7 @@ function Calendar({
                           <div className={css.gridRow} key={time}>
                             <small>{clockLabel(time)}</small>
                             {days.map((key) => (
-                              <div key={key} className={css.cell}>
+                              <div key={key} className={css.cell} data-today={key === todayKey}>
                                 {rows
                                   .filter(
                                     (row) =>
@@ -609,7 +638,7 @@ function Calendar({
               {value && !rows.length && <p className={s.sub}>No classes in this period.</p>}
             </section>
             {current && (
-              <section className={s.card}>
+              <section className={`${s.card} ${css.calDetail}`}>
                 <div className={css.eyebrow}>
                   {current.code} · {dateLabel(current.startsAt)}
                 </div>
@@ -639,11 +668,11 @@ function Calendar({
                 </dl>
                 <Badge value={current.status} />
                 {editable(current) && (
-                  <div className={css.stack}>
-                    <button className={s.primary} onClick={() => onClass({ row: current })}>
+                  <div className={css.calActions}>
+                    <button type="button" className={s.primary} onClick={() => onClass({ row: current })}>
                       Reschedule
                     </button>
-                    <button className={s.btn} onClick={() => onClass({ row: current, cancel: true })}>
+                    <button type="button" className={s.btn} onClick={() => onClass({ row: current, cancel: true })}>
                       Cancel class
                     </button>
                   </div>
@@ -651,6 +680,63 @@ function Calendar({
               </section>
             )}
           </div>
+          <section className={css.reqCard} aria-label="Reschedule requests">
+            <div className={css.reqHead}>
+              <div>
+                <h2>Reschedule requests</h2>
+                <p className={s.sub}>Review proposed class times submitted by tutors.</p>
+              </div>
+              <span className={css.reqBadge}>{rescheduleRows.length} pending</span>
+            </div>
+            {!rescheduleRows.length ? (
+              <div className={css.reqEmpty}>
+                <span>No pending reschedule requests.</span>
+                <Link href="/admin/support?audience=tutor">Open tutor support →</Link>
+              </div>
+            ) : (
+              <div className={s.scroll}>
+                <table className={css.reqTable}>
+                  <thead>
+                    <tr>
+                      <th>Request</th>
+                      <th>Tutor</th>
+                      <th>Status</th>
+                      <th>Last message</th>
+                      <th>Updated</th>
+                      <th>Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {rescheduleRows.map((req) => (
+                      <tr key={req.id}>
+                        <td>
+                          <strong>{req.subject}</strong>
+                        </td>
+                        <td>{ticketRequesterName(req)}</td>
+                        <td>
+                          <span className={css.badge} data-status={req.status === "open" ? "Needs tutor" : "Scheduled"}>
+                            {formatSupportStatusLabel(req.status, "admin", "tutor")}
+                          </span>
+                        </td>
+                        <td className={css.reqPreview}>
+                          {req.messages[req.messages.length - 1]?.message || "—"}
+                        </td>
+                        <td>{formatSupportTime(req.updatedAt)}</td>
+                        <td className={css.reqBtns}>
+                          <Link className={s.btn} href="/admin/support?audience=tutor">
+                            Reject
+                          </Link>
+                          <Link className={s.primary} href="/admin/support?audience=tutor">
+                            Review
+                          </Link>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
         </>
       )}
     </>

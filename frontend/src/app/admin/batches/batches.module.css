@@ -247,28 +247,43 @@
 .week,
 .month {
   display: grid;
-  grid-template-columns: repeat(8, minmax(72px, 1fr));
-  min-width: 595px;
+  grid-template-columns: 68px repeat(7, minmax(0, 1fr));
+  min-width: 620px;
 }
 .month {
-  grid-template-columns: repeat(7, minmax(80px, 1fr));
+  grid-template-columns: repeat(7, minmax(84px, 1fr));
 }
 .column {
-  padding: 5px 0 12px;
+  padding: 4px 0 12px;
   text-align: center;
   font-size: 11px;
+  font-weight: 600;
+  color: #555b68;
+}
+.column[data-today="true"] {
+  color: #e94b00;
+  font-weight: 700;
 }
 .gridRow {
   display: contents;
 }
 .gridRow > small,
 .cell {
-  padding: 6px 3px;
+  padding: 8px 4px;
   border-top: 1px solid #eae6df;
   min-height: 48px;
 }
+.gridRow > small {
+  font-size: 11px;
+  color: #6b7280;
+  white-space: nowrap;
+  padding-right: 8px;
+}
 .cell {
-  min-height: 72px;
+  min-height: 76px;
+}
+.cell[data-today="true"] {
+  background: #fff9f5;
 }
 .month .cell {
   border-right: 1px solid #eae6df;
@@ -277,15 +292,28 @@
   display: block;
   text-align: left;
   width: 100%;
-  padding: 5px 6px;
-  border-radius: 7px;
+  padding: 6px 7px;
+  border-radius: 8px;
   margin-bottom: 4px;
   background: #e2f3e9;
   color: #176c42;
-  font-size: 11px;
+  font-size: 10.5px;
+  line-height: 1.25;
+  overflow: hidden;
+}
+.event b,
+.event small {
+  display: block;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.event[data-status="SCHEDULED"] {
+  background: #eef2ff;
+  color: #3730a3;
 }
 .event[aria-pressed="true"] {
-  outline: 1px solid #ff672b;
+  outline: 1.5px solid #ff672b;
 }
 .event[data-status="CANCELLED"] {
   background: #f4ece8;
@@ -297,7 +325,159 @@
 }
 .event small {
   font-size: 10px;
-  margin: 0;
+  margin: 2px 0 0;
+  opacity: 0.85;
+}
+.calToolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.calNav,
+.calControls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.calArrow {
+  display: grid;
+  place-items: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  border: 1px solid #e5ded3;
+  background: #fff;
+  color: #121315;
+}
+.calArrow:hover {
+  border-color: #ff672b;
+}
+.calRange {
+  font-size: 16px !important;
+  font-weight: 600 !important;
+  margin-left: 6px !important;
+  white-space: nowrap;
+}
+.calSelect {
+  height: 36px;
+  min-width: 118px;
+  max-width: 165px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1px solid #e5ded3;
+  background: #fff;
+  font-size: 12.5px;
+  font-weight: 500;
+  color: #121315;
+}
+.calLayout {
+  display: grid;
+  grid-template-columns: minmax(0, 2.3fr) minmax(265px, 1fr);
+  gap: 18px;
+  align-items: start;
+}
+.calDetail {
+  padding: 20px 22px;
+}
+.calDetail h2 {
+  margin-top: 2px;
+  font-size: 20px;
+}
+.calActions {
+  display: grid;
+  gap: 8px;
+  margin-top: 16px;
+}
+.calActions button {
+  width: 100%;
+  justify-content: center;
+}
+.reqCard {
+  background: #fff;
+  border-radius: 20px;
+  padding: 20px 24px;
+  box-shadow: 0 8px 24px #16181b0a;
+  display: grid;
+  gap: 14px;
+}
+.reqHead {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.reqHead h2 {
+  font-size: 18px;
+}
+.reqBadge {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 999px;
+  background: #ffe5d8;
+  color: #c2410c;
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 4px 10px;
+  white-space: nowrap;
+}
+.reqEmpty {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  border-top: 1px solid #eae6df;
+  padding-top: 14px;
+  color: var(--muted, #585e6e);
+  font-size: 13px;
+}
+.reqEmpty a {
+  color: #e94b00;
+  font-weight: 600;
+}
+.reqTable {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12.5px;
+  min-width: 680px;
+}
+.reqTable th {
+  text-align: left;
+  font-size: 10.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted, #585e6e);
+  padding: 8px 10px 8px 0;
+  border-bottom: 1px solid #eae6df;
+}
+.reqTable td {
+  padding: 12px 10px 12px 0;
+  border-bottom: 1px solid #efece6;
+  vertical-align: middle;
+}
+.reqTable tr:last-child td {
+  border-bottom: 0;
+}
+.reqPreview {
+  max-width: 220px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted, #585e6e);
+}
+.reqBtns {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  white-space: nowrap;
+}
+@media (max-width: 1020px) {
+  .calLayout {
+    grid-template-columns: minmax(0, 1fr);
+  }
 }
 @media (max-width: 920px) {
   .layout {

@@ -5,6 +5,7 @@ import { tutorDashboardDb } from "@backend/database/tutor-dashboard";
 import { generatedSchoolIds } from "@backend/lib/school-identity";
 import { paymentDirectory } from "@backend/admin/payments";
 import { closeEndedClasses } from "@backend/lib/class-completion";
+import { adminSupportOverview } from "@backend/lib/support";
 
 const day = 86400000;
 const ist = 330 * 60000;
@@ -81,6 +82,7 @@ export function GET(req: NextRequest) {
           batchesDue,
           lowFeedback,
           recordings,
+          support,
         ] = await Promise.all([
           commerce.collection("users").findOne({ id: actor }, { projection: fields("fullName username") }),
           paymentDirectory(actor, true),
@@ -149,6 +151,7 @@ export function GET(req: NextRequest) {
           schools.collection("batches").countDocuments(unassigned),
           tutorDashboardDb(schools).collection("class_feedback").countDocuments({ reviewedAt: { $exists: false }, rating: { $lte: 3 } }),
           schools.collection("video_uploads").countDocuments({ status: "PENDING_REVIEW", approvalRequired: true }),
+          adminSupportOverview(),
         ]);
         const [courses, batches, tutors, classSeats] = await Promise.all([
           schools
@@ -186,6 +189,7 @@ export function GET(req: NextRequest) {
           upcoming,
           completed,
           alerts: { ordersDue: paymentTotals.failed, refundsDue: paymentTotals.awaiting, batchesDue, lowFeedback, recordings },
+          support,
           enrollments: rows.map((r) => ({
             ...r,
             course: course(r.courseId),

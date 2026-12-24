@@ -53,11 +53,13 @@
 }
 .side nav button[aria-current],
 .side nav button:hover,
+.help[aria-current],
 .help:hover {
   background: #1c1e23;
   color: white;
 }
-.side nav button[aria-current] svg {
+.side nav button[aria-current] svg,
+.help[aria-current] svg {
   color: var(--accent);
 }
 .side b {
@@ -70,6 +72,11 @@
 }
 .help {
   margin-top: auto;
+}
+.help b {
+  text-align: center;
+  padding: 2px 7px;
+  line-height: 1.2;
 }
 .next {
   text-align: left;

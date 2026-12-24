@@ -11,6 +11,7 @@ import {
   User,
   Radio,
   ChevronRight,
+  CircleHelp,
 } from "lucide-react";
 import { Logo } from "@/components/ui/Logo";
 import { StudentAvatar } from "@/components/ui/StudentAvatar";
@@ -19,7 +20,7 @@ import { cn } from "@/lib/utils";
 type LiveClassSession={status:string;dateDisplay:string;timeDisplay:string;levelNumber:number;hostName:string};
 
 interface AppSidebarProps {
-  activeItem?: "home" | "explore" | "my-learning" | "events" | "profile";
+  activeItem?: "home" | "explore" | "my-learning" | "events" | "profile" | "help";
 }
 
 export function AppSidebar({ activeItem }: AppSidebarProps) {
@@ -28,6 +29,7 @@ export function AppSidebar({ activeItem }: AppSidebarProps) {
   const { activeStudent, user } = useAuth();
 
   const [liveClass, setLiveClass] = useState<LiveClassSession | null>(null);
+  const [supportAwaiting, setSupportAwaiting] = useState<number>(0);
 
   const studentName = activeStudent?.fullName || user?.fullName || "Learner";
   const studentGrade = activeStudent?.currentGrade || 6;
@@ -59,6 +61,26 @@ export function AppSidebar({ activeItem }: AppSidebarProps) {
     };
   }, [activeStudent?.id, activeStudent?.isEnrolled]);
 
+  useEffect(() => {
+    if (!activeStudent?.id) {
+      setSupportAwaiting(0);
+      return;
+    }
+    let isMounted = true;
+    fetch(`/api/learning/support?studentId=${encodeURIComponent(activeStudent.id)}`, { cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!isMounted) return;
+        setSupportAwaiting(Number(data?.counts?.awaitingReply || 0));
+      })
+      .catch(() => {
+        if (isMounted) setSupportAwaiting(0);
+      });
+    return () => {
+      isMounted = false;
+    };
+  }, [activeStudent?.id, pathname]);
+
   // Derive active navigation item from prop or pathname
   const currentNav =
     activeItem ||
@@ -72,6 +94,8 @@ export function AppSidebar({ activeItem }: AppSidebarProps) {
       ? "events"
       : pathname.startsWith("/profile")
       ? "profile"
+      : pathname.startsWith("/help")
+      ? "help"
       : "explore");
 
   const navItems = [
@@ -154,8 +178,34 @@ export function AppSidebar({ activeItem }: AppSidebarProps) {
         </nav>
       </div>
 
-      {/* Bottom Group: Next live class widget (if enrolled & active) + Active Student Profile */}
-      <div className="space-y-3 pt-6 border-t border-white/[0.08]">
+      {/* Bottom Group: Help & Support + Next live class widget (if enrolled & active) + Active Student Profile */}
+      <div className="space-y-3 pt-4 border-t border-white/[0.08]">
+        <Link
+          href="/help"
+          aria-current={currentNav === "help" ? "page" : undefined}
+          className={cn(
+            "group flex items-center justify-between rounded-xl px-3.5 py-2.5 text-sm font-medium transition-all duration-150",
+            currentNav === "help"
+              ? "bg-white/[0.12] text-white shadow-sm font-semibold"
+              : "text-white/60 hover:bg-white/[0.06] hover:text-white"
+          )}
+        >
+          <span className="flex items-center gap-3">
+            <CircleHelp
+              className={cn(
+                "size-4 transition-colors",
+                currentNav === "help" ? "text-[#FF6026]" : "text-white/60 group-hover:text-white"
+              )}
+            />
+            <span>Help &amp; Support</span>
+          </span>
+          {supportAwaiting > 0 && (
+            <span className="flex size-4 items-center justify-center rounded-full bg-[#FF6026] text-[10px] font-bold text-white shadow-sm">
+              {supportAwaiting}
+            </span>
+          )}
+        </Link>
+
         {/* Next Live Class Card: Strictly conditional - shown ONLY when student is enrolled & live class is scheduled */}
         {liveClass && (
           <div

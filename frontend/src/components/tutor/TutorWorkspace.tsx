@@ -1,6 +1,7 @@
 "use client";
 
-import { TutorSettings, TutorHelp, type Activity } from "./TutorSettings";
+import { TutorSettings, type Activity } from "./TutorSettings";
+import { TutorHelpPanel } from "./TutorHelpPanel";
 import { useCallback, useEffect, useState, type ReactNode } from "react";
 import Image from "next/image";
 import {
@@ -152,7 +153,7 @@ export function TutorWorkspace({
       else if (/^#profile(?:\/|$)/.test(location.hash)) select("profile");
       else if (location.hash === "#notifications") select("notifications");
       else if (location.hash === "#feedback") select("feedback");
-      else if (location.hash === "#help") select("help");
+      else if (/^#help(?:\/|\?|$)/.test(location.hash)) select("help");
       else if (!location.hash) select("dashboard");
     }
     if (location.hash) sync();
@@ -203,7 +204,25 @@ export function TutorWorkspace({
     return () => controller.abort();
   }, [section]);
   const [profileCard,setProfileCard]=useState<{fullName:string;roleTitle:string;photo:string}>();
+  const [supportAwaiting, setSupportAwaiting] = useState(0);
   const syncProfile=useCallback((profile:{fullName:string;roleTitle:string;photo:string})=>setProfileCard(profile),[]);
+  const syncSupportCounts = useCallback(
+    (counts: { open: number; awaitingReply: number; resolved: number }) =>
+      setSupportAwaiting(counts.awaitingReply),
+    [],
+  );
+  useEffect(() => {
+    const controller = new AbortController();
+    fetch("/api/tutor/support", { cache: "no-store", signal: controller.signal })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!controller.signal.aborted && data?.counts) {
+          setSupportAwaiting(Number(data.counts.awaitingReply || 0));
+        }
+      })
+      .catch(() => {});
+    return () => controller.abort();
+  }, [section]);
   const tutor = profileCard?.fullName || summary?.tutor?.fullName || name;
   const activity:Activity[]=[
     ...questions.map(q => {
@@ -281,6 +300,7 @@ export function TutorWorkspace({
         </nav>
         <a className={css.help} href="#help" aria-current={section === "help" ? "page" : undefined}>
           <LifeBuoy size={18} /> Help &amp; Support
+          {supportAwaiting > 0 && <b>{supportAwaiting}</b>}
         </a>
         {next && (
           <button className={css.next} onClick={() => showClass(next)}>
@@ -527,7 +547,7 @@ export function TutorWorkspace({
           </section>
         )}
         {section === "builder" && <CourseBuilder />}
-        {section === "help" && <TutorHelp/>}
+        {section === "help" && <TutorHelpPanel onCountsChange={syncSupportCounts} />}
         {section === "feedback" && <ClassFeedbackInbox />}
         {(section === "profile" || section === "notifications") && <TutorSettings section={section} signOut={signOut} onProfile={syncProfile} activity={activity} classes={classes} feedError={error || doubtError}/>}
         {children}

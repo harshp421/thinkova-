@@ -14,6 +14,8 @@ import {
   ClipboardList,
   House,
   MessageSquare,
+  MessageSquareText,
+  RotateCcw,
   Search,
   Settings,
   UserRound,
@@ -24,6 +26,8 @@ import {
 import css from "./dashboard.module.css";
 import Learners from "./learners/Learners";
 import { useAdminFormat, useAdminPreferences } from "./AdminPreferences";
+import { QuickRecordingUpload } from "./QuickRecordingUpload";
+import type { AdminSupportOverview } from "@shared/lib/support";
 
 type Home = {
   name: string;
@@ -35,6 +39,7 @@ type Home = {
   upcoming: number;
   completed: number;
   alerts: { ordersDue: number; refundsDue: number; batchesDue: number; lowFeedback?: number; recordings?: number };
+  support?: AdminSupportOverview;
   enrollments: {
     studentId: string;
     id: string;
@@ -59,9 +64,13 @@ type Home = {
 };
 type SearchItem = { label: string; module: string; id: string };
 type Panel = { title: string; resource?: string; params?: string };
+const emptySupport: AdminSupportOverview = {
+  student: { open: 0, needReply: 0, latest: null },
+  tutor: { open: 0, needReply: 0, latest: null },
+};
 const emptyHome: Home = {
   name: "Admin", revenue: 0, active: 0, recent: 0, todayCount: 0, live: 0, upcoming: 0, completed: 0,
-  alerts: { ordersDue: 0, refundsDue: 0, batchesDue: 0 }, enrollments: [], classes: [],
+  alerts: { ordersDue: 0, refundsDue: 0, batchesDue: 0 }, support: emptySupport, enrollments: [], classes: [],
 };
 const nav = [
   [House, "Dashboard", "/admin"],
@@ -206,6 +215,7 @@ export function AdminDashboard({ learners = false, module, activePath }: { learn
       </main>
     );
   const home = overview ?? emptyHome;
+  const support = home.support ?? emptySupport;
   const ordersDue = preferences.alerts.ordersDue ? home.alerts.ordersDue : 0;
   const refundsDue = preferences.alerts.refundsDue ? home.alerts.refundsDue : 0;
   const batchesDue = preferences.alerts.batchesDue ? home.alerts.batchesDue : 0;
@@ -294,10 +304,13 @@ export function AdminDashboard({ learners = false, module, activePath }: { learn
             <Settings />
             Settings and access
           </Link>
-          <a href="mailto:support@thinkova.in">
+          <Link href="/admin/support" aria-current={activePath === "/admin/support" ? "page" : undefined}>
             <CircleHelp />
             Help &amp; Support
-          </a>
+            {(support.student.needReply + support.tutor.needReply) > 0 && (
+              <b>{support.student.needReply + support.tutor.needReply}</b>
+            )}
+          </Link>
           {overview && <Link className={css.today} href="/admin/calendar">
             <small>{settingsPage ? "TODAY" : "TODAY · IST"}</small>
             <strong>{home.todayCount} classes today</strong>
@@ -378,6 +391,59 @@ export function AdminDashboard({ learners = false, module, activePath }: { learn
               {label}
             </section>
           ))}
+        </div>
+        <QuickRecordingUpload />
+        <div className={css.issues}>
+          <section className={css.issueCard}>
+            <div className={css.issueHead}>
+              <i className={css.issueIcon}>
+                <RotateCcw size={18} />
+              </i>
+              <div>
+                <h2>Tutor issues</h2>
+                <small>Escalations &amp; schedule requests</small>
+              </div>
+              <span className={css.issueBadge}>
+                {support.tutor.open} open · {support.tutor.needReply} need reply
+              </span>
+            </div>
+            <p className={css.issueBody}>
+              Review and resolve access requests, audio issues, and batch reschedules raised by tutors.
+            </p>
+            <div className={css.issueFoot}>
+              <span>
+                {support.tutor.latest
+                  ? `Latest: ${support.tutor.latest.name} · ${support.tutor.latest.subject}`
+                  : "No open tutor issues"}
+              </span>
+              <Link href="/admin/support?audience=tutor">Resolve issues →</Link>
+            </div>
+          </section>
+          <section className={css.issueCard}>
+            <div className={css.issueHead}>
+              <i className={css.issueIcon}>
+                <MessageSquareText size={18} />
+              </i>
+              <div>
+                <h2>Student issues</h2>
+                <small>Learner access &amp; billing help</small>
+              </div>
+              <span className={css.issueBadge}>
+                {support.student.open} open · {support.student.needReply} need reply
+              </span>
+            </div>
+            <p className={css.issueBody}>
+              Handle learner tickets for course materials, video replays, batch switches, and fee receipts.
+            </p>
+            <div className={css.issueFoot}>
+              <span>
+                {support.student.latest
+                  ? `Latest: ${support.student.latest.name} · ${support.student.latest.subject}`
+                  : "No open student issues"}
+              </span>
+              <Link href="/admin/support?audience=student">Resolve issues →</Link>
+            </div>
+          </section>
         </div>
         <section className={css.recent}>
           <header>
