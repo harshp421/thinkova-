@@ -145,17 +145,27 @@ describe("shared registration and checkout contract", () => {
     await expect(readCheckout(registrationResponse({ error: "Fee changed", code: "PRICE_TAMPERING_DETECTED" },
       { status: 400 }), refresh)).rejects.toThrow("Fee changed");
     expect(refresh).toHaveBeenCalledTimes(1);
-    expect(await readCheckout(registrationResponse({ paymentSessionId: "session" }), refresh)).toMatchObject({ paymentSessionId: "session" });
+    await expect(readCheckout(registrationResponse({ paymentSessionId: "session" }), refresh)).rejects.toThrow("environment");
+    for (const [environment, host] of [["SANDBOX", "payments-test.cashfree.com"], ["PRODUCTION", "payments.cashfree.com"]] as const) {
+      const result = await readCheckout(registrationResponse({ paymentSessionId: "session", environment }), refresh);
+      expect(result.checkoutUrl).toBe("https://" + host + "/order/#session");
+    }
   });
 });
 
 describe("payment links", () => {
+  it.each(["monthly", "yearly"])("restores the %s subscription from either query key", plan => {
+    for (const key of ["enrolPlan", "plan"]) {
+      expect(readEnrollmentPlan(new URLSearchParams({ [key]: plan }))).toBe(plan);
+    }
+  });
   it.each(["enrolPlan=parts", "enrolPlan=installments", "plan=installments", "plan=parts"])(
-    "restores installments for %s", query => {
-      expect(readEnrollmentPlan(new URLSearchParams(query))).toBe("installments");
+    "prevents obsolete installment links from selecting a subscription for %s", query => {
+      expect(readEnrollmentPlan(new URLSearchParams(query))).toBeNull();
     });
-  it("respects the explicit full plan and ignores unknown plans", () => {
-    expect(readEnrollmentPlan(new URLSearchParams("enrolPlan=full&plan=parts"))).toBe("full");
+  it("respects the explicit subscription and ignores unknown plans", () => {
+    expect(readEnrollmentPlan(new URLSearchParams("enrolPlan=yearly&plan=monthly"))).toBe("yearly");
+    expect(readEnrollmentPlan(new URLSearchParams("enrolPlan=full&plan=parts"))).toBeNull();
     expect(readEnrollmentPlan(new URLSearchParams("plan=trial"))).toBeNull();
   });
 });

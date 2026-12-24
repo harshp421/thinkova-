@@ -1,4 +1,5 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { mockNotificationProviders } from "./notification-providers";
 import { CronEngine } from "../backend/cron/engine";
 import { registerAllJobs } from "../backend/jobs";
 import { defaultDispatcher } from "../backend/notifications/dispatcher";
@@ -8,7 +9,9 @@ import { seedDynamicTestData } from "./fixtures";
 describe("Cron Job Scheduler & Notification Verification", () => {
   let engine: CronEngine;
 
+  afterEach(() => { vi.restoreAllMocks(); });
   beforeEach(async () => {
+    mockNotificationProviders();
     engine = new CronEngine();
     registerAllJobs(engine);
     await seedDynamicTestData();

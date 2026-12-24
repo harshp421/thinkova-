@@ -1,4 +1,5 @@
 "use client";
+import { browserUUID } from "@/lib/browser-uuid";
 import { useEffect, useState, useRef, type FormEvent, type ReactNode } from "react";
 import { Check, Clock, Search } from "lucide-react";
 import { Avatar, Modal, Options } from "../learners/Common";
@@ -138,7 +139,7 @@ export function CreateBatch({
     event.preventDefault();
     if (!course || !school) return;
     draft.current = (event.nativeEvent as SubmitEvent).submitter?.getAttribute("value") === "draft";
-    id.current ||= crypto.randomUUID();
+    id.current ||= browserUUID();
     void submit({
       kind: "create",
       id: id.current,
