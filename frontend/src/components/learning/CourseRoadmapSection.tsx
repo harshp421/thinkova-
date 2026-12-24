@@ -64,7 +64,9 @@ interface CourseRoadmapSectionProps {
   courseTitle?: string;
   dynamicLevels?: DynamicRoadmapLevel[];
   completedModuleIds?: string[];
+  completedVideoWeeks?: number[];
   totalXp?: number;
+  verifiedXp?: number;
   selectedWeekNumber?: number;
   onSelectWeek?: (weekNumber: number) => void;
   onStartModule?: (module: RoadmapModule) => void;
@@ -113,7 +115,9 @@ export function CourseRoadmapSection({
   courseTitle = "AI for Young Creators",
   dynamicLevels,
   completedModuleIds = [],
+  completedVideoWeeks = [],
   totalXp = 0,
+  verifiedXp,
   selectedWeekNumber,
   onSelectWeek,
   onStartModule,
@@ -191,8 +195,10 @@ export function CourseRoadmapSection({
     taskTitle: `${currentWeek.fullTitle} build`,
   };
 
+  const hasWatchedCurrentWeekVideo = completedVideoWeeks.includes(activeWeekNum);
+
   const handleHeroResume = () => {
-    if (activeModuleEntry.module.moduleNumber === 1) {
+    if (activeModuleEntry.module.moduleNumber === 1 && hasUploadedVideo && !hasWatchedCurrentWeekVideo) {
       onNavigateLesson(activeWeekNum);
     } else if (onStartModule && activeModuleEntry.status !== "locked") {
       onStartModule(activeModuleEntry.module);
@@ -202,12 +208,8 @@ export function CourseRoadmapSection({
   };
 
   const handleNodeClick = (module: RoadmapModule, status: "completed" | "active" | "locked") => {
-    // First module opens the existing video lesson player (matches Image 1 flow)
-    if (module.moduleNumber === 1) {
-      onNavigateLesson(module.weekNumber);
-      return;
-    }
-    // Subsequent modules open the Module Preview modal -> Learn & Play flow (Images 2–6)
+    // Always open Module Preview so the learner can start Learn & Play (including Module 1)
+    // or jump to the Week's video lesson directly from the modal.
     setPreviewModule({ module, status });
   };
 
@@ -233,9 +235,10 @@ export function CourseRoadmapSection({
               {totalXp > 0 && (
                 <span className="inline-flex items-center gap-1 rounded-full border border-[#F59E0B]/40 bg-[#F59E0B]/15 px-2.5 py-0.5 text-[11px] font-semibold text-[#FCD34D]">
                   <Sparkles className="size-3" />
-                  {totalXp} XP
+                  {totalXp} {verifiedXp === undefined ? "XP" : "local XP"}
                 </span>
               )}
+              {verifiedXp !== undefined && <span className="inline-flex items-center gap-1 rounded-full border border-[#86EFAC]/40 bg-[#16A34A]/15 px-2.5 py-0.5 text-[11px] font-semibold text-[#86EFAC]">{verifiedXp} verified XP</span>}
             </div>
 
             <h2 className="font-display text-[30px] sm:text-[34px] font-semibold leading-tight text-white tracking-[-0.6px]">
@@ -735,6 +738,22 @@ export function CourseRoadmapSection({
             onNavigateLesson(mod.weekNumber);
           }
         }}
+        onWatchVideo={
+          previewModule?.module.moduleNumber === 1
+            ? () => {
+                const wk = previewModule.module.weekNumber;
+                setPreviewModule(null);
+                onNavigateLesson(wk);
+              }
+            : undefined
+        }
+        videoActionLabel={
+          previewModule?.module.moduleNumber === 1
+            ? completedVideoWeeks.includes(previewModule.module.weekNumber)
+              ? `Rewatch Week ${previewModule.module.weekNumber} lesson video`
+              : `Watch Week ${previewModule.module.weekNumber} lesson video`
+            : undefined
+        }
       />
 
       {/* Module Guide Modal */}

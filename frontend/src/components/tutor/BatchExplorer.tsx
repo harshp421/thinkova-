@@ -5,6 +5,7 @@ import Image from "next/image";
 import { ArrowRight, FileText, Search } from "lucide-react";
 import type { TutorClassSession } from "@shared/lib/class-session-schema";
 import css from "./BatchExplorer.module.css";
+import { GameProgress } from "@/components/learning/GameProgress";
 
 type Batch = {
   id: string;
@@ -435,6 +436,7 @@ export function BatchExplorer({
                 </div>
                 <Pace s={details.student} current={current} />
               </div>
+              <GameProgress studentId={details.student.id} courseId={c.courseId} />
               <dl className={css.info}>
                 <div>
                   <dt>Batch</dt>

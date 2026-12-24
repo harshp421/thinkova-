@@ -6,7 +6,8 @@ export type ClassStatus = z.infer<typeof classStatus>;
 
 const scheduleFields = z.object({
   title: z.string().trim().min(1).max(120),
-  meetingUrl: z.string().trim().min(1).max(2048),
+  meetingUrl: z.string().trim().max(2048),
+  managedGoogleMeet: z.boolean().optional(),
   startsAt: z.string().datetime({ offset: true }),
   endsAt: z.string().datetime({ offset: true }),
   timezone: z.string().max(100).refine((zone) => {
@@ -94,6 +95,8 @@ export type TutorCaptureSummary = {
 };
 
 export type TutorClassSession = {
+  managedGoogleMeet?: boolean;
+  googleMeetClosing?: "COMPLETED" | "CANCELLED";
   published?:boolean;
   scheduleUpdatedAt?: string;
   hostName?: string;

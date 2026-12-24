@@ -61,7 +61,7 @@ export async function proxy(req: NextRequest) {
   const adminApi = pathname === "/api/admin" || pathname.startsWith("/api/admin/");
   let session;
   try {
-    session = token ? (adminApi ? signedSessionClaims(token) : await verifySessionToken(token)) : null;
+    session = token ? (adminApi ? signedSessionClaims(token) : await verifySessionToken(token, req.method === "GET")) : null;
   } catch (error) {
     return applyVideoCors(authFailure(error), cors.origin);
   }

@@ -116,6 +116,7 @@ export function AdminAccess({ redirect }: { redirect: string | null }) {
       </aside>
       <form
         key={step}
+        method="post"
         className={base.form}
         onSubmit={(e) => {
           e.preventDefault();

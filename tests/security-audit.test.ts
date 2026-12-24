@@ -14,6 +14,8 @@ import {
 } from "../backend/app/api/notifications/status/route";
 import { GET as getCron, POST as postCron } from "../backend/app/api/cron/route";
 import { dbManager } from "../backend/database/client";
+import { defaultDispatcher } from "../backend/notifications/dispatcher";
+import { openwaClient } from "../backend/notifications/openwa";
 import { hashPassword } from "../backend/auth/crypto";
 import {
   getSessionSecret,
@@ -664,6 +666,24 @@ describe("[SEC-06] Unauthenticated WhatsApp & Email Dispatch Guard (/api/notific
     expect(data.channels).toBeDefined();
     expect(data.channels.whatsapp).toBeDefined();
     expect(data.channels.email).toBeDefined();
+  });
+
+  it("keeps authenticated OpenWA status requests read-only with a test phone in the query", async () => {
+    const send = vi.spyOn(defaultDispatcher, "sendWhatsApp");
+    const status = vi.spyOn(openwaClient, "getSessionStatus").mockResolvedValue({
+      sessionId: "fixture", status: "WORKING", isSimulation: false,
+    });
+    try {
+      const request = new NextRequest("http://localhost:3000/api/notifications/status?testPhone=919876543210", {
+        headers: { "x-internal-secret": "internal_api_key_gateway_test_2026" },
+      });
+      const response = await getNotificationStatus(request);
+      expect(response.status).toBe(200);
+      expect(send).not.toHaveBeenCalled();
+    } finally {
+      status.mockRestore();
+      send.mockRestore();
+    }
   });
 
   it("6. Allows POST /api/notifications/status manual dispatch when authenticated as SUPER_ADMIN", async () => {

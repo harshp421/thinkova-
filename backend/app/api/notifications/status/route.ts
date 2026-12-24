@@ -112,9 +112,6 @@ export async function GET(req: NextRequest) {
   }
 
   try {
-    const { searchParams } = new URL(req.url);
-    const testPhone = searchParams.get("testPhone");
-
     const openwaConfigured = openwaClient.isConfigured();
     const openwaSession = await openwaClient.getSessionStatus();
     const graphConfigured = graphMailer.isConfigured();
@@ -122,17 +119,6 @@ export async function GET(req: NextRequest) {
 
     // Check recent persistent notifications from MongoDB Atlas
     const recentNotifications = await defaultDispatcher.getPersistentNotifications({ limit: 10 });
-
-    // Optional on-demand test dispatch
-    let testDispatchResult = null;
-    if (testPhone) {
-      testDispatchResult = await defaultDispatcher.sendWhatsApp({
-        to: testPhone,
-        templateName: "diagnostic_test_ping",
-        fallbackText: `⚡ [ThinkOva Diagnostics] Automated WhatsApp ping verified at ${new Date().toISOString()}. Your automated notifications are active!`,
-        metadata: { diagnostic: true, triggeredBy: "GET /api/notifications/status" },
-      });
-    }
 
     return NextResponse.json({
       status: "ok",
@@ -155,7 +141,7 @@ export async function GET(req: NextRequest) {
         telemetry: dbRouter.getRouterTelemetry(),
       },
       recentNotifications,
-      testDispatchResult,
+      testDispatchResult: null,
     });
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : String(err);

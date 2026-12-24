@@ -31,17 +31,20 @@ async function scopes(user: AuthSessionPayload, studentId?: string, courseId?: s
   if (studentId && !enrollments.length) return [];
   return database("schools").withDatabase(async (db) => {
     const tutor = user.role === "TUTOR";
-    const teachers = await db
-      .collection("tutors")
-      .find(
-        { status: "ACTIVE", ...(tutor ? { userId: user.userId } : { userId: { $type: "string" } }) },
-        { projection: { id: 1, fullName: 1 } },
-      )
-      .toArray();
+    const [teachers, hiddenSchoolIds] = await Promise.all([
+      db
+        .collection("tutors")
+        .find(
+          { status: "ACTIVE", ...(tutor ? { userId: user.userId } : { userId: { $type: "string" } }) },
+          { projection: { id: 1, fullName: 1 } },
+        )
+        .toArray(),
+      generatedSchoolIds(db),
+    ]);
     const batches = await db
       .collection("batches")
       .find({
-        schoolId: { $nin: await generatedSchoolIds(db) },
+        schoolId: { $nin: hiddenSchoolIds },
         tutorId: { $in: teachers.map((t) => t.id) },
         ...(studentId ? { id: { $in: enrollments.map((e) => e.cohortBatchId) } } : {}),
       })

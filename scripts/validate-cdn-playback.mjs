@@ -9,6 +9,9 @@ const { values } = parseArgs({
     "content-type": { type: "string" },
     cdn: { type: "string" },
     "strip-container": { type: "boolean" },
+    "require-cdn": { type: "boolean" },
+    "load-requests": { type: "string" },
+    concurrency: { type: "string" },
   },
 });
 
@@ -160,8 +163,13 @@ async function isAnonymousDenied(res) {
 
 async function main() {
   const blobName = values.blob?.trim();
+  const requestCount = Number(values["load-requests"] ?? 0);
+  const concurrency = Number(values.concurrency ?? 4);
+  if (!Number.isInteger(requestCount) || requestCount < 0 || requestCount > 128 || !Number.isInteger(concurrency) || concurrency < 1 || concurrency > 8) {
+    throw new Error("Use 0–128 load requests and concurrency 1–8.");
+  }
   if (!blobName) {
-    throw new Error("Usage: node scripts/validate-cdn-playback.mjs --blob <course/week-1/uuid.mp4> [--content-type video/mp4] [--cdn https://...] [--strip-container]");
+    throw new Error("Usage: node scripts/validate-cdn-playback.mjs --blob <course/week-1/uuid.mp4> [--cdn https://...] [--require-cdn] [--load-requests 24 --concurrency 4]");
   }
   const contentType = values["content-type"]?.trim() || "video/mp4";
   const config = getAzureBlobConfig();
@@ -169,6 +177,9 @@ async function main() {
   if (config.isPublicContainer) throw new Error("AZURE_STORAGE_PUBLIC must remain false for protected playback.");
 
   const cdn = getVideoCdnConfig();
+  if (values["require-cdn"] && !cdn.endpoint) {
+    throw new Error("Set AZURE_VIDEO_CDN_ENDPOINT to test the CDN edge.");
+  }
   const now = new Date();
   const expiresAt = new Date(now.getTime() + cdn.playbackTtlSeconds * 1000);
   const playbackUrl = generateBlobSas(config, blobName, "r", expiresAt, {
@@ -249,6 +260,7 @@ async function main() {
   });
   await probeStatus("expired_sas_denied", expiredUrl, new Set([401, 403]));
 
+  let blobSize;
   try {
     const first = await fetch(playbackUrl, {
       method: "GET",
@@ -280,6 +292,7 @@ async function main() {
       secondOk = second.status === 206 && second.headers.get("content-range") === `bytes 64-127/${totalBytes}` && secondBytes.byteLength === 64;
     }
     const ok = firstOk && secondOk;
+    if (ok) blobSize = totalBytes;
     checks.push({
       name: "range_seeking_and_cache_headers",
       ok,
@@ -290,6 +303,40 @@ async function main() {
     checks.push({ name: "range_seeking_and_cache_headers", ok: false, detail: err instanceof Error ? err.message : "Range probe failed." });
   }
 
+  if (requestCount && checks.every(check => check.ok)) {
+    const durations = [];
+    const startedAt = performance.now();
+    const payloadBytes = Math.min(blobSize, 64 * 1024);
+    const lastOffset = blobSize - payloadBytes;
+    let next = 0;
+    let passed = 0;
+    const statuses = {};
+    await Promise.all(Array.from({ length: Math.min(concurrency, requestCount) }, async () => {
+      while (next < requestCount) {
+        const index = next++;
+        const start = Math.floor(lastOffset * index / Math.max(1, requestCount - 1));
+        const end = start + payloadBytes - 1;
+        const requestStarted = performance.now();
+        try {
+          const res = await fetch(playbackUrl, { headers: { Range: `bytes=${start}-${end}` }, redirect: "error", cache: "no-store", signal: AbortSignal.timeout(15_000) });
+          statuses[res.status] = (statuses[res.status] ?? 0) + 1;
+          const contentRange = res.headers.get("content-range") ?? "";
+          const cache = res.headers.get("cache-control") ?? "";
+          const valid = res.status === 206 && contentRange === `bytes ${start}-${end}/${blobSize}` && /\bprivate\b/i.test(cache) && /\bno-store\b/i.test(cache) && !/\b(public|s-maxage)\b/i.test(cache);
+          if (!valid) await cancelBody(res);
+          else if ((await res.arrayBuffer()).byteLength === payloadBytes) {
+            passed++;
+            durations.push(performance.now() - requestStarted);
+          }
+        } catch {
+          statuses.request_error = (statuses.request_error ?? 0) + 1;
+        }
+      }
+    }));
+    durations.sort((a, b) => a - b);
+    const percentile = fraction => durations.length ? Math.round(durations[Math.ceil(durations.length * fraction) - 1]) : null;
+    checks.push({ name: "parallel_range_load", ok: passed === requestCount, requests: requestCount, concurrency, payloadBytes, passed, statuses, p50Ms: percentile(0.50), p95Ms: percentile(0.95), elapsedMs: Math.round(performance.now() - startedAt) });
+  }
   await probeAnonymous("post_warm_anonymous_denied");
 
   const report = {

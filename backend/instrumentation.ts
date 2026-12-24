@@ -19,6 +19,10 @@ export async function register() {
       const { startRecordingWorker } = await import("./recordings/source-worker");
       startRecordingWorker();
     }
+    if (process.env.LEARNING_DATABASE_URL && process.env.LEARNING_PROJECTION_ENABLED === "true") {
+      const { startLearningProjectionWorker } = await import("./learning/projection");
+      startLearningProjectionWorker();
+    }
     if (process.env.ENABLE_SIGNUP_EMAIL_RETRIES === "true") {
       const { startSignupRetries } = await import("./notifications/signup-retry");
       await startSignupRetries();

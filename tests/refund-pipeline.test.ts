@@ -23,12 +23,17 @@ describe("End-to-End Payment + Cashfree Refund Pipeline, Dispatcher & DB Load", 
     process.env.CASHFREE_SECRET_KEY = testSecret;
     process.env.CASHFREE_ENV = "SANDBOX";
     process.env.CASHFREE_SITE_URL = "https://sandbox.example.test";
+    process.env.THINKOVA_OWNER_USER_ID = "refund-admin";
     delete process.env.RESEND_API_KEY;
     delete process.env.WATI_BEARER_TOKEN;
 
-    vi.spyOn(graphMailer, "isConfigured").mockReturnValue(false);
+    vi.spyOn(graphMailer, "isConfigured").mockReturnValue(true);
+    vi.spyOn(graphMailer, "sendEmail").mockResolvedValue({ success: true, messageId: "fixture-graph",
+      sender: "test@example.test", sentAt: new Date(), recipientCount: 1, transport: "MICROSOFT_GRAPH" });
     vi.spyOn(smtpMailer, "isConfigured").mockReturnValue(false);
-    vi.spyOn(openwaClient, "isConfigured").mockReturnValue(false);
+    vi.spyOn(openwaClient, "isConfigured").mockReturnValue(true);
+    vi.spyOn(openwaClient, "sendText").mockResolvedValue({ messageId: "fixture-openwa",
+      status: "SENT", recipientJid: "fixture@c.us", isSimulation: false });
 
     // Mock Cashfree createOrder & createRefund HTTP endpoints
     const mockFetch = vi.fn().mockImplementation(async (url: unknown, opts?: { body?: string }) => {
@@ -315,6 +320,17 @@ describe("End-to-End Payment + Cashfree Refund Pipeline, Dispatcher & DB Load", 
     }));
     expect(ownerRefund.status).toBe(403);
     const adminToken = await createTestSession({ userId: "refund-admin", email: "staff@example.test", username: "staff", fullName: "Staff", role: "SUPER_ADMIN" });
+    for (const ownerId of [undefined, "another-admin"]) {
+      if (ownerId) process.env.THINKOVA_OWNER_USER_ID = ownerId;
+      else delete process.env.THINKOVA_OWNER_USER_ID;
+      const denied = await createRefundHandler(new Request("http://localhost:3000/api/cashfree/refund", {
+        method: "POST", headers: { authorization: "Bearer " + adminToken },
+        body: JSON.stringify({ orderId, reason: "CLIENT_WITHDRAWAL", refundAmountInRupees: 4499 }),
+      }));
+      expect(denied.status).toBe(403);
+    }
+    expect(await dbRouter.count("refunds", {}, "commerce")).toBe(0);
+    process.env.THINKOVA_OWNER_USER_ID = "refund-admin";
     // Over-refund tampering -> 400
     const tamperRes = await createRefundHandler(
       new Request("http://localhost:3000/api/cashfree/refund", {

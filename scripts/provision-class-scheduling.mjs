@@ -148,6 +148,8 @@ async function main() {
         [commerce, "tutor_questions", { batchId: 1, courseId: 1, createdAt: -1 }],
         [commerce, "tutor_questions", { id: 1 }, { unique: true }],
         [commerce, "course_progress", { studentId: 1, _id: -1 }],
+        [commerce, "course_progress", { studentId: 1, courseId: 1, enrollmentId: 1 }],
+        [commerce, "learning_progress_projections", { studentId: 1, courseId: 1, enrollmentId: 1, moduleId: 1 }],
         [dashboard, "class_sessions", { batchId: 1, tutorId: 1, status: 1, startsAt: 1 }],
         [schools, "schools", { schoolUid: 1 }, { unique: true }],
         [schools, "schools", { id: 1 }],

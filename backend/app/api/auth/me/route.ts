@@ -1,19 +1,16 @@
 import { authFailure } from "@backend/lib/auth-failure";
 import { NextRequest, NextResponse } from "next/server";
-import { getSessionFromRequest } from "@backend/lib/auth-session";
-import { dbManager } from "@backend/database/client";
+import { getSessionWithAccount } from "@backend/lib/auth-session";
 import { parentLearnerRoster } from "@backend/lib/student-enrollment";
 
 export async function GET(req: NextRequest) {
   try {
-    const session = await getSessionFromRequest(req);
-    if (!session) {
+    const verified = await getSessionWithAccount(req);
+    if (!verified) {
       return NextResponse.json({ authenticated: false }, { status: 401 });
     }
 
-    const account = await dbManager.commerce.getUserById(session.userId);
-    if (!account) return NextResponse.json({ authenticated: false }, { status: 401 });
-    const { id, fullName, username, email, phone, role } = account;
+    const { id, fullName, username, email, phone, role } = verified.account;
     const user = { id, fullName, username, email, phone, role };
 
     const students = role === "PARENT" ? await parentLearnerRoster(user.id) : [];

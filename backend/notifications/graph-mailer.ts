@@ -1,5 +1,5 @@
 import { ClientSecretCredential } from "@azure/identity";
-import { Client } from "@microsoft/microsoft-graph-client";
+import { Client, RetryHandlerOptions } from "@microsoft/microsoft-graph-client";
 import { TokenCredentialAuthenticationProvider } from "@microsoft/microsoft-graph-client/authProviders/azureTokenCredentials/index.js";
 
 export interface AzureGraphConfig {
@@ -250,7 +250,8 @@ export class MicrosoftGraphMailer {
     const sender = cfg.sender;
 
     await client
-      .api(`/users/${sender}/sendMail`)
+      .api(`/users/${encodeURIComponent(sender)}/sendMail`)
+      .middlewareOptions([new RetryHandlerOptions(3, 0)])
       .post(payload);
 
     const domain = sender.split("@")[1] || "thinkova.ai";

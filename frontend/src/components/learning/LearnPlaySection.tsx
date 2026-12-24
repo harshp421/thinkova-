@@ -21,6 +21,7 @@ import {
   RoadmapStepKey,
 } from "@shared/data/roadmap-modules";
 import { ThinkoMascot, ThinkoMood } from "./ThinkoMascot";
+import type { LearningAttempt, LearningCheckpoint } from "@shared/lib/learning-checkpoint";
 
 interface LearnPlaySectionProps {
   courseTitle: string;
@@ -31,6 +32,9 @@ interface LearnPlaySectionProps {
   onBackToMap: () => void;
   onCompleteModule: (module: RoadmapModule, earnedXp: number, firstTryPct: number) => void;
   onNextModule: () => void;
+  initialCheckpoint?: LearningCheckpoint;
+  managedXp?: number;
+  onCheckpoint?: (checkpoint: LearningCheckpoint) => Promise<LearningAttempt>;
 }
 
 function ShapeIcon({ shape, size = 22 }: { shape: "triangle" | "circle" | "square" | "star"; size?: number }) {
@@ -89,37 +93,49 @@ export function LearnPlaySection({
   onBackToMap,
   onCompleteModule,
   onNextModule,
+  initialCheckpoint,
+  managedXp,
+  onCheckpoint,
 }: LearnPlaySectionProps) {
-  const [stepIndex, setStepIndex] = useState(0);
+  const [stepIndex, setStepIndex] = useState(initialCheckpoint?.step ?? 0);
+  const [saving, setSaving] = useState(false);
+  const savingRef = useRef(false);
+  const [saveError, setSaveError] = useState("");
   const [hintShown, setHintShown] = useState(false);
   const startedAtRef = useRef<number | null>(null);
   const [elapsedMin, setElapsedMin] = useState<number>(() => Math.max(2, module.durationMin - 3));
   const reportedRef = useRef(false);
 
   // Step 1: Hook state
-  const [hookChoice, setHookChoice] = useState<string | null>(null);
+  const [hookChoice, setHookChoice] = useState<string | null>(initialCheckpoint?.hook ?? null);
 
   // Step 2: Learn carousel state
-  const [learnCardIdx, setLearnCardIdx] = useState(0);
+  const [learnCardIdx, setLearnCardIdx] = useState(initialCheckpoint?.learnCardIndex ?? 0);
 
   // Step 3: See it reveal state
-  const [revealedCards, setRevealedCards] = useState<string[]>([]);
+  const [revealedCards, setRevealedCards] = useState<string[]>(initialCheckpoint?.revealedCards ?? []);
 
   // Step 4: Play mini-game states
-  const [ruleChoices, setRuleChoices] = useState<Record<string, "rule" | "ai">>({});
-  const [privacyChoices, setPrivacyChoices] = useState<Record<string, "safe" | "private">>({});
-  const [problemChoices, setProblemChoices] = useState<Record<string, string>>({});
-  const [pledgeChecks, setPledgeChecks] = useState<Record<number, boolean>>({});
+  const [ruleChoices, setRuleChoices] = useState<Record<string, "rule" | "ai">>(() => Object.fromEntries(Object.entries(initialCheckpoint?.game ?? {}).filter((entry): entry is [string, "rule" | "ai"] => entry[1] === "rule" || entry[1] === "ai")));
+  const [privacyChoices, setPrivacyChoices] = useState<Record<string, "safe" | "private">>(() => Object.fromEntries(Object.entries(initialCheckpoint?.game ?? {}).filter((entry): entry is [string, "safe" | "private"] => entry[1] === "safe" || entry[1] === "private")));
+  const [problemChoices, setProblemChoices] = useState<Record<string, string>>(initialCheckpoint?.game ?? {});
+  const [pledgeChecks, setPledgeChecks] = useState<Record<number, boolean>>(() => Object.fromEntries(Object.entries(initialCheckpoint?.game ?? {}).filter(([, value]) => value === "yes").map(([key]) => [Number(key), true])));
   // Train & test mini-game state
-  const [trainingDeck, setTrainingDeck] = useState<Array<{ id: string; color: "orange" | "blue"; shape: "circle" | "triangle"; label: "Blip" | "Blop" }>>([
-    { id: "init-1", color: "orange", shape: "circle", label: "Blip" },
-    { id: "init-2", color: "blue", shape: "triangle", label: "Blop" },
-  ]);
-  const [testRunResult, setTestRunResult] = useState<"pass" | "fail" | null>(null);
+  const [trainingDeck, setTrainingDeck] = useState<Array<{ id: string; color: "orange" | "blue"; shape: "circle" | "triangle"; label: "Blip" | "Blop" }>>(() => {
+    const saved = Object.entries(initialCheckpoint?.game ?? {}).filter(([key]) => key.startsWith("card-")).map(([id, value]) => {
+      const [color, shape, label] = value.split(":") as ["orange" | "blue", "circle" | "triangle", "Blip" | "Blop"];
+      return { id, color, shape, label };
+    });
+    return saved.length ? saved : [{ id: "init-1", color: "orange", shape: "circle", label: "Blip" }, { id: "init-2", color: "blue", shape: "triangle", label: "Blop" }];
+  });
+  const [testRunResult, setTestRunResult] = useState<"pass" | "fail" | null>(() => initialCheckpoint?.game.tested === "yes" ? (trainingDeck.some(card => card.color === "blue" && card.label === "Blip" || card.color === "orange" && card.label === "Blop") ? "pass" : "fail") : null);
 
   // Step 5: Check quiz state
-  const [checkIdx, setCheckIdx] = useState(0);
-  const [checkSelections, setCheckSelections] = useState<Record<string, string>>({});
+  const [checkIdx, setCheckIdx] = useState(() => {
+    const next = module.check.questions.findIndex(question => initialCheckpoint?.quiz[question.id] !== question.correctId);
+    return next < 0 ? Math.max(0, module.check.questions.length - 1) : next;
+  });
+  const [checkSelections, setCheckSelections] = useState<Record<string, string>>(initialCheckpoint?.quiz ?? {});
   const [firstTryFlags, setFirstTryFlags] = useState<Record<string, boolean>>({});
 
   const activeStep = STEP_ORDER[stepIndex]!;
@@ -133,7 +149,7 @@ export function LearnPlaySection({
   }, [firstTryFlags, module.check.questions.length]);
 
   // Determine completion bonus XP display
-  const earnedXp = module.xpReward + (firstTryPct === 100 ? 25 : 0);
+  const earnedXp = onCheckpoint ? managedXp || module.xpReward : module.xpReward + (firstTryPct === 100 ? 25 : 0);
   const displayXp = currentTotalXp;
 
   // Dynamic Thinko mood & message
@@ -160,7 +176,28 @@ export function LearnPlaySection({
     thinkoMessage = module.keep.thinkoQuote;
   }
 
-  const goToStep = (nextIdx: number) => {
+  const goToStep = async (nextIdx: number) => {
+    if (savingRef.current) return;
+    if (onCheckpoint && nextIdx < stepIndex) return;
+    if (onCheckpoint && nextIdx >= stepIndex) {
+      savingRef.current = true;
+      setSaving(true);
+      setSaveError("");
+      try {
+        const game = module.gameType === "rule-or-ai" ? ruleChoices : module.gameType === "privacy-shield" ? privacyChoices : module.gameType === "problem-picker" ? problemChoices : module.gameType === "map-builder" ? Object.fromEntries(Object.entries(pledgeChecks).filter(([, checked]) => checked).map(([id]) => [id, "yes"])) : { ...Object.fromEntries(trainingDeck.map((card, index) => [`card-${index}`, `${card.color}:${card.shape}:${card.label}`])), ...(testRunResult ? { tested: "yes" } : {}) };
+        const result = await onCheckpoint({ step: nextIdx, hook: hookChoice, game, quiz: checkSelections, learnCardIndex: learnCardIdx, revealedCards });
+        if (result.completed) {
+          reportedRef.current = true;
+          onCompleteModule(module, result.xp, firstTryPct);
+        }
+      } catch (error) {
+        setSaveError((error as Error).message);
+        return;
+      } finally {
+        savingRef.current = false;
+        setSaving(false);
+      }
+    }
     if (startedAtRef.current === null) {
       startedAtRef.current = Date.now();
     }
@@ -208,6 +245,9 @@ export function LearnPlaySection({
 
   return (
     <div className="space-y-5 animate-fade-in">
+      {saving && <p role="status">Saving checkpoint…</p>}
+      {saveError && <p role="alert">{saveError}</p>}
+      {onCheckpoint && stepIndex < 5 && <button type="button" disabled={saving} className="rounded-full border border-stone-300 bg-white px-4 py-2 text-sm font-medium" onClick={() => void goToStep(stepIndex)}>Save progress</button>}
       {/* Breadcrumb & Page Title */}
       <div>
         <div className="flex flex-wrap items-center gap-1.5 text-xs text-[#6B707B]">
@@ -290,7 +330,7 @@ export function LearnPlaySection({
               {MODULE_STEP_META.map((s, idx) => {
                 const isDone = idx < stepIndex || activeStep === "keep" && idx < 5;
                 const isCurrent = idx === stepIndex;
-                const canJump = idx <= stepIndex;
+                const canJump = onCheckpoint ? idx === stepIndex : idx <= stepIndex;
                 return (
                   <button
                     key={s.key}
@@ -1059,11 +1099,11 @@ export function LearnPlaySection({
                   </div>
                   <div className="overflow-hidden rounded-2xl border border-[#86EFAC] bg-[#F0FDF4]">
                     <div className="bg-[#16A34A] py-1 text-[10px] font-bold text-white">
-                      First try
+                      {onCheckpoint ? "Quiz verified" : "First try"}
                     </div>
                     <div className="flex items-center justify-center gap-1 py-2.5 text-sm font-bold text-[#166534]">
                       <Target className="size-3.5" />
-                      {firstTryPct}%
+                      {onCheckpoint ? "Passed" : `${firstTryPct}%`}
                     </div>
                   </div>
                   <div className="overflow-hidden rounded-2xl border border-[#93C5FD] bg-[#EFF6FF]">
@@ -1086,7 +1126,7 @@ export function LearnPlaySection({
                     <div>
                       <div className="text-xs font-bold text-[#0B0C0F]">Work to keep</div>
                       <div className="text-[11px] text-[#6B707B]">
-                        {module.artifactName} · saved to My work
+                        {module.artifactName}{onCheckpoint ? " · module checkpoint saved" : " · saved to My work"}
                       </div>
                     </div>
                   </div>

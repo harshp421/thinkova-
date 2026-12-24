@@ -114,6 +114,9 @@ export interface StudentProgressSummary {
   timeLearning: string;
   buildTasksReviewed: number;
   overallPercentage: number;
+  tutorName?: string;
+  verifiedXp?: number;
+  completedVideoWeeks?: number[];
   pathSteps: PathStepItem[];
   buildTasks: TaskReviewRowItem[];
   certificate: CertificateItem;

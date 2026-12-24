@@ -171,12 +171,12 @@ export function ProgressCertificatesSection({
         {/* LEFT COLUMN: 8-Week Path + Build Tasks List (8 Cols) */}
         <div className="lg:col-span-8 space-y-6">
           
-          {/* Left Card 1: 8-Week Path Progress Card */}
+          {/* Left Card 1: Weekly Path Progress Card */}
           <div className="rounded-[24px] bg-white p-6 sm:p-7 border border-[#E3E0D9] shadow-xs space-y-5">
             {/* Header: Title + Percentage */}
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-3">
               <h3 className="text-sm sm:text-base font-semibold text-[#0B0C0F]">
-                {progressData.courseTitle} · your 8-week path
+                {progressData.courseTitle} · your {progressData.totalLevels || progressData.pathSteps.length}-week path
               </h3>
               <span className="text-sm sm:text-base font-bold text-[#FF6026]">
                 {progressData.overallPercentage}%
@@ -191,8 +191,11 @@ export function ProgressCertificatesSection({
               />
             </div>
 
-            {/* 8-Week Grid (W1 to W8 exact styling from Figma Image) */}
-            <div className="grid grid-cols-4 sm:grid-cols-8 gap-2.5 pt-1">
+            {/* Weekly Grid */}
+            <div className={cn(
+              "grid gap-2.5 pt-1",
+              progressData.pathSteps.length <= 6 ? "grid-cols-3 sm:grid-cols-6" : "grid-cols-4 sm:grid-cols-8"
+            )}>
               {progressData.pathSteps.map((step) => {
                 const isCompleted = step.status === "completed";
                 const isActive = step.status === "active";
@@ -202,13 +205,13 @@ export function ProgressCertificatesSection({
                   <div
                     key={step.weekNumber}
                     onClick={() => {
-                      if (isActive && onNavigateLesson) {
-                        onNavigateLesson();
+                      if ((isActive || isCompleted) && onNavigateLesson) {
+                        onNavigateLesson(String(step.weekNumber));
                       }
                     }}
                     className={cn(
                       "rounded-xl p-2.5 transition flex flex-col justify-between min-h-[74px] select-none",
-                      isCompleted && "bg-[#E3F5E8] border border-[#1F9D55]/20",
+                      isCompleted && "bg-[#E3F5E8] border border-[#1F9D55]/20 cursor-pointer hover:border-[#1F9D55]",
                       isActive && "bg-[#FFF1EC] border-2 border-[#FF6026]/40 shadow-xs cursor-pointer hover:border-[#FF6026]",
                       isUpcoming && "bg-[#FAF9F5] border border-[#E3E0D9] opacity-75"
                     )}
@@ -246,12 +249,17 @@ export function ProgressCertificatesSection({
                 Build tasks
               </h3>
               <span className="text-xs text-[#5A5F6B]">
-                Feedback from Ms Ananya
+                {progressData.tutorName ? `Feedback from ${progressData.tutorName}` : "Tutor feedback"}
               </span>
             </div>
 
             {/* Table Rows (Figma Image exact layout) */}
             <div className="divide-y divide-[#E3E0D9]/60">
+              {progressData.buildTasks.length === 0 && (
+                <p className="py-4 text-xs text-[#5A5F6B]">
+                  No build tasks submitted yet. Open your current week&apos;s build task to start.
+                </p>
+              )}
               {progressData.buildTasks.map((task) => (
                 <div
                   key={task.id}
@@ -313,9 +321,17 @@ export function ProgressCertificatesSection({
           
           {/* Right Card 1: Certificates and badges */}
           <div className="rounded-[24px] bg-white p-6 border border-[#E3E0D9] shadow-xs space-y-5">
-            <h3 className="text-base font-semibold text-[#0B0C0F]">
-              Certificates and badges
-            </h3>
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-base font-semibold text-[#0B0C0F]">
+                Certificates and badges
+              </h3>
+              {typeof progressData.verifiedXp === "number" && (
+                <span className="inline-flex items-center gap-1 rounded-full bg-[#FFF1EC] px-2.5 py-0.5 text-[11px] font-semibold text-[#FF6026]">
+                  <Sparkles className="size-3" />
+                  {progressData.verifiedXp} XP
+                </span>
+              )}
+            </div>
 
             {/* Certificate Box */}
             <button type="button"
@@ -342,6 +358,11 @@ export function ProgressCertificatesSection({
 
             {/* Badges List (Image exact matching) */}
             <div className="space-y-3 pt-1">
+              {progressData.badges.length === 0 && (
+                <p className="border-t border-[#E3E0D9]/60 pt-3 text-xs text-[#5A5F6B]">
+                  Complete a Learn &amp; Play module to earn your first verified badge.
+                </p>
+              )}
               {progressData.badges.map((b) => (
                 <div
                   key={b.id}

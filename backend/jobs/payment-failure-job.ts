@@ -4,6 +4,7 @@ import { preAggregators } from "../aggregators";
 import { dbManager } from "../database/client";
 import { emailTemplates } from "../templates/email-templates";
 import { defaultDispatcher } from "../notifications/dispatcher";
+import { completedDelivery, deliverOnce } from "../notifications/delivery";
 
 export const paymentFailureJob: JobDefinition<PaymentFailureRecord> = {
   id: "job.payment_failure_alert",
@@ -24,7 +25,7 @@ export const paymentFailureJob: JobDefinition<PaymentFailureRecord> = {
     for (const record of records) {
       const email = emailTemplates.paymentFailure(record);
 
-      await defaultDispatcher.sendEmail({
+      const result = await deliverOnce("order_alert_deliveries", `failed:${record.orderId}`, () => defaultDispatcher.sendEmail({
         to: record.parentEmail,
         subject: email.subject,
         html: email.html,
@@ -33,7 +34,8 @@ export const paymentFailureJob: JobDefinition<PaymentFailureRecord> = {
           jobId: context.jobId,
           orderId: record.orderId,
         },
-      });
+      }));
+      if (!completedDelivery(result)) continue;
 
       await dbManager.commerce.markAlertSent("PAYMENT_FAILURE", record.orderId);
       count++;

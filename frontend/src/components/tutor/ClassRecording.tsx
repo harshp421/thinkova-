@@ -20,7 +20,7 @@ const MAX_DURATION_MS = (4 * 60 * 60 - 60) * 1000;
 const formats = ["video/webm;codecs=vp8,opus", "video/webm", "video/mp4"];
 
 export function ClassRecording({ session, onClose }: { session: TutorClassSession; onClose: () => void }) {
-  const [state, setState] = useState<"idle" | "starting" | "recording" | "stopping">("idle");
+  const [state, setState] = useState<"idle" | "starting" | "recording" | "paused" | "stopping">("idle");
   const [mic, setMic] = useState(true);
   const [noticeGiven, setNoticeGiven] = useState(false);
   const [message, setMessage] = useState("");
@@ -48,7 +48,7 @@ export function ClassRecording({ session, onClose }: { session: TutorClassSessio
 
   useEffect(() => {
     status.current = session.status;
-    if (terminal && capture.current?.recorder.state === "recording") capture.current.recorder.stop();
+    if (terminal && capture.current && capture.current.recorder.state !== "inactive") capture.current.recorder.stop();
   }, [session.status, terminal]);
 
   useEffect(() => {
@@ -130,10 +130,14 @@ export function ClassRecording({ session, onClose }: { session: TutorClassSessio
       const store = await openLocalRecording();
       fileStore = store;
       const startedAt = performance.now();
+      let pauseStarted = 0;
+      let pausedMs = 0;
+      recorder.addEventListener("pause", () => { pauseStarted = performance.now(); });
+      recorder.addEventListener("resume", () => { if (pauseStarted) pausedMs += performance.now() - pauseStarted; pauseStarted = 0; });
       let failed = false;
       let stopReason = "";
       const stop = (reason: string) => {
-        if (recorder.state !== "recording") return;
+        if (recorder.state === "inactive") return;
         stopReason = reason;
         if (mounted.current) setState("stopping");
         recorder.stop();
@@ -152,7 +156,7 @@ export function ClassRecording({ session, onClose }: { session: TutorClassSessio
         stop("The browser reported a recording error.");
       };
       recorder.onstop = async () => {
-        const durationSeconds = Math.min(14400, Math.round((performance.now() - startedAt) / 1000));
+        const durationSeconds = Math.min(14400, Math.round((performance.now() - startedAt - pausedMs - (pauseStarted ? performance.now() - pauseStarted : 0)) / 1000));
         stopMedia();
         capture.current = null;
         if (!mounted.current) { await store.dispose(); return; }
@@ -238,11 +242,17 @@ export function ClassRecording({ session, onClose }: { session: TutorClassSessio
         </>
       )}
       {state === "starting" && <p role="status" className="text-sm">Choose what to share in the browser picker.</p>}
-      {state === "recording" && <button type="button" onClick={() => {
-        if (capture.current?.recorder.state !== "recording") return;
+      {(state === "recording" || state === "paused") && <div className="flex flex-wrap gap-2">
+      <button type="button" className="rounded-lg border px-4 py-2 text-sm font-semibold" onClick={() => {
+        const recorder = capture.current?.recorder;
+        if (recorder?.state === "recording") { recorder.pause(); setState("paused"); }
+        else if (recorder?.state === "paused") { recorder.resume(); setState("recording"); }
+      }}>{state === "paused" ? "Resume recording" : "Pause recording"}</button>
+      <button type="button" onClick={() => {
+        if (!capture.current || capture.current.recorder.state === "inactive") return;
         setState("stopping");
         capture.current.recorder.stop();
-      }} className="rounded-lg bg-red-700 px-4 py-2 text-sm font-semibold text-white">Stop recording</button>}
+      }} className="rounded-lg bg-red-700 px-4 py-2 text-sm font-semibold text-white">Stop recording</button></div>}
       {state === "stopping" && <p role="status" className="text-sm">Preparing download…</p>}
       {message && <p role="status" className="text-sm text-stone-700">{message}</p>}
       {finished && (

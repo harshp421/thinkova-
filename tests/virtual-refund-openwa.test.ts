@@ -36,7 +36,7 @@ afterEach(async () => {
   vi.unstubAllEnvs();
 });
 
-it("records a virtual Cashfree refund, sends its OpenWA notice once, and persists completion", async () => {
+it("sends the OpenWA refund notice once even when Graph rejects the first email", async () => {
   const secret = "virtual-refund-test-secret";
   vi.stubEnv("CASHFREE_APP_ID", "virtual-test-app");
   vi.stubEnv("CASHFREE_SECRET_KEY", secret);
@@ -45,7 +45,12 @@ it("records a virtual Cashfree refund, sends its OpenWA notice once, and persist
   vi.stubEnv("OPENWA_API_URL", "https://openwa.example.test/api");
   vi.stubEnv("OPENWA_SESSION_ID", "virtual-session");
   vi.stubEnv("RESEND_API_KEY", "");
-  vi.spyOn(graphMailer, "isConfigured").mockReturnValue(false);
+  vi.spyOn(graphMailer, "isConfigured").mockReturnValue(true);
+  vi.stubEnv("ENABLE_EMAIL_FAILOVER", "false");
+  const sendEmail = vi.spyOn(graphMailer, "sendEmail").mockRejectedValueOnce({
+    statusCode: 429, headers: new Headers({ "Retry-After": "90" }),
+  }).mockResolvedValue({ success: true, messageId: "fixture-graph", sender: "test@example.test",
+    sentAt: new Date(), recipientCount: 1, transport: "MICROSOFT_GRAPH" });
   vi.spyOn(smtpMailer, "isConfigured").mockReturnValue(false);
 
   const whatsappRequests: unknown[] = [];
@@ -65,6 +70,7 @@ it("records a virtual Cashfree refund, sends its OpenWA notice once, and persist
     }
     if (url.hostname === "openwa.example.test" && url.pathname === "/api/sessions/virtual-session/messages/send-text") {
       expect(options?.method).toBe("POST");
+      expect(new Headers(options?.headers).get("Idempotency-Key")).toMatch(/^[a-f\d]{64}$/);
       whatsappRequests.push(JSON.parse(String(options?.body)));
       return Response.json({ id: "virtual-wa-message" });
     }
@@ -88,6 +94,7 @@ it("records a virtual Cashfree refund, sends its OpenWA notice once, and persist
   }
 
   await seedDynamicTestData(auditDriver ? "refund-audit-mongo" : "memory");
+  vi.stubEnv("THINKOVA_OWNER_USER_ID", "usr_parent_01");
   if (auditDriver) expect(dbRouter.getDriverForDomain("commerce")).toBe(auditDriver);
   const token = await createTestSession({
     userId: "usr_parent_01", email: "parent@example.test", username: "Test Parent",
@@ -114,12 +121,18 @@ it("records a virtual Cashfree refund, sends its OpenWA notice once, and persist
   const engine = new CronEngine();
   engine.registerJob(refundStatusJob);
   const notice = await engine.runJobNow(refundStatusJob.id);
-  expect(notice).toMatchObject({ status: "SUCCESS", recordsProcessed: 1 });
+  expect(notice).toMatchObject({ status: "SUCCESS", recordsProcessed: 0 });
   expect(whatsappRequests).toEqual([{
     chatId: "919000000000@c.us",
     text: expect.stringMatching(/₹2,499.*virtual-cf-refund/),
   }]);
   expect(await dbRouter.get("refund_deliveries", id + ":whatsapp", "commerce")).toMatchObject({ status: "SENT" });
+  expect(await dbRouter.get("refund_deliveries", id + ":email", "commerce")).toMatchObject({ status: "FAILED" });
+  expect((await engine.runJobNow(refundStatusJob.id)).recordsProcessed).toBe(0);
+  expect(sendEmail).toHaveBeenCalledTimes(1);
+  await dbRouter.update("refund_deliveries", id + ":email", { retryAt: new Date(0) }, "commerce");
+  expect((await engine.runJobNow(refundStatusJob.id)).recordsProcessed).toBe(1);
+  expect(sendEmail).toHaveBeenCalledTimes(2);
   expect(await readRefund()).toMatchObject({ refundAlertSentAt: expect.any(Date) });
   expect((await engine.runJobNow(refundStatusJob.id)).recordsProcessed).toBe(0);
   expect(whatsappRequests).toHaveLength(1);

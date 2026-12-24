@@ -361,6 +361,19 @@ export class PreSchemaValidator {
       completionPercentage: data.completionPercentage ?? completionPercentage,
       persona: (data.persona || "BUILDER") as CourseProgressEntity["persona"],
       milestones: Array.isArray(data.milestones) ? data.milestones : [],
+      completedVideoWeeks: Array.isArray(data.completedVideoWeeks)
+        ? [...new Set(data.completedVideoWeeks.map((w) => Number(w)).filter((w) => Number.isInteger(w) && w > 0))].sort((a, b) => a - b)
+        : undefined,
+      videoCompletionLogs: Array.isArray(data.videoCompletionLogs)
+        ? data.videoCompletionLogs
+            .filter((entry) => entry && Number.isInteger(Number(entry.weekNumber)) && Number(entry.weekNumber) > 0)
+            .slice(-50)
+            .map((entry) => ({
+              weekNumber: Number(entry.weekNumber),
+              ...(typeof entry.lessonTitle === "string" && entry.lessonTitle.trim() ? { lessonTitle: entry.lessonTitle.trim().slice(0, 160) } : {}),
+              completedAt: this.toDate(entry.completedAt || new Date(), "CourseProgress", "videoCompletionLogs.completedAt"),
+            }))
+        : undefined,
       streakDays: Number(data.streakDays || 1),
       lastActiveAt: this.toDate(data.lastActiveAt || new Date(), "CourseProgress", "lastActiveAt"),
       nextSessionAt: data.nextSessionAt ? this.toDate(data.nextSessionAt, "CourseProgress", "nextSessionAt") : undefined,

@@ -54,6 +54,7 @@ export interface WeeklyAssessmentRecord extends WhatsAppWeeklyAssessmentPayload 
 }
 
 export interface ClassReminderRecord extends WhatsAppClassReminderPayload {
+  deliveryDate?: string;
   studentId: string;
   sessionId: string;
   batchId?: string;

@@ -5,17 +5,18 @@ import { preAggregators } from "../aggregators";
 import { dbManager } from "../database/client";
 import { emailTemplates } from "../templates/email-templates";
 import { defaultDispatcher } from "../notifications/dispatcher";
+import { completedDelivery, deliverOnce } from "../notifications/delivery";
 
 // Atomically claim each refund delivery channel before contacting external providers,
 // ONLY after re-verifying inside the transaction that the refund was initiated at the gateway
 // and is backed by a registered enrollment and completed payment.
-async function deliverOnce(
+async function deliverRefund(
   refundId: string,
   channel: "email" | "whatsapp",
-  send: () => Promise<{ status: string }>
+  send: Parameters<typeof deliverOnce>[2],
 ) {
   const id = `${refundId}:${channel}`;
-  const state = await dbRouter.commerceTransaction(async () => {
+  const state = await deliverOnce("refund_deliveries", id, send, async () => {
     const refund = await dbManager.commerce.getRefundById(refundId);
     if (
       !refund ||
@@ -23,32 +24,22 @@ async function deliverOnce(
       refund.refundAlertSentAt ||
       !refund.gatewayRefundId?.trim()
     ) {
-      return "INELIGIBLE";
+      return false;
     }
     const [enrollment, payment] = await Promise.all([
       dbManager.commerce.getEnrollmentById(refund.enrollmentId),
       dbRouter.get<{ orderId: string; status: string }>("payments", refund.paymentId, "commerce"),
     ]);
     if (!enrollment || (enrollment.status !== "ENROLLED" && enrollment.status !== "REFUNDED")) {
-      return "INELIGIBLE";
+      return false;
     }
     if (!payment || (payment.status !== "SUCCESS" && payment.status !== "REFUNDED")) {
-      return "INELIGIBLE";
+      return false;
     }
     const order = await dbManager.commerce.getOrderById(payment.orderId);
-    if (!order || order.status !== "PAID") {
-      return "INELIGIBLE";
-    }
-
-    const previous = await dbRouter.get<{ status: string }>("refund_deliveries", id, "commerce");
-    if (previous && previous.status !== "FAILED") return previous.status;
-    await dbRouter.upsert("refund_deliveries", { id, status: "PENDING", createdAt: new Date() }, "commerce");
-    return "CLAIMED";
+    return order?.status === "PAID";
   });
-  if (state !== "CLAIMED") return state === "SENT";
-  const result = await send();
-  await dbRouter.update("refund_deliveries", id, { status: result.status }, "commerce");
-  return result.status === "SENT";
+  return completedDelivery(state);
 }
 
 export const refundStatusJob: JobDefinition<RefundRecord> = {
@@ -71,7 +62,7 @@ export const refundStatusJob: JobDefinition<RefundRecord> = {
       const email = emailTemplates.refundNotification(record);
 
       const [emailSent, whatsAppSent] = await Promise.all([
-        deliverOnce(record.refundId, "email", () =>
+        deliverRefund(record.refundId, "email", () =>
           defaultDispatcher.sendEmail({
             to: record.parentEmail,
             subject: email.subject,
@@ -86,8 +77,9 @@ export const refundStatusJob: JobDefinition<RefundRecord> = {
         ),
         !record.parentPhone?.trim()
           ? Promise.resolve(true)
-          : deliverOnce(record.refundId, "whatsapp", () =>
+          : deliverRefund(record.refundId, "whatsapp", idempotencyKey =>
               defaultDispatcher.sendWhatsApp({
+                idempotencyKey,
                 to: record.parentPhone,
                 templateName: "thinkova_de_enrollment_v1",
                 fallbackText: `Hi ${record.parentName}, a refund of ${record.refundAmount} has been ${record.completed ? "processed" : "initiated"} for ${record.studentName} (Ref: ${record.refundReference}). Bank credit expected within ${record.estimatedCreditDays}.`,
