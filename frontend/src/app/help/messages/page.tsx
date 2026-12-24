@@ -445,40 +445,64 @@ function MessagesContent() {
               )}
             </section>
           ) : (
-            <div className="space-y-4">
-              {/* Thread switcher when multiple exist */}
-              {visibleList.length > 1 && (
-                <div className="flex flex-wrap gap-2" role="tablist" aria-label="Select conversation">
-                  {visibleList.map((item) => {
-                    const isSelected = activeTicket?.id === item.id;
-                    return (
-                      <button
-                        key={item.id}
-                        type="button"
-                        role="tab"
-                        aria-selected={isSelected}
-                        onClick={() => {
-                          setSelectedId(item.id);
-                          setReplyText("");
-                        }}
-                        className={cn(
-                          "inline-flex items-center gap-2 rounded-full border px-3.5 py-1.5 text-xs font-medium transition",
-                          isSelected
-                            ? "border-[#FF6026] bg-[#FFF1EB] text-[#C2410C]"
-                            : "border-[#E5E1D8] bg-white text-[#595F6F] hover:border-[#FF6026]/40"
-                        )}
-                      >
-                        <span className="max-w-[200px] truncate">{item.subject}</span>
-                        {item.status === "awaiting_user" && (
-                          <span className="size-2 rounded-full bg-[#FF6026]" aria-label="Awaiting your reply" />
-                        )}
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
+            <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-[minmax(260px,320px)_minmax(0,1fr)]">
+              {/* Left Column: Stacked ticket cards matching Admin */}
+              <div className="grid gap-2.5" role="tablist" aria-label="Support conversations">
+                {visibleList.map((item) => {
+                  const isSelected = activeTicket?.id === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={isSelected}
+                      onClick={() => {
+                        setSelectedId(item.id);
+                        setReplyText("");
+                        setNotice("");
+                        setError("");
+                      }}
+                      className={cn(
+                        "grid w-full gap-2 rounded-[14px] border-[1.5px] bg-white p-4 text-left shadow-[0_4px_12px_rgba(22,24,27,0.03)] transition",
+                        isSelected
+                          ? "border-[#FF6026] shadow-[0_6px_16px_rgba(255,96,38,0.1)]"
+                          : "border-[#E7E3DA] hover:border-[#FF6026]/55"
+                      )}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span
+                          className={cn(
+                            "inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-semibold whitespace-nowrap",
+                            item.status === "resolved"
+                              ? "bg-[#DFF5E7] text-[#146B43]"
+                              : item.status === "awaiting_user"
+                                ? "bg-[#FFE5D8] text-[#C2410C]"
+                                : "bg-[#ECEAE4] text-[#4B505D]"
+                          )}
+                        >
+                          {formatSupportStatusLabel(item.status, "student")}
+                        </span>
+                        <span className="whitespace-nowrap text-[11px] text-[#6B7280]">
+                          {formatSupportTime(item.updatedAt)}
+                        </span>
+                      </div>
+                      <div className="line-clamp-2 text-[13.5px] font-semibold leading-snug text-[#0B0C0F]">
+                        {item.subject}
+                      </div>
+                      <div className="flex items-center justify-between gap-2 text-[11.5px] text-[#6B7280]">
+                        <span className="truncate font-semibold text-[#4B505D]">
+                          {SUPPORT_TOPIC_LABELS[item.topic] || "General help"}
+                        </span>
+                        <span className="whitespace-nowrap">
+                          {item.messages.length} {item.messages.length === 1 ? "msg" : "msgs"}
+                        </span>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
 
-              {/* Active Conversation Card (Images 2 & 3) */}
+              {/* Right Column: Active Conversation Card */}
               {activeTicket && (
                 <section className="rounded-2xl border border-[#ECE8E1] bg-white p-6 shadow-[0_8px_24px_rgba(22,24,27,0.04)]">
                   {/* Card Header */}

@@ -396,32 +396,52 @@ export function TutorHelpPanel({
             </div>
           </section>
         ) : (
-          <>
-            {visibleList.length > 1 && (
-              <div className={s.switcher} role="tablist" aria-label="Select conversation">
-                {visibleList.map((item) => {
-                  const isSelected = activeTicket?.id === item.id;
-                  return (
-                    <button
-                      key={item.id}
-                      type="button"
-                      role="tab"
-                      aria-selected={isSelected}
-                      className={s.switchChip}
-                      onClick={() => {
-                        setSelectedId(item.id);
-                        setReplyText("");
-                      }}
-                    >
-                      <span>{item.subject}</span>
-                      {item.status === "awaiting_user" && (
-                        <span className={s.switchDot} aria-label="Awaiting your reply" />
-                      )}
-                    </button>
-                  );
-                })}
-              </div>
-            )}
+          <div className={s.workspace}>
+            <div className={s.threadList} role="tablist" aria-label="Support conversations">
+              {visibleList.map((item) => {
+                const isSelected = activeTicket?.id === item.id;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={isSelected}
+                    data-selected={isSelected}
+                    className={s.ticketCard}
+                    onClick={() => {
+                      setSelectedId(item.id);
+                      setReplyText("");
+                      setNotice("");
+                      setError("");
+                    }}
+                  >
+                    <div className={s.cardTop}>
+                      <span
+                        className={
+                          item.status === "resolved"
+                            ? s.pillGreen
+                            : item.status === "awaiting_user"
+                              ? s.pillOrange
+                              : s.pillNeutral
+                        }
+                      >
+                        {formatSupportStatusLabel(item.status, "tutor")}
+                      </span>
+                      <span className={s.cardTime}>{formatSupportTime(item.updatedAt)}</span>
+                    </div>
+                    <div className={s.cardSubject}>{item.subject}</div>
+                    <div className={s.cardFoot}>
+                      <span className={s.cardTopic}>
+                        {SUPPORT_TOPIC_LABELS[item.topic] || "General help"}
+                      </span>
+                      <span>
+                        {item.messages.length} {item.messages.length === 1 ? "msg" : "msgs"}
+                      </span>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
 
             {activeTicket && (
               <section className={s.card}>
@@ -535,7 +555,7 @@ export function TutorHelpPanel({
                 )}
               </section>
             )}
-          </>
+          </div>
         )}
       </div>
     );
