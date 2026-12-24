@@ -19,7 +19,7 @@ const resources = {
   assignments: ["schools", "batch_course_assignments", "id batchId courseId status"],
   courses: ["schools", "courses", "id title summary trackId minGrade maxGrade price priceFormatted twoPartsPriceFormatted firstPartFormatted secondPartFormatted status"],
   tracks: ["schools", "tracks", "id name status"],
-  requests: ["admin", "admin_requests", "id tutorId kind status startDate endDate reason course createdAt reviewedAt reviewedBy decisionNote"],
+  requests: ["admin", "admin_requests", "id tutorId kind status startDate endDate reason course classId batchId courseId classTitle currentStartsAt requestedDay requestedTime requestedStartsAt requestedEndsAt createdAt reviewedAt reviewedBy decisionNote"],
   workflows: ["admin", "workflow_events", "id actorUserId action targetId occurredAt revision"],
   audit: ["schools", "audit_events", "id actorUserId action targetId occurredAt revision"],
   students: ["commerce", "students", "id fullName currentGrade schoolUid section"],

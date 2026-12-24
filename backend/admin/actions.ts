@@ -1,4 +1,6 @@
-import { lockClassSchedule } from "./batch-schedule";
+import { availableClassSlot, lockClassSchedule } from "./batch-schedule";
+import { indiaSlot } from "@shared/lib/admin-batches";
+import { indiaDay } from "@shared/lib/admin-learners";
 import {queue,decide} from "./builder";
 import { adminDashboardDb, writeWorkflow } from "@backend/database/admin-dashboard";
 import { generatedSchoolIds, visibleSchool } from "@backend/lib/school-identity";
@@ -16,6 +18,7 @@ import { invalidateOverview, listResource } from "./queries";
 const id = z.string().trim().regex(/^[\w-]{1,100}$/);
 const label = z.string().trim().min(1).max(140);
 const note = z.string().trim().min(1).max(1500);
+const time = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/);
 const grade = z.number().int().min(1).max(12);
 const price = z.number().int().positive().max(1000000).refine(value => enrollmentPricing(value).second > 0);
 const course = z.object({
@@ -27,6 +30,7 @@ const submission = z.union([
   z.object({ kind: z.literal("LEAVE"), startDate: z.string().date(), endDate: z.string().date(), reason: note })
     .strict().refine(data => data.startDate <= data.endDate),
   z.object({ kind: z.literal("COURSE"), course }).strict(),
+  z.object({ kind: z.literal("RESCHEDULE"), classId: id, requestedDay: z.string().date(), requestedTime: time, reason: note }).strict(),
 ]);
 
 function pricing(value: number) {
@@ -84,13 +88,56 @@ export function submitRequest(userId: string, body: unknown) {
   return change(userId, input.kind + "_REQUESTED", async (db, session) => {
     const owner = await tutorId(db, userId, session);
     const requestId = randomUUID();
+    if (input.kind === "RESCHEDULE") {
+      const classes = tutorDashboardDb(db).collection("class_sessions");
+      const row = await classes.findOne({ id: input.classId }, { session });
+      if (!row || row.tutorId !== owner || row.status !== "SCHEDULED") {
+        throw new DashboardError(404, "Only an assigned scheduled class can be rescheduled.");
+      }
+      const batch = await db.collection("batches").findOne({ id: row.batchId }, { session });
+      if (!batch || batch.status === "DRAFT") {
+        throw new DashboardError(409, "Class batch is unavailable.");
+      }
+      const startsAt = indiaSlot(input.requestedDay, input.requestedTime);
+      const endsAt = new Date(+startsAt + (+new Date(row.endsAt) - +new Date(row.startsAt)));
+      if (startsAt <= new Date() || indiaDay(endsAt) !== input.requestedDay) {
+        throw new DashboardError(409, "Choose a future slot that ends on the same day.");
+      }
+      if (await adminDashboardDb(db).collection("admin_requests").findOne(
+        { kind: "RESCHEDULE", classId: row.id, status: "PENDING" },
+        { session },
+      )) {
+        throw new DashboardError(409, "A reschedule request is already pending for this class.");
+      }
+      if (!(await availableClassSlot(db, batch, row, owner, { startsAt, endsAt }, session))) {
+        throw new DashboardError(409, "The tutor or batch already has a class at this time.");
+      }
+      await adminDashboardDb(db).collection("admin_requests").insertOne({
+        id: requestId,
+        kind: "RESCHEDULE",
+        tutorId: owner,
+        classId: row.id,
+        batchId: row.batchId,
+        courseId: row.courseId,
+        classTitle: row.title,
+        currentStartsAt: row.startsAt,
+        currentEndsAt: row.endsAt,
+        requestedDay: input.requestedDay,
+        requestedTime: input.requestedTime,
+        requestedStartsAt: startsAt,
+        requestedEndsAt: endsAt,
+        reason: input.reason,
+        status: "PENDING",
+        createdAt: new Date(),
+      }, { session });
+      return requestId;
+    }
     await adminDashboardDb(db).collection("admin_requests").insertOne({ ...input, id: requestId, tutorId: owner,
       status: "PENDING", createdAt: new Date() }, { session });
     return requestId;
   });
 }
 
-const time = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/);
 const batch = z.object({
   schoolId: id, tutorId: id, batchCode: id, gradeLevels: z.array(grade).min(1).max(12),
   dayOfWeek: z.enum(["Monday","Tuesday","Wednesday","Thursday","Friday","Saturday","Sunday"]),
@@ -163,6 +210,56 @@ export async function updateResource(name: string, actor: string, body: unknown)
         const tutor = await db.collection("tutors").findOne({ id: request.tutorId, status: "ACTIVE" }, { session });
         if (!tutor) throw new DashboardError(409, "Tutor unavailable.");
         if (request.kind === "COURSE" && !request.builderRevision) await createCourse(db, session, course.parse(request.course));
+        if (request.kind === "RESCHEDULE") {
+          await lockClassSchedule(db, session);
+          const classes = tutorDashboardDb(db).collection("class_sessions");
+          const row = await classes.findOne({ id: request.classId }, { session });
+          if (!row || row.status !== "SCHEDULED") {
+            throw new DashboardError(409, "Only a scheduled class can be rescheduled.");
+          }
+          const group = await db.collection("batches").findOne({ id: row.batchId }, { session });
+          if (!group || group.status === "DRAFT") {
+            throw new DashboardError(409, "Class batch is unavailable.");
+          }
+          const startsAt = indiaSlot(request.requestedDay, request.requestedTime);
+          const endsAt = new Date(+startsAt + (+new Date(row.endsAt) - +new Date(row.startsAt)));
+          if (startsAt <= new Date() || indiaDay(endsAt) !== request.requestedDay) {
+            throw new DashboardError(409, "The requested slot is in the past or crosses midnight.");
+          }
+          if (!(await availableClassSlot(db, group, row, row.tutorId, { startsAt, endsAt }, session))) {
+            throw new DashboardError(409, "The tutor or batch already has a class at this time.");
+          }
+          const now = new Date();
+          await classes.updateOne(
+            { id: row.id, revision: row.revision },
+            { $set: { startsAt, endsAt, updatedAt: now }, $inc: { revision: 1 } },
+            { session },
+          );
+          await db.collection("batches").updateOne(
+            { id: group.id },
+            { $inc: { scheduleRevision: 1 } },
+            { session },
+          );
+          await db.collection("batch_class_changes").insertOne(
+            {
+              id: randomUUID(),
+              classId: row.id,
+              actor,
+              at: now,
+              kind: "reschedule",
+              previous: { startsAt: row.startsAt, endsAt: row.endsAt, tutorId: row.tutorId },
+              revision: (row.revision ?? 0) + 1,
+              note: request.reason || input.decisionNote,
+              notificationStatus: "SKIPPED",
+            },
+            { session },
+          );
+          await writeWorkflow(
+            db,
+            { id: randomUUID(), action: "CLASS_RESCHEDULED", actorUserId: actor, targetId: row.id, occurredAt: now },
+            { session },
+          );
+        }
       }
       if(request.builderRevision)await decide(db,session,{id:request.id,tutorId:request.tutorId,builderRevision:request.builderRevision},input.status==="APPROVED",input.decisionNote,request.requireReviewChecks === true || input.requireBuilderChecks || Boolean(input.publishGrades),input.publishGrades);
       return input.id;

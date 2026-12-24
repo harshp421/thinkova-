@@ -436,24 +436,85 @@ function BatchDetails({
   );
 }
 
+type PendingReschedule = {
+  id: string;
+  tutorId: string;
+  classId?: string;
+  classTitle?: string;
+  currentStartsAt?: string;
+  requestedDay?: string;
+  requestedTime?: string;
+  requestedStartsAt?: string;
+  reason?: string;
+  status: string;
+};
+
 function Calendar({
   data,
   revision,
   onClass,
   batchId,
   hosting,
+  onRescheduleDecided,
 }: {
   data: Directory;
   revision: number;
   onClass: (value: DialogRequest) => void;
   batchId: string;
   hosting: boolean;
+  onRescheduleDecided: (message: string) => void;
 }) {
   const [day, setDay] = useState(indiaDay),
     [view, setView] = useState("Week"),
     [course, setCourse] = useState(""),
     [tutor, setTutor] = useState(""),
-    [selected, select] = useState("");
+    [selected, select] = useState(""),
+    [pendingRequests, setPendingRequests] = useState<PendingReschedule[]>([]),
+    [decidingId, setDecidingId] = useState(""),
+    [decisionError, setDecisionError] = useState("");
+  useEffect(() => {
+    const controller = new AbortController();
+    void fetch("/api/admin/requests?kind=RESCHEDULE&status=PENDING&limit=50", {
+      cache: "no-store",
+      signal: controller.signal,
+    })
+      .then(async (res) => {
+        if (!res.ok) return;
+        const body = await res.json();
+        if (!controller.signal.aborted && Array.isArray(body.items)) {
+          setPendingRequests(body.items);
+        }
+      })
+      .catch(() => {});
+    return () => controller.abort();
+  }, [revision]);
+  async function decideReschedule(reqItem: PendingReschedule, status: "APPROVED" | "REJECTED") {
+    setDecidingId(reqItem.id);
+    setDecisionError("");
+    try {
+      const res = await fetch("/api/admin/requests", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          id: reqItem.id,
+          status,
+          decisionNote: status === "APPROVED" ? "Approved reschedule request." : "Reschedule request declined.",
+        }),
+      });
+      const body = await res.json();
+      if (!res.ok) throw Error(body.error || "Could not update reschedule request.");
+      setPendingRequests((prev) => prev.filter((r) => r.id !== reqItem.id));
+      onRescheduleDecided(
+        status === "APPROVED"
+          ? `Rescheduled "${reqItem.classTitle || "class"}" to ${reqItem.requestedDay} ${reqItem.requestedTime} IST.`
+          : `Declined reschedule request for "${reqItem.classTitle || "class"}".`,
+      );
+    } catch (err) {
+      setDecisionError(err instanceof Error ? err.message : "Could not update reschedule request.");
+    } finally {
+      setDecidingId("");
+    }
+  }
   const monthDay = day.slice(0, 7) + "-01";
   const weekStart = (key: string) => addDays(key, -((new Date(key).getUTCDay() + 6) % 7));
   const from = weekStart(view === "Month" ? monthDay : day),
@@ -553,6 +614,69 @@ function Calendar({
             </div>
           </div>
           {error && <p role="alert">{error}</p>}
+          {decisionError && <p role="alert">{decisionError}</p>}
+          {pendingRequests.length > 0 && (
+            <section className={s.card} aria-label="Tutor reschedule requests">
+              <h2>Tutor reschedule requests ({pendingRequests.length})</h2>
+              <div style={{ display: "grid", gap: "12px", marginTop: "10px" }}>
+                {pendingRequests.map((reqItem) => {
+                  const tutorName = data.tutors.find((t) => t.id === reqItem.tutorId)?.name || reqItem.tutorId;
+                  return (
+                    <div
+                      key={reqItem.id}
+                      style={{
+                        display: "flex",
+                        flexWrap: "wrap",
+                        alignItems: "center",
+                        justifyContent: "space-between",
+                        gap: "12px",
+                        padding: "12px 14px",
+                        borderRadius: "12px",
+                        border: "1px solid #e4e1d9",
+                        background: "#faf9f5",
+                      }}
+                    >
+                      <div style={{ minWidth: "220px", flex: 1 }}>
+                        <strong>{reqItem.classTitle || reqItem.classId}</strong>
+                        <p className={s.sub} style={{ marginTop: "2px" }}>
+                          {tutorName}
+                          {reqItem.currentStartsAt
+                            ? ` · Current: ${dateLabel(reqItem.currentStartsAt)} ${timeLabel(reqItem.currentStartsAt)}`
+                            : ""}
+                          {reqItem.requestedDay && reqItem.requestedTime
+                            ? ` → Requested: ${dateLabel(reqItem.requestedDay)} ${clockLabel(reqItem.requestedTime)} IST`
+                            : ""}
+                        </p>
+                        {reqItem.reason && (
+                          <p className={s.sub} style={{ marginTop: "4px" }}>
+                            Reason: {reqItem.reason}
+                          </p>
+                        )}
+                      </div>
+                      <div className={s.actions}>
+                        <button
+                          type="button"
+                          className={s.primary}
+                          disabled={decidingId === reqItem.id}
+                          onClick={() => void decideReschedule(reqItem, "APPROVED")}
+                        >
+                          {decidingId === reqItem.id ? "Saving…" : "Approve"}
+                        </button>
+                        <button
+                          type="button"
+                          className={s.btn}
+                          disabled={decidingId === reqItem.id}
+                          onClick={() => void decideReschedule(reqItem, "REJECTED")}
+                        >
+                          Reject
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
+          )}
           <div className={css.layout}>
             <section className={s.card} aria-label={view + " calendar"}>
               {!value ? (
@@ -695,6 +819,7 @@ export function BatchWorkspace({ calendar = false }: { calendar?: boolean }) {
                 onClass={setDialog}
                 batchId={params.get("batch") || ""}
                 hosting={view === "host"}
+                onRescheduleDecided={(msg) => done(msg)}
               />
             ) : view === "create" ? (
               <>
