@@ -1,4 +1,5 @@
 "use client";
+import { browserUUID } from "@/lib/browser-uuid";
 
 import { openLocalRecording } from "@/lib/local-recording-file";
 import { useEffect, useRef, useState } from "react";
@@ -185,7 +186,7 @@ export function ClassRecording({ session, onClose }: { session: TutorClassSessio
           url, filename: `${safeTitle}-${new Date().toISOString().slice(0, 10)}.${format.split("/")[1]}`,
           bytes: file.size,
           event: {
-            mimeType: format, eventId: crypto.randomUUID(), sizeBytes: file.size,
+            mimeType: format, eventId: browserUUID(), sizeBytes: file.size,
             durationSeconds,
           },
         };

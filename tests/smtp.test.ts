@@ -64,7 +64,8 @@ describe("Email Automation & Microsoft Graph Service", () => {
 
     const mailer = new MicrosoftGraphMailer();
     const mockPost = vi.fn().mockResolvedValue({});
-    const mockApi = vi.fn().mockReturnValue({ post: mockPost });
+    const middlewareOptions = vi.fn().mockReturnValue({ post: mockPost });
+    const mockApi = vi.fn().mockReturnValue({ middlewareOptions });
 
     vi.spyOn(mailer, "getClient").mockReturnValue({
       api: mockApi,
@@ -79,7 +80,7 @@ describe("Email Automation & Microsoft Graph Service", () => {
     expect(result.success).toBe(true);
     expect(result.transport).toBe("MICROSOFT_GRAPH");
     expect(result.messageId).toContain("@thinkova.ai");
-    expect(mockApi).toHaveBeenCalledWith("/users/info@thinkova.ai/sendMail");
+    expect(mockApi).toHaveBeenCalledWith("/users/info%40thinkova.ai/sendMail");
     expect(mockPost).toHaveBeenCalled();
   });
 

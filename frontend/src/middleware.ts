@@ -38,8 +38,8 @@ export async function middleware(req: NextRequest) {
       return NextResponse.redirect(login);
     }
     if (tutor && role === "SUPER_ADMIN") {
-      // Keep the browser origin and clear tutor-only fragments such as #profile.
-      const adminUrl = new URL("/admin#", req.url);
+      // A named fragment survives Next.js normalization and replaces any tutor fragment.
+      const adminUrl = new URL("/admin#main", req.url);
       return NextResponse.redirect(adminUrl, { status: 307, headers: { "Cache-Control": "no-store" } });
     }
     if (tutor && role !== "TUTOR") {

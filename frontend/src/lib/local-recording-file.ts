@@ -1,11 +1,12 @@
 /// <reference lib="dom.asynciterable" />
+import { browserUUID } from "./browser-uuid";
 // OPFS keeps media on the tutor's device and lets the download use a disk-backed File.
 const MiB = 1024 * 1024;
 export async function openLocalRecording() {
   let dir: FileSystemDirectoryHandle | undefined;
   let handle: FileSystemFileHandle | undefined;
   let writer: FileSystemWritableFileStream | undefined;
-  const name = Date.now() + "-" + crypto.randomUUID();
+  const name = Date.now() + "-" + browserUUID();
   try {
     const root = await navigator.storage.getDirectory();
     dir = await root.getDirectoryHandle("thinkova-captures", { create: true });

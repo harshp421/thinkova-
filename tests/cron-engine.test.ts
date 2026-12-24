@@ -1,4 +1,5 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { mockNotificationProviders } from "./notification-providers";
 import { CronEngine } from "../backend/cron/engine";
 import { getNextCronDate, getNextRun } from "../backend/cron/trigger-utils";
 import { emailTemplates } from "../backend/templates/email-templates";
@@ -33,7 +34,9 @@ describe("Cron Trigger Utils", () => {
 });
 
 describe("Cron Engine & Pre-Aggregators", () => {
+  afterEach(() => { vi.restoreAllMocks(); });
   beforeEach(async () => {
+    mockNotificationProviders();
     await seedDynamicTestData();
   });
 

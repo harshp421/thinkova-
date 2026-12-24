@@ -3,6 +3,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useState, useRef } from "react";
 import { useRouter } from "next/navigation";
 import { loadSession } from "./load-session";
+import { notifySessionChange } from "./session-change";
 
 export interface StudentProfile {
   id: string;
@@ -159,7 +160,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       if (!res.ok) {
         return { success: false, redirectTo: "", error: data.error || "Login failed" };
       }
-      localStorage.setItem("thinkova_session_change", crypto.randomUUID());
+      notifySessionChange();
       setUser(data.user);
       setStudents(data.students || []);
       setActiveStudentState(data.students?.[0] || null);
@@ -188,7 +189,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }
       if (data.pendingApproval) return { success: true, redirectTo: "/tutor-pending" };
       if (!data.user || !data.redirectTo) return { success: false, redirectTo: "", error: "Could not confirm signup." };
-      localStorage.setItem("thinkova_session_change", crypto.randomUUID());
+      notifySessionChange();
       setUser(data.user);
       setStudents([]);
       setActiveStudentState(null);
@@ -213,7 +214,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       localStorage.removeItem(LOCAL_STORAGE_ACTIVE_STUDENT_KEY);
       localStorage.removeItem(LOCAL_STORAGE_STUDENTS_KEY);
     }
-    localStorage.setItem("thinkova_session_change", crypto.randomUUID());
+    notifySessionChange();
     router.push("/login");
   };
 

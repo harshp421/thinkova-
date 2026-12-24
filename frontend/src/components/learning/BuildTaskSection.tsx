@@ -1,4 +1,5 @@
 "use client";
+import { browserUUID } from "@/lib/browser-uuid";
 
 import React, { useState, useEffect, useRef } from "react";
 import { Check, CheckCircle2, ChevronRight, FileText, Loader2, Paperclip, UploadCloud } from "lucide-react";
@@ -126,7 +127,7 @@ export function BuildTaskSection({
             data,
             name: file.name,
             type: file.type,
-            id: crypto.randomUUID(),
+            id: browserUUID(),
             uploadedAt: new Date().toISOString(),
             size: Math.ceil(file.size / 1024) + " KB",
           };
