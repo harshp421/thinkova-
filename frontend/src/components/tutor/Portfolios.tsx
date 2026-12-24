@@ -120,7 +120,7 @@ export function PortfolioScreen({
   const [path = "", search] = hash.split("?");
   const params = new URLSearchParams(search);
   const id = params.get("id");
-  const reviewed = path === "#review-portfolio/reviewed" || params.has("reviewed");
+  const reviewed = path === "#review-project/reviewed" || params.has("reviewed");
   const screen = path.split("/")[1];
   function navigate(target?: Item, next: Screen = "details", attachment?: SubmittedFile, tab = reviewed) {
     const p = new URLSearchParams();
@@ -128,7 +128,7 @@ export function PortfolioScreen({
     if (attachment) p.set("file", attachment.id);
     if (target && tab) p.set("reviewed", "1");
     location.hash =
-      "review-portfolio" + (target ? "/" + next : tab ? "/reviewed" : "") + (p.size ? "?" + p : "");
+      "review-project" + (target ? "/" + next : tab ? "/reviewed" : "") + (p.size ? "?" + p : "");
   }
   function open(target?: Item) {
     navigate(target);
@@ -240,7 +240,7 @@ export function PortfolioScreen({
   const title = !w
     ? admin
       ? "Batch portfolios"
-      : "Review Portfolio"
+      : "Review Project"
     : page === "viewer"
       ? file?.name.replace(/\.[^.]+$/, "")
       : page === "history"
@@ -271,7 +271,7 @@ export function PortfolioScreen({
           <nav aria-label="Breadcrumb">
             {admin ? "Admin" : "Tutor Portal"} <span>/</span>
             <button disabled={busy} onClick={() => open()}>
-              {admin ? "Portfolios" : "Review Portfolio"}
+              {admin ? "Portfolios" : "Review Project"}
             </button>
             {w && (
               <>

@@ -30,7 +30,7 @@ const sections = [
   ["batches", "Batches", Users],
   ["doubts", "Doubt Clarification", MessageSquare],
   ["live-classes", "Calendar", Calendar],
-  ["reviews", "Review Portfolio", Clipboard],
+  ["reviews", "Review Project", Clipboard],
   ["recordings", "Class Recordings", PlayCircle],
   ["builder", "Course Builder", BookOpen],
   ["feedback", "Class Feedback", MessageSquare],
@@ -43,7 +43,7 @@ const subpanels = {
     ["schedule", "Lab schedule"],
   ],
   reviews: [
-    ["reviews", "Review Portfolio"],
+    ["reviews", "Review Project"],
     ["assessments", "Assessments"],
 
   ],
@@ -143,7 +143,7 @@ export function TutorWorkspace({
       } else if(/^#recordings(?:\/|$)/.test(location.hash)){
         select("recordings");
         setMenu(false);
-      } else if(/^#review-portfolio(?:[/?]|$)/.test(location.hash)) {
+      } else if(/^#review-project(?:[/?]|$)/.test(location.hash)) {
         select("reviews");
         setMenu(false);
         window.scrollTo(0,0);
@@ -163,13 +163,13 @@ export function TutorWorkspace({
     if (id === "batches") {
       setBatchPath("");
       location.hash = "batches";
-    } else if(id==="reviews")location.hash="review-portfolio";
+    } else if(id==="reviews")location.hash="review-project";
     else if(id==="builder")location.hash="course-builder";
     else if(id==="recordings")location.hash="recordings";
     else if(id==="live-classes")location.hash="calendar";
     else if(id==="profile"||id==="notifications"||id==="help"||id==="feedback") location.hash=id;
     else if(id==="doubts") location.hash="doubts";
-    else if (location.hash.startsWith("#course-builder")||location.hash.startsWith("#recordings")||location.hash.startsWith("#review-portfolio")||location.hash.startsWith("#calendar")||location.hash.startsWith("#batches")||location.hash.startsWith("#question-")||(location.hash==="#doubts"||location.hash.startsWith("#profile")||location.hash==="#notifications"||location.hash==="#help"||location.hash==="#feedback"))
+    else if (location.hash.startsWith("#course-builder")||location.hash.startsWith("#recordings")||location.hash.startsWith("#review-project")||location.hash.startsWith("#calendar")||location.hash.startsWith("#batches")||location.hash.startsWith("#question-")||(location.hash==="#doubts"||location.hash.startsWith("#profile")||location.hash==="#notifications"||location.hash==="#help"||location.hash==="#feedback"))
       history.replaceState(history.state, "", location.pathname + location.search);
 
     select(id);
@@ -212,7 +212,7 @@ export function TutorWorkspace({
       return { id:"doubt-"+q.id+"-"+date, kind:"doubts" as const, title:"Doubt from "+q.studentName,
         detail:incoming?.message ?? q.questionText, date, href:"#question-"+encodeURIComponent(q.id) };
     }),
-    ...reviews.filter(w=>w.submittedAt).map(w=>({id:"portfolio-"+w.id+"-"+w.submittedAt,kind:"portfolio" as const,title:"Portfolio submitted",detail:w.title,date:w.submittedAt!,href:"#review-portfolio/details?"+new URLSearchParams({id:w.id})})),
+    ...reviews.filter(w=>w.submittedAt).map(w=>({id:"portfolio-"+w.id+"-"+w.submittedAt,kind:"portfolio" as const,title:"Portfolio submitted",detail:w.title,date:w.submittedAt!,href:"#review-project/details?"+new URLSearchParams({id:w.id})})),
     ...classes.slice(0, 5).flatMap(c => c.scheduleUpdatedAt ? [{
       id: "class-" + c.id + "-" + c.scheduleUpdatedAt,
       kind: "classes" as const,
@@ -516,7 +516,7 @@ export function TutorWorkspace({
                 <span>Pending review</span>
                 <button
                   onClick={() => {
-                    location.hash="review-portfolio/details?"+new URLSearchParams({id:w.id});
+                    location.hash="review-project/details?"+new URLSearchParams({id:w.id});
                   }}
                 >
                   Review
