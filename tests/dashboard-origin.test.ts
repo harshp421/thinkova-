@@ -18,13 +18,29 @@ describe("dashboard through the frontend proxy", () => {
       expect(isDashboardOrigin(req(origin))).toBe(false);
   });
 
-  it("requires an exact configured frontend or destination origin in production", () => {
+  it("requires an exact configured frontend (or its HTTPS apex/www counterpart) or destination origin in production", () => {
     vi.stubEnv("DASHBOARD_ORIGIN", "https://www.thinkova.ai");
+    vi.stubEnv("NEXT_PUBLIC_SITE_URL", "");
+    vi.stubEnv("API_CORS_ALLOWED_ORIGINS", "");
     vi.stubEnv("NODE_ENV", "production");
     expect(isDashboardOrigin(req("https://www.thinkova.ai"))).toBe(true);
+    expect(isDashboardOrigin(req("https://thinkova.ai"))).toBe(true);
     const destination = req("https://www.thinkova.ai").nextUrl.origin;
     expect(isDashboardOrigin(req(destination))).toBe(true);
+    expect(isDashboardOrigin(req("http://thinkova.ai"))).toBe(false);
     expect(isDashboardOrigin(req("http://127.0.0.1:3107"))).toBe(false);
+    expect(isDashboardOrigin(req("https://evil.thinkova.ai"))).toBe(false);
     expect(isDashboardOrigin(req("https://thinkova.ai.evil.test"))).toBe(false);
+  });
+
+  it("falls back to NEXT_PUBLIC_SITE_URL apex/www HTTPS origins even when DASHBOARD_ORIGIN is loopback in production", () => {
+    vi.stubEnv("DASHBOARD_ORIGIN", "http://localhost:3107");
+    vi.stubEnv("NEXT_PUBLIC_SITE_URL", "https://www.thinkova.ai");
+    vi.stubEnv("API_CORS_ALLOWED_ORIGINS", "");
+    vi.stubEnv("NODE_ENV", "production");
+    expect(isDashboardOrigin(req("https://thinkova.ai"))).toBe(true);
+    expect(isDashboardOrigin(req("https://www.thinkova.ai"))).toBe(true);
+    expect(isDashboardOrigin(req("http://thinkova.ai"))).toBe(false);
+    expect(isDashboardOrigin(req("https://evil.thinkova.ai"))).toBe(false);
   });
 });
