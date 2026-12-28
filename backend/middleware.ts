@@ -4,7 +4,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { signedSessionClaims, verifySessionToken, SESSION_COOKIE_NAME } from "@backend/lib/auth-session";
 import { applyVideoCors, checkVideoApiCors } from "@backend/lib/video-api-cors";
 import {
-  checkRateLimit,
+  checkSharedRateLimit,
   createRateLimitExceededResponse,
 } from "@backend/lib/rate-limiter";
 
@@ -34,14 +34,24 @@ export async function proxy(req: NextRequest) {
   // 1. RATE LIMITING ON PUBLIC AUTH & PAYMENT ENDPOINTS
   // Prevents bot signup attacks, credential brute-forcing, and carding abuse.
   // =========================================================================
-  const rateLimitResult = checkRateLimit(pathname, req.headers);
+  let rateLimitResult;
+  try {
+    rateLimitResult = await checkSharedRateLimit(pathname, req.headers);
+  } catch {
+    return applyVideoCors(NextResponse.json({ error: "Request protection is temporarily unavailable." },
+      { status: 503, headers: { "Retry-After": "2" } }), cors.origin);
+  }
   if (rateLimitResult && !rateLimitResult.allowed) {
     const registration = req.method === "POST" && ["/api/school-pack", "/api/admin/schools", "/api/cashfree/order"].includes(pathname);
     return applyVideoCors(createRateLimitExceededResponse(rateLimitResult, registration), cors.origin);
   }
 
-  // These handlers verify the current session themselves and return only session information.
-  if (req.method === "GET" && (pathname === "/api/auth/page-access" || pathname === "/api/auth/me")) {
+  // These read handlers authenticate and authorize their own scopes.
+  const selfAuthorizedRead = pathname === "/api/auth/page-access" || pathname === "/api/auth/me" ||
+    pathname === "/api/learning/videos" || /^\/api\/learning\/videos\/(blob|stream)\/[^/]+$/.test(pathname);
+  const selfAuthorizedClasses = (pathname === "/api/learning/class-sessions" || pathname === "/api/learning/live-classes") &&
+    (req.method === "GET" || req.method === "POST");
+  if (selfAuthorizedClasses || ((req.method === "GET" || req.method === "HEAD") && selfAuthorizedRead)) {
     return applyVideoCors(NextResponse.next(), cors.origin);
   }
 

@@ -90,10 +90,10 @@ export function AdminAccess({ redirect }: { redirect: string | null }) {
     verify = step === "verify",
     request = step === "request";
   const photo = verify
-    ? "/images/admin-verify.png"
+    ? "/images/admin-verify.webp"
     : setup
-      ? "/images/admin-invite.png"
-      : "/images/admin-login.png";
+      ? "/images/admin-invite.webp"
+      : "/images/admin-login.webp";
   return (
     <main id="main" className={base.screen + " " + css.screen} data-step={step}>
       <aside className={base.brand}>

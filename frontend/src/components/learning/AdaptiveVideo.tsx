@@ -21,6 +21,8 @@ export function AdaptiveVideo({ src, adaptive, ref, ...props }: Props) {
     let lastPosition = 0;
     let playing = false;
     let renewedAt = Date.now();
+    let adaptiveLoadedAt = renewedAt;
+    let renewingAdaptive = false;
     function direct() {
       if (signal.aborted || fallback || !video) return;
       fallback = true;
@@ -33,7 +35,7 @@ export function AdaptiveVideo({ src, adaptive, ref, ...props }: Props) {
           "loadedmetadata",
           () => {
             video.currentTime = position;
-            if (resume) void video.play().catch(() => {});
+            if (resume) void video.play().catch(() => { });
           },
           { once: true, signal },
         );
@@ -86,6 +88,7 @@ export function AdaptiveVideo({ src, adaptive, ref, ...props }: Props) {
       }
       if (signal.aborted) return;
       url.searchParams.set("stream", "master");
+      adaptiveLoadedAt = Date.now();
       if (!window.MediaSource && video.canPlayType("application/vnd.apple.mpegurl")) {
         video.src = url.href;
         return;
@@ -101,7 +104,19 @@ export function AdaptiveVideo({ src, adaptive, ref, ...props }: Props) {
         backBufferLength: 30,
       });
       player.on(Hls.Events.ERROR, (_, data) => {
-        if (data.fatal) direct();
+        if (!data.fatal || signal.aborted) return;
+        if (!renewingAdaptive && Date.now() - adaptiveLoadedAt >= 4 * 60_000) {
+          renewingAdaptive = true;
+          const position = lastPosition;
+          const resume = playing;
+          player?.destroy();
+          player = undefined;
+          video.addEventListener("loadedmetadata", () => {
+            video.currentTime = position;
+            if (resume) void video.play().catch(() => { });
+          }, { once: true, signal });
+          void start().catch(direct).finally(() => { renewingAdaptive = false; });
+        } else direct();
       });
       player.loadSource(url.href);
       player.attachMedia(video);

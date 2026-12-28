@@ -3,7 +3,7 @@ import type { NextRequest } from "next/server";
 import { dashboardRequest, database } from "@backend/admin/access";
 import { tutorDashboardDb } from "@backend/database/tutor-dashboard";
 import { generatedSchoolIds } from "@backend/lib/school-identity";
-import { paymentDirectory } from "@backend/admin/payments";
+import { paymentHomeTotals, readPaymentHomeTotals } from "@backend/admin/payments";
 import { closeEndedClasses } from "@backend/lib/class-completion";
 import { adminSupportOverview } from "@backend/lib/support";
 
@@ -152,7 +152,7 @@ export function GET(req: NextRequest) {
           support,
         ] = await Promise.all([
           commerce.collection("users").findOne({ id: actor }, { projection: fields("fullName username") }),
-          paymentDirectory(actor, true),
+          process.env.NODE_ENV === "production" ? readPaymentHomeTotals(commerce) : paymentHomeTotals(),
           enrollments
             .aggregate([
               { $match: { status: "ENROLLED", ...activeSeat() } },
@@ -223,14 +223,15 @@ export function GET(req: NextRequest) {
         const batch = (id: string) => batches.find((b) => b.id === id);
         return {
           name: user?.fullName || user?.username || "Admin",
-          revenue: paymentTotals.collected,
+          revenue: paymentTotals?.collected ?? null,
+          paymentSummaryAsOf: paymentTotals && "asOf" in paymentTotals ? paymentTotals.asOf : null,
           active: active?.count ?? 0,
           recent,
           todayCount,
           live,
           upcoming,
           completed,
-          alerts: { ordersDue: paymentTotals.failed, refundsDue: paymentTotals.awaiting, batchesDue, lowFeedback, recordings },
+          alerts: { ordersDue: paymentTotals?.failed ?? 0, refundsDue: paymentTotals?.awaiting ?? 0, batchesDue, lowFeedback, recordings },
           support,
           enrollments: rows.map((r) => ({
             ...r,

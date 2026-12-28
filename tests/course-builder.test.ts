@@ -272,7 +272,7 @@ it.skipIf(!uri)(
       expect((await order("INSTALLMENTS", 2500)).status).toBe(422);
       const oldPassword = "Original-password-123!";
       const newPassword = "Updated-password-456!";
-      const oldHash = hashPassword(oldPassword);
+      const oldHash = await hashPassword(oldPassword);
       await driver.withDatabase((db) =>
         db.collection("users").updateOne({ id: "teach" }, { $set: { passwordHash: oldHash } }),
       );
@@ -307,8 +307,8 @@ it.skipIf(!uri)(
       expect((await settings(request(t))).status).toBe(401);
       const stored = await driver.withDatabase((db) => db.collection("users").findOne({ id: "teach" }));
       expect(stored?.passwordHash).not.toBe(oldHash);
-      expect(verifyPassword(newPassword, stored?.passwordHash)).toBe(true);
-      expect(verifyPassword(oldPassword, stored?.passwordHash)).toBe(false);
+      expect(await verifyPassword(newPassword, stored?.passwordHash)).toBe(true);
+      expect(await verifyPassword(oldPassword, stored?.passwordHash)).toBe(false);
     } finally {
       vi.restoreAllMocks();
       await driver.disconnect();

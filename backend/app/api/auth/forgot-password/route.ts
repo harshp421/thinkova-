@@ -3,7 +3,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { dbManager } from "@backend/database/client";
 import { notificationDispatcher } from "@backend/notifications/dispatcher";
 import { generatePasswordResetToken } from "@backend/auth/crypto";
-import { isTestAdmin, isTestTutor } from "@backend/lib/test-admin";
+import { isProdTestAdmin, isProdTestStudent, isProdTestTutor, isTestAdmin, isTestTutor } from "@backend/lib/test-admin";
 
 export async function POST(req: NextRequest) {
   try {
@@ -17,7 +17,7 @@ export async function POST(req: NextRequest) {
     const user = await dbManager.commerce.getUserByEmail(email);
 
     // If user exists, generate reset token and dispatch notifications
-    if (user && !isTestAdmin(user) && !isTestTutor(user) && (body.portal !== "tutor" || user.role === "TUTOR")) {
+    if (user && !isTestAdmin(user) && !isProdTestAdmin(user) && !isProdTestTutor(user) && !isProdTestStudent(user) && !isTestTutor(user) && (body.portal !== "tutor" || user.role === "TUTOR")) {
       const { token, expiresAt } = generatePasswordResetToken(1); // 1 hour validity
       user.resetPasswordToken = token;
       user.resetPasswordExpires = expiresAt;

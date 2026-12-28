@@ -354,6 +354,9 @@ it("selects one job only after authorization, without dispatching live messages"
     expect((await triggerJob(new Request(url, { method: "POST" }))).status).toBe(401);
     expect((await post({ jobId: "unknown" })).status).toBe(404);
     expect((await post({ jobId: id, runAll: true })).status).toBe(400);
+    expect((await post({ runAll: true })).status).toBe(422);
+    expect((await cronStatus(new Request(url + "?run=true", { headers }))).status).toBe(422);
+    expect(run).not.toHaveBeenCalled();
     expect(globalCronEngine.getAllJobs()).toHaveLength(0);
     expect((await post({ jobId: id })).status).toBe(200);
     expect((await cronStatus(new Request(url + "?run=true&jobId=" + id, { headers }))).status).toBe(200);
@@ -496,7 +499,7 @@ it.skipIf(!uri)("restricts tutor provisioning to verified one-time management in
     expect(wa).not.toHaveBeenCalled();
     await schools.update("tutors",profile!.id,{status:"INACTIVE",backgroundVerified:false});
     expect((await enter("tutor")).status).toBe(403);
-    await commerce.update("users", "registrar", { passwordHash: hashPassword(payload.password) });
+    await commerce.update("users", "registrar", { passwordHash: await hashPassword(payload.password) });
     const adminLogin = await signIn(request("", "POST", { identifier: "registrar@example.test", password: payload.password }));
     expect(adminLogin.status).toBe(403);
     expect(adminLogin.headers.get("set-cookie")).toBeNull();

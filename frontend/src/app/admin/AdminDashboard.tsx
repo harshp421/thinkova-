@@ -31,7 +31,8 @@ import type { AdminSupportOverview } from "@shared/lib/support";
 
 type Home = {
   name: string;
-  revenue: number;
+  revenue: number | null;
+  paymentSummaryAsOf?: string | null;
   active: number;
   recent: number;
   todayCount: number;
@@ -292,8 +293,8 @@ export function AdminDashboard({ learners = false, module, activePath }: { learn
   const metrics = [
     [
       Award,
-      money(home.revenue),
-      "Revenue this month",
+      home.revenue === null ? "Awaiting summary" : money(home.revenue),
+      home.paymentSummaryAsOf ? `Revenue this month · Updated ${clock(home.paymentSummaryAsOf)}` : "Revenue this month",
     ],
     [Users, home.active, "Active learners"],
     [BookOpen, home.recent, "New enrolments · 30 days"],

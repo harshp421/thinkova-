@@ -2,35 +2,35 @@ import { describe, it, expect } from "vitest";
 import { hashPassword, verifyPassword, generatePasswordResetToken } from "../backend/auth/crypto";
 import { PreSchemaValidator } from "../backend/database/schema/validator";
 
-describe("Authentication & Crypto Engine", () => {
-  it("generates different salt hashes for identical passwords", () => {
+describe("Authentication & Crypto Engine", async () => {
+  it("generates different salt hashes for identical passwords", async () => {
     const pwd = "SecurePassword123!";
-    const hash1 = hashPassword(pwd);
-    const hash2 = hashPassword(pwd);
+    const hash1 = await hashPassword(pwd);
+    const hash2 = await hashPassword(pwd);
 
     expect(hash1).not.toBe(hash2);
     expect(hash1).toContain(":");
     expect(hash2).toContain(":");
   });
 
-  it("verifies matching passwords correctly", () => {
+  it("verifies matching passwords correctly", async () => {
     const pwd = "MyStrongPassword@2026";
-    const hash = hashPassword(pwd);
+    const hash = await hashPassword(pwd);
 
-    expect(verifyPassword(pwd, hash)).toBe(true);
+    expect(await verifyPassword(pwd, hash)).toBe(true);
   });
 
-  it("rejects mismatched passwords and invalid hashes", () => {
+  it("rejects mismatched passwords and invalid hashes", async () => {
     const pwd = "MyStrongPassword@2026";
-    const hash = hashPassword(pwd);
+    const hash = await hashPassword(pwd);
 
-    expect(verifyPassword("WrongPassword", hash)).toBe(false);
-    expect(verifyPassword("", hash)).toBe(false);
-    expect(verifyPassword(pwd, "invalid-hash")).toBe(false);
-    expect(verifyPassword(pwd, "")).toBe(false);
+    expect(await verifyPassword("WrongPassword", hash)).toBe(false);
+    expect(await verifyPassword("", hash)).toBe(false);
+    expect(await verifyPassword(pwd, "invalid-hash")).toBe(false);
+    expect(await verifyPassword(pwd, "")).toBe(false);
   });
 
-  it("generates a valid password reset token with 1 hour expiration", () => {
+  it("generates a valid password reset token with 1 hour expiration", async () => {
     const { token, expiresAt } = generatePasswordResetToken(1);
 
     expect(token).toBeDefined();
@@ -39,7 +39,7 @@ describe("Authentication & Crypto Engine", () => {
     expect(expiresAt.getTime()).toBeLessThanOrEqual(Date.now() + 65 * 60 * 1000);
   });
 
-  it("normalizes user entities while preserving passwordHash and reset tokens", () => {
+  it("normalizes user entities while preserving passwordHash and reset tokens", async () => {
     const rawUser = {
       id: "usr_test_123",
       email: "test.parent@thinkova.ai",

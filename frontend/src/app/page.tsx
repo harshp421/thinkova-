@@ -1,8 +1,7 @@
 import { EnrollmentSelection } from "@/lib/enrollment-selection";
 import { Header } from "@/components/layout/Header";
 import { Footer } from "@/components/layout/Footer";
-import { MobileView } from "@/components/mobile/MobileView";
-import { TabletView } from "@/components/tablet/TabletView";
+import { ResponsiveHome } from "@/components/layout/ResponsiveHome";
 
 // Modular Section Components (Figma 1440px Web · Desktop 727:81)
 import { HeroSection } from "@/components/sections/HeroSection";
@@ -24,20 +23,7 @@ import { FinalCTASection } from "@/components/sections/FinalCTASection";
 export default function HomePage() {
   return (
     <EnrollmentSelection>
-      {/* MOBILE — shown below md (< 768px) (100% untouched) */}
-      <div className="block md:hidden">
-        <Header />
-        <MobileView />
-      </div>
-
-      {/* TABLET — shown between 768px and 1023px (Dedicated Figma 768px Design) */}
-      <div className="hidden md:block lg:hidden">
-        <TabletView />
-      </div>
-
-      {/* DESKTOP — shown at lg and above (1024px+) (Modular sections matching Figma 1440px Web · Desktop 727:81) */}
-      <div className="hidden lg:block w-full bg-[#0B0C0F] text-white selection:bg-[#FF6B2C] selection:text-white">
-        <Header />
+      <ResponsiveHome header={<Header />}>
         <main id="main">
           <HeroSection />
           <FactsSection />
@@ -56,7 +42,7 @@ export default function HomePage() {
           <FinalCTASection />
         </main>
         <Footer />
-      </div>
+      </ResponsiveHome>
     </EnrollmentSelection>
   );
 }

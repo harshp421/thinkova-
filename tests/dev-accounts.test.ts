@@ -34,8 +34,8 @@ it.skipIf(!uri)("automatically provisions both staff logins on development start
     const tutor = await users.findOne({ email: "gunvanth-tutor@gmail.com" });
     expect(admin?.role).toBe("SUPER_ADMIN");
     expect(tutor?.role).toBe("TUTOR");
-    expect(verifyPassword("gunvanth", admin?.passwordHash)).toBe(true);
-    expect(verifyPassword("ThinkovaTutor@2026", tutor?.passwordHash)).toBe(true);
+    expect(await verifyPassword("gunvanth", admin?.passwordHash)).toBe(true);
+    expect(await verifyPassword("ThinkovaTutor@2026", tutor?.passwordHash)).toBe(true);
     const profile = await tutors.findOne({ userId: tutor!.id });
     expect(profile).toMatchObject({ status: "ACTIVE", backgroundVerified: true });
 

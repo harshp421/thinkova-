@@ -125,11 +125,7 @@ function cleanupExpiredEntries(now: number) {
  * Evaluates whether an incoming request exceeds the configured rate limit rule.
  * Returns null if the route is not rate-limited.
  */
-export function checkRateLimit(
-  pathname: string,
-  headers: Headers,
-  customRule?: RateLimitRule
-): RateLimitResult | null {
+function ruleFor(pathname: string, customRule?: RateLimitRule) {
   // Match rule by exact route or prefix
   let rule = customRule;
   if (!rule) {
@@ -141,10 +137,12 @@ export function checkRateLimit(
     }
   }
 
-  if (!rule) {
-    return null; // Route is not rate-limited
-  }
+  return rule;
+}
 
+export function checkRateLimit(pathname: string, headers: Headers, customRule?: RateLimitRule): RateLimitResult | null {
+  const rule = ruleFor(pathname, customRule);
+  if (!rule) return null;
   const now = Date.now();
   cleanupExpiredEntries(now);
 
@@ -183,6 +181,57 @@ export function checkRateLimit(
     resetTimeMs,
     retryAfterSeconds: 0,
     clientIp,
+  };
+}
+
+// One Redis execution prunes and checks the sliding window before adding the request.
+const redisWindow = `
+local clock = redis.call("TIME")
+local now = tonumber(clock[1]) * 1000 + math.floor(tonumber(clock[2]) / 1000)
+local window = tonumber(ARGV[1])
+local limit = tonumber(ARGV[2])
+redis.call("ZREMRANGEBYSCORE", KEYS[1], "-inf", now - window)
+local count = redis.call("ZCARD", KEYS[1])
+local allowed = 0
+if count < limit then
+  redis.call("ZADD", KEYS[1], now, ARGV[3])
+  redis.call("PEXPIRE", KEYS[1], window)
+  count = count + 1
+  allowed = 1
+end
+local oldest = redis.call("ZRANGE", KEYS[1], 0, 0, "WITHSCORES")
+return {allowed, limit - count, tonumber(oldest[2]) + window, now}
+`;
+
+export async function checkSharedRateLimit(pathname: string, headers: Headers): Promise<RateLimitResult | null> {
+  const rule = ruleFor(pathname);
+  if (!rule) return null;
+  const url = process.env.UPSTASH_REDIS_REST_URL?.trim();
+  const token = process.env.UPSTASH_REDIS_REST_TOKEN?.trim();
+  if (!url && !token && process.env.THINKOVA_MULTI_REPLICA !== "true") {
+    return checkRateLimit(pathname, headers, rule);
+  }
+  if (!url?.startsWith("https://") || !token) throw Error("Shared rate limiter unavailable.");
+  const clientIp = getClientIp(headers);
+  const namespace = process.env.RATE_LIMIT_NAMESPACE || "thinkova";
+  const response = await fetch(url, {
+    method: "POST",
+    headers: { authorization: "Bearer " + token, "content-type": "application/json" },
+    body: JSON.stringify(["EVAL", redisWindow, 1, namespace + ":rate:" + pathname + ":" + clientIp,
+      rule.windowSeconds * 1000, rule.maxRequests, crypto.randomUUID()]),
+    cache: "no-store",
+    redirect: "error",
+    signal: AbortSignal.timeout(2000),
+  });
+  if (!response.ok) throw Error("Shared rate limiter unavailable.");
+  const { result } = await response.json();
+  if (!Array.isArray(result) || result.length !== 4 || !result.every(Number.isFinite)) {
+    throw Error("Invalid shared rate limit response.");
+  }
+  const [decision, remaining, resetTimeMs, now] = result as [number, number, number, number];
+  return {
+    allowed: decision === 1, limit: rule.maxRequests, remaining, resetTimeMs, clientIp,
+    retryAfterSeconds: decision === 1 ? 0 : Math.max(1, Math.ceil((resetTimeMs - now) / 1000)),
   };
 }
 

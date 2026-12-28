@@ -56,6 +56,43 @@ const stamp = (value: unknown) => {
   return Number.isFinite(n) ? n : 0;
 };
 
+type HomePaymentTotals = Pick<PaymentDirectory, "collected" | "failed" | "awaiting">;
+type PaymentSnapshot = HomePaymentTotals & { id: string; asOf: Date };
+const paymentSnapshotId = "admin-home-payment-totals";
+
+export function readPaymentHomeTotals(db: Db) {
+  return db.collection<PaymentSnapshot & { _id: string }>("dashboard_payment_totals").findOne({ _id: paymentSnapshotId });
+}
+
+export async function refreshPaymentHomeTotals() {
+  const asOf = new Date();
+  const { collected, failed, awaiting } = await paymentDirectory("", true);
+  const snapshot = { id: paymentSnapshotId, collected, failed, awaiting, asOf };
+  await database("commerce").withDatabase(db => db.collection<PaymentSnapshot & { _id: string }>("dashboard_payment_totals").updateOne(
+    { _id: paymentSnapshotId },
+    [{ $replaceWith: { $cond: [{ $gte: ["$asOf", asOf] }, "$$ROOT", { $mergeObjects: ["$$ROOT", snapshot] }] } }],
+    { upsert: true },
+  ));
+}
+
+const homeTotalsTtlMs = 60_000;
+let homeTotals: { result: Promise<HomePaymentTotals>; expiresAt: number } | undefined;
+
+export function paymentHomeTotals() {
+  if (homeTotals && homeTotals.expiresAt > Date.now()) return homeTotals.result;
+  const entry = {
+    expiresAt: Infinity,
+    result: paymentDirectory("", true).then(({ collected, failed, awaiting }) => ({ collected, failed, awaiting })),
+  };
+  homeTotals = entry;
+  void entry.result.then(() => {
+    entry.expiresAt = Date.now() + homeTotalsTtlMs;
+  }, () => {
+    if (homeTotals === entry) homeTotals = undefined;
+  });
+  return entry.result;
+}
+
 export async function paymentDirectory(actor: string, summaryOnly = false): Promise<PaymentDirectory> {
   return database("commerce").withDatabase((db) =>
     database("schools").withDatabase(async (schools) => {
@@ -315,7 +352,8 @@ export async function paymentDirectory(actor: string, summaryOnly = false): Prom
         });
       }
       for (const r of requests) addRefund(r, refundBy.get(r.refundId));
-      for (const r of refunds.filter((r) => !requests.some((q) => q.refundId === r.id))) addRefund(r);
+      const linkedRefunds = new Set(requests.map(request => request.refundId));
+      for (const r of refunds) if (!linkedRefunds.has(r.id)) addRefund(r);
       const month = indiaDay().slice(0, 7);
       const pending = rows.filter(pendingPayment);
       const now = Date.now();
@@ -331,8 +369,8 @@ export async function paymentDirectory(actor: string, summaryOnly = false): Prom
           ordersBy.get(paymentBy.get(r.paymentId)?.orderId)?.enrollmentId === r.enrollmentId,
       );
       return {
-        rows: rows.sort((a, b) => stamp(b.date) - stamp(a.date) || a.key.localeCompare(b.key)),
-        refunds: refundRows,
+        rows: summaryOnly ? [] : rows.sort((a, b) => stamp(b.date) - stamp(a.date) || a.key.localeCompare(b.key)),
+        refunds: summaryOnly ? [] : refundRows,
         collected: paid
           .filter((r) => r.date && stamp(r.date) > 0 && stamp(r.date) <= now && indiaDay(new Date(r.date)).startsWith(month))
           .reduce((sum, r) => sum + r.amount, 0),

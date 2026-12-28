@@ -17,7 +17,7 @@ const nextConfig: NextConfig = {
   images: {
     remotePatterns: [{ protocol: "https", hostname: "images.unsplash.com", port: "", pathname: "/photo-*" }],
     formats: ["image/webp"],
-    minimumCacheTTL: 60,
+    minimumCacheTTL: 3600,
     deviceSizes: [390, 640, 828, 1080, 1200, 1920],
     imageSizes: [200, 240, 480],
     qualities: [75, 85, 90, 95, 100],
@@ -33,6 +33,11 @@ const nextConfig: NextConfig = {
   },
   async redirects() {
     return [
+      ...[
+        "admin-login", "admin-invite", "admin-verify", "tutor/6623b3514e90dc15", "tutor/6492dc08da3f6834",
+        "hero-student-hd", "hero-lab-student", "solution-understand-color", "solution-build-color", "solution-safely-color",
+        ...Array.from({ length: 8 }, (_, index) => "curriculum/level-" + (index + 1) + "-color"),
+      ].map(name => ({ source: "/images/" + name + ".png", destination: "/images/" + name + ".webp", permanent: true })),
       {
         source: "/auth/login",
         destination: "/login",

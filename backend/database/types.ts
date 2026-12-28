@@ -229,6 +229,8 @@ export interface UserEntity {
   passwordHash?: string;
   resetPasswordToken?: string;
   resetPasswordExpires?: Date;
+  adminDisabled?: boolean;
+  bypassAdminTwoFactor?: boolean;
 }
 
 export interface StudentEntity {

@@ -1,5 +1,5 @@
 import { AsyncLocalStorage } from "node:async_hooks";
-import { MongoClient, Db, type ClientSession } from "mongodb";
+import { MongoClient, Db, type ClientSession, type Document } from "mongodb";
 import type {
   IDatabaseDriver,
   SupportedDialect,
@@ -153,11 +153,12 @@ export class MongoDatabaseDriver implements IDatabaseDriver {
 
   public async get<T>(collection: string, id: string): Promise<T | null> {
     const db = await this.getDb();
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const doc = await db.collection(collection).findOne({ $or: [{ id }, { _id: id as any }] } as any, { session: this.transactionSession.getStore() });
+    const rows = db.collection<Document & { _id: string; id?: string }>(collection);
+    const options = { session: this.transactionSession.getStore() };
+    const primary = await rows.findOne({ _id: id }, options);
+    const doc = primary && (!primary.id || primary.id === id) ? primary : await rows.findOne({ id }, options);
     if (!doc) return null;
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const { _id, ...rest } = doc as any;
+    const { _id, ...rest } = doc;
     return { id: rest.id || String(_id), ...rest } as T;
   }
 

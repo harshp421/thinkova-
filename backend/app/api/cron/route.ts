@@ -54,7 +54,7 @@ function verifyCronAuthorization(request: Request): NextResponse | null {
 
 /**
  * GET /api/cron
- * - When called with ?run=true or by Vercel Cron: runs all jobs and returns execution logs.
+ * - With ?run=true&jobId=...: runs one authorized job.
  * - When called without parameters: returns engine health, registered jobs, and recent outbox.
  */
 export async function GET(request: Request) {
@@ -67,15 +67,7 @@ export async function GET(request: Request) {
       return authError;
     }
 
-    if (searchParams.has("jobId")) return runSelected(searchParams.get("jobId"));
-    const scheduler = await allJobsScheduler();
-    const results = await scheduler.runAllJobs();
-    return NextResponse.json({
-      status: "success",
-      executedAt: new Date().toISOString(),
-      executedJobsCount: results.length,
-      results,
-    });
+    return runSelected(searchParams.get("jobId"));
   }
 
   const scheduler = await allJobsScheduler();
@@ -148,7 +140,7 @@ export async function GET(request: Request) {
 /**
  * POST /api/cron
  * Allows manual or webhook-triggered execution of a specific cron job.
- * Body: { "jobId": "job.abandoned_cart_recovery" } or { "runAll": true }
+ * Body: { "jobId": "job.abandoned_cart_recovery" }
  */
 export async function POST(request: Request) {
   const authError = verifyCronAuthorization(request);
@@ -168,9 +160,7 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: "Select either jobId or runAll." }, { status: 400 });
   }
   if (body.runAll === true) {
-    const scheduler = await allJobsScheduler();
-    const results = await scheduler.runAllJobs();
-    return NextResponse.json({ status: "success", executedJobsCount: results.length, results });
+    return NextResponse.json({ error: "Schedule each job separately using jobId." }, { status: 422 });
   }
 
   return runSelected(body.jobId);
@@ -178,7 +168,7 @@ export async function POST(request: Request) {
 
 async function runSelected(jobId: unknown) {
   if (typeof jobId !== "string" || !jobId) {
-    return NextResponse.json({ error: "Missing required 'jobId' or 'runAll' in request body" }, { status: 422 });
+    return NextResponse.json({ error: "Select one 'jobId'." }, { status: 422 });
   }
 
   const scheduler = await schedulerForJob(jobId);

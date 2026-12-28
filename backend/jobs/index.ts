@@ -1,3 +1,4 @@
+import { adminPaymentSummary } from "./admin-payment-summary";
 import {learnerResume} from './learner-resume';
 import { classCompletion } from "./class-completion";
 import {paymentReconciliation} from "./payment-reconciliation";
@@ -14,6 +15,7 @@ import { classReminderJob, classReminderRetryJob } from "./class-reminder-job";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 export const allJobs: JobDefinition<any>[] = [
+  adminPaymentSummary,
   learnerResume,
   classCompletion,
   paymentReconciliation,

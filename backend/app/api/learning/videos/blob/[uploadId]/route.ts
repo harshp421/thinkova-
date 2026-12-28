@@ -65,10 +65,10 @@ async function handlePlayback(req: NextRequest, { params }: { params: Promise<{ 
   }
   if (session.role === "PARENT") {
     const requestedStudentId = req.nextUrl.searchParams.get("studentId")?.trim();
-    const students = await dbManager.commerce.getStudentsByParentId(session.userId);
-    const scopedStudents = requestedStudentId
-      ? students.filter((student) => student.id === requestedStudentId)
-      : students;
+    const students = requestedStudentId
+      ? [await dbManager.commerce.getStudentById(requestedStudentId)]
+      : await dbManager.commerce.getStudentsByParentId(session.userId);
+    const scopedStudents = students.flatMap(student => student?.parentUserId === session.userId ? [student] : []);
 
     if (scopedStudents.length > 0) {
       const publication = await findPublication(uploadId);
@@ -140,7 +140,12 @@ async function handlePlayback(req: NextRequest, { params }: { params: Promise<{ 
         ].join("\n"),
       );
     const track = tracks.find((t) => String(t.height) === query.get("height"));
-    if (stream === "playlist" && track) return playlist(mediaPlaylist(track, link("media", track.height)));
+    if (stream === "playlist" && track) {
+      const mediaUrl = process.env.VIDEO_DIRECT_HLS_MEDIA === "true"
+        ? buildProtectedPlaybackUrl(config, trackBlob(upload.blobName, track.height), "video/mp2t", new Date(), 300).url
+        : link("media", track.height);
+      return playlist(mediaPlaylist(track, mediaUrl));
+    }
     if (stream !== null && (stream !== "media" || !track))
       return noStoreJson({ error: "Video unavailable" }, 404);
     // Every byte-range request rechecks the session. No SAS is persisted in a playlist.

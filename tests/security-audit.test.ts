@@ -318,7 +318,7 @@ describe("[SEC-03] Passwordless Account Takeover Prevention", () => {
       email: "secureparent@example.com",
       username: "secureparent",
       phone: "9876543210",
-      passwordHash: hashPassword("MyCorrectPassword123"),
+      passwordHash: await hashPassword("MyCorrectPassword123"),
       role: "PARENT",
       isPhoneVerified: true,
       isEmailVerified: true,

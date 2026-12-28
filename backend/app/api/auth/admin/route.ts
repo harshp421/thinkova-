@@ -113,7 +113,7 @@ export async function POST(req: NextRequest) {
           invite,
           email: body.email,
           fullName: body.fullName,
-          passwordHash: hashPassword(body.password),
+          passwordHash: await hashPassword(body.password),
         },
         req,
       );

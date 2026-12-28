@@ -83,6 +83,10 @@ export async function POST(req: NextRequest) {
     }
     const { courseId, weekNumber, batchId, fileName, contentType, sizeBytes } = parsed.data;
     const chunked = parsed.data.transfer === "chunks";
+    if (process.env.THINKOVA_MULTI_REPLICA === "true" && !process.env.VIDEO_REVIEW_DIR?.trim() &&
+      (chunked || session.role === "TUTOR")) {
+      return NextResponse.json({ error: "Recording staging is unavailable." }, { status: 503 });
+    }
     if (chunked && !parsed.data.sourceIdentity) {
       return NextResponse.json({ error: "Source identity is required for resumable uploads." }, { status: 400 });
     }

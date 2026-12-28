@@ -28,6 +28,8 @@ export function UpcomingLiveClasses({ studentId }: { studentId: string }) {
     let refreshQueued = false;
     let hasLiveClass = false;
     let lastFull = 0;
+    let nextClassStartsAt = Infinity;
+    let classStatuses = "";
     const load = (forceFull = false) => {
       const hasOpenMeeting = openTabsRef.current.size > 0;
       if (controller.signal.aborted || (!hasOpenMeeting && document.hidden) || !navigator.onLine) return;
@@ -36,38 +38,46 @@ export function UpcomingLiveClasses({ studentId }: { studentId: string }) {
         return;
       }
       pending = true;
-      const recordingsOnly = !forceFull && !hasOpenMeeting && !hasLiveClass && Date.now() - lastFull < 15000;
-      return fetch(endpoint + "?studentId=" + encodeURIComponent(studentId) + (recordingsOnly ? "&recordings=1" : ""), { signal: controller.signal, cache: "no-store" })
+      const activeOnly = !forceFull && Date.now() - lastFull < 60_000;
+      const params = new URLSearchParams({ studentId, ...(activeOnly && { activeOnly: "1" }) });
+      return fetch(endpoint + "?" + params, { signal: controller.signal, cache: "no-store" })
         .then(async (res) => {
           const data = await res.json();
           if (!res.ok) throw new Error(data.error);
           if (!controller.signal.aborted) {
-            if (!recordingsOnly) {
-              lastFull = Date.now();
-              const nextClasses = data.classes as LearnerClass[];
-              hasLiveClass = nextClasses.some((item) => item.status === "ONGOING");
-              const nowMs = Date.now();
-              let closedAny = false;
-              for (const [classIdKey, win] of Array.from(openTabsRef.current.entries())) {
-                if (win.closed) {
-                  openTabsRef.current.delete(classIdKey);
-                  continue;
-                }
-                const match = nextClasses.find((item) => item.id === classIdKey);
-                const stillLive = match && match.status === "ONGOING" && Date.parse(match.endsAt) > nowMs;
-                if (!stillLive) {
-                  try { win.close(); } catch { /* ignore cross-origin close restrictions */ }
-                  openTabsRef.current.delete(classIdKey);
-                  closedAny = true;
-                }
+            if (!activeOnly) lastFull = Date.now();
+            const nextClasses = data.classes as LearnerClass[];
+            const statuses = nextClasses.map(item => item.id + ":" + item.status).sort().join(",");
+            if (activeOnly && statuses !== classStatuses) refreshQueued = true;
+            classStatuses = statuses;
+            hasLiveClass = nextClasses.some((item) => item.status === "ONGOING");
+            const nowMs = Date.now();
+            nextClassStartsAt = nextClasses.reduce((soonest, item) => {
+              const start = Date.parse(item.startsAt);
+              return item.status === "SCHEDULED" && start > nowMs ? Math.min(soonest, start) : soonest;
+            }, Infinity);
+            let closedAny = false;
+            for (const [classIdKey, win] of Array.from(openTabsRef.current.entries())) {
+              if (win.closed) {
+                openTabsRef.current.delete(classIdKey);
+                continue;
               }
-              if (closedAny) {
-                setEndedNotice("This class was ended by the host. The meeting link has expired.");
+              const match = nextClasses.find((item) => item.id === classIdKey);
+              const stillLive = match && match.status === "ONGOING" && Date.parse(match.endsAt) > nowMs;
+              if (!stillLive) {
+                try { win.close(); } catch { /* ignore cross-origin close restrictions */ }
+                openTabsRef.current.delete(classIdKey);
+                closedAny = true;
               }
-              setClasses(nextClasses);
-              setCompletedClasses(data.completedClasses ?? []);
             }
-            setReplays(data.replays ?? []);
+            if (closedAny) {
+              setEndedNotice("This class was ended by the host. The meeting link has expired.");
+            }
+            setClasses(nextClasses);
+            if (!activeOnly) {
+              setCompletedClasses(data.completedClasses ?? []);
+              setReplays(data.replays ?? []);
+            }
             setError("");
           }
         })
@@ -85,7 +95,8 @@ export function UpcomingLiveClasses({ studentId }: { studentId: string }) {
     };
     void load();
     const timer = setInterval(() => {
-      if (openTabsRef.current.size > 0 || !document.hidden) void load();
+      const needsFastUpdates = openTabsRef.current.size > 0 || hasLiveClass || nextClassStartsAt <= Date.now() + 60_000;
+      if (needsFastUpdates || Date.now() - lastFull >= 60_000) void load();
     }, 5000);
     const refresh = () => void load(true);
     const unsubscribe = onClassCompletion(refresh);

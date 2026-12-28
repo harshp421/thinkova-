@@ -148,17 +148,17 @@ export function POST(req: NextRequest) {
           }
           const users = db.collection("users");
           const user = await users.findOne({ id: userId, role: "TUTOR" }, { session });
-          if (!user?.passwordHash || !verifyPassword(update.current, user.passwordHash))
+          if (!user?.passwordHash || !(await verifyPassword(update.current, user.passwordHash)))
             throw new DashboardError(422, "Current password is incorrect.");
           const history = db.collection("password_history");
           const past = await history.findOne({ userId }, { session });
           const hashes: string[] = [user.passwordHash, ...(past?.hashes ?? [])].slice(0, 3);
-          if (hashes.some((hash) => verifyPassword(update.next, hash)))
+          if ((await Promise.all(hashes.map(hash => verifyPassword(update.next, hash)))).some(Boolean))
             throw new DashboardError(422, "Choose a password different from your last three.");
           const saved = await users.updateOne(
             { id: userId, passwordHash: user.passwordHash },
             {
-              $set: { passwordHash: hashPassword(update.next) },
+              $set: { passwordHash: await hashPassword(update.next) },
               $unset: { resetPasswordToken: "", resetPasswordExpires: "" },
             },
             { session },

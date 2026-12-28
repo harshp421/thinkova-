@@ -87,21 +87,21 @@ const solutionPillars = [
   {
     title: "Understand it",
     body: "How AI learns from examples, and why its answers need checking.",
-    image: "/images/solution-understand-color.png",
+    image: "/images/solution-understand-color.webp",
     icon: "/images/solution/icon-understand.png",
     alt: "A smiling boy holding a stack of books",
   },
   {
     title: "Use it safely",
     body: "Private information stays private. Tools are approved and managed by us.",
-    image: "/images/solution-safely-color.png",
+    image: "/images/solution-safely-color.webp",
     icon: "/images/solution/icon-safely.png",
     alt: "Two children smiling at a laptop together",
   },
   {
     title: "Build with it",
     body: "Each child designs, builds and tests an AI helper for a real problem.",
-    image: "/images/solution-build-color.png",
+    image: "/images/solution-build-color.webp",
     icon: "/images/solution/icon-build.png",
     alt: "A girl raising her hand next to classmates with laptops",
   },
@@ -455,7 +455,7 @@ export function TabletView() {
           className="absolute inset-x-0 top-0 h-[520px] overflow-hidden z-0 cursor-pointer"
         >
           <Image
-            src="/images/hero-student-hd.png"
+            src="/images/hero-student-hd.webp"
             alt="A girl with headphones working at a laptop with stacked books"
             fill
             priority
@@ -826,7 +826,7 @@ export function TabletView() {
                         {/* 170x200 photo */}
                         <div className="group/lvl relative h-[200px] w-[170px] overflow-hidden rounded-[10px] bg-[#E3E1D9]">
                           <Image
-                            src={lvl.image?.src || "/images/curriculum/level-1-color.png"}
+                            src={lvl.image?.src || "/images/curriculum/level-1-color.webp"}
                             alt={lvl.image?.alt || "Student during class"}
                             fill
                             sizes="170px"

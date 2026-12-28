@@ -382,7 +382,7 @@ export function isStorageInterruption(error: unknown) {
   );
 }
 
-export function startRecordingWorker() {
+export function startRecordingWorker({ keepAlive = false } = {}) {
   const key = Symbol.for("thinkova.recording-worker");
   const timers = globalThis as typeof globalThis & Record<symbol, NodeJS.Timeout>;
   if (timers[key]) return;
@@ -430,5 +430,5 @@ export function startRecordingWorker() {
         .finally(() => active.delete(stage));
     }
   }, pollMs);
-  timers[key].unref();
+  if (!keepAlive) timers[key].unref();
 }
