@@ -7,7 +7,7 @@ import { isDashboardOrigin } from "@backend/lib/dashboard-origin";
 import { checkpointSchema, learningCourseId, pilotModuleId } from "@shared/lib/learning-checkpoint";
 import { moduleWeekNumber } from "@shared/lib/learning-progression";
 import { managedModuleIds, readAttempt, readAttempts, readBlockingWeek, readModuleDefinition, saveAttempt } from "@backend/learning/repository";
-import { drainLearningProjections } from "@backend/learning/projection";
+import { requestLearningProjection } from "@backend/learning/projection";
 
 const input = z.object({ studentId: z.string().min(1).max(160), courseId: z.string().min(1).max(160), moduleId: z.string().max(100).optional(), revision: z.number().int().nonnegative(), checkpoint: checkpointSchema }).strict();
 const reply = (data: object, status = 200) => NextResponse.json(data, { status, headers: { "Cache-Control": "private, no-store" } });
@@ -55,7 +55,7 @@ async function handle(req: NextRequest) {
       }, 409);
     }
     if (!result.conflict && process.env.LEARNING_PROJECTION_ENABLED === "true") {
-      void drainLearningProjections().catch(() => undefined);
+      void requestLearningProjection().catch(() => undefined);
     }
     return reply({ enabled: true, ...result }, result.conflict ? 409 : 200);
   } catch (error) {

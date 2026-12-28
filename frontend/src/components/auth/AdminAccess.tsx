@@ -6,6 +6,7 @@ import { ArrowRight } from "lucide-react";
 import { useEffect, useState } from "react";
 import base from "./TutorAccess.module.css";
 import { portalDestination } from "@/lib/auth-redirect";
+import { notifySessionChange } from "@/lib/session-change";
 import css from "./AdminAccess.module.css";
 
 type Step = "login" | "invite" | "verify" | "request";
@@ -73,7 +74,7 @@ export function AdminAccess({ redirect }: { redirect: string | null }) {
         notify("Request sent to Thinkova management. Check your email for an invitation after approval.");
       } else if ((step === "verify" || step === "login") && result.success) {
         try {
-          localStorage.setItem("thinkova_session_change", crypto.randomUUID());
+          notifySessionChange();
         } catch {
           /* Navigation still reloads the session when browser storage is disabled. */
         }

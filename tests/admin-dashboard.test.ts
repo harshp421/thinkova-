@@ -289,7 +289,7 @@ it.skipIf(!uri)("deduplicates concurrent callbacks, fails closed and prevents ch
     await driver.upsert("courses", { id: "ai-study-helper", price: 4499, status: "ACTIVE" });
     vi.spyOn(cashfreeClient, "isConfigured").mockReturnValue(true);
     const order = (schoolUid: string) => checkout(request(parent, "POST", {
-      schoolUid, grade: 6, parentEmail: "p@example.test", parentPhone: "9876543210", studentName: "Child",
+      schoolUid, grade: 6, parentName: "Test Parent", parentEmail: "p@example.test", parentPhone: "9876543210", studentName: "Child",
       termsAccepted: true, courseId: "ai-study-helper",
     }));
     expect((await order("UNKNOWN")).status).toBe(422);

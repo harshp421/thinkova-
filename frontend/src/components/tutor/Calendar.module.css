@@ -208,7 +208,9 @@
   min-width: 0;
   font-weight: 600;
 }
-.inputs select {
+.inputs select,
+.inputs input,
+.inputs textarea {
   display: block;
   border: 1px solid #e4e1d9;
   border-radius: 12px;
@@ -216,6 +218,38 @@
   width: 100%;
   margin-top: 6px;
   font-weight: 400;
+  background: white;
+  color: #14161b;
+}
+.rescheduleForm {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.rescheduleForm label {
+  display: block;
+  font-weight: 600;
+}
+.rescheduleForm textarea {
+  display: block;
+  border: 1px solid #e4e1d9;
+  border-radius: 12px;
+  padding: 10px;
+  width: 100%;
+  margin-top: 6px;
+  font-weight: 400;
+  min-height: 84px;
+  resize: vertical;
+  background: white;
+  color: #14161b;
+}
+.requestBanner {
+  border-radius: 12px;
+  background: #fff6f1;
+  border: 1px solid #ffd5bf;
+  padding: 12px 14px;
+  color: #7c2d12;
+  font-size: 13px;
 }
 @container (max-width:880px) {
   .grid em {

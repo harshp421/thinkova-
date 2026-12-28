@@ -34,7 +34,8 @@ const attemptSelect = `SELECT a.id, a.module_id AS "moduleId", a.revision, a.che
 
 function toAttempt({ definition: module, ...attempt }: AttemptRow): LearningAttempt {
   const game = evaluateGame(module, attempt.checkpoint.game);
-  return { ...attempt,
+  return {
+    ...attempt,
     gameCorrect: game.correct,
     gameTotal: game.total,
     quizCorrect: module.check.questions.filter(question => attempt.checkpoint.quiz[question.id] === question.correctId).length,
@@ -84,6 +85,21 @@ export async function readBlockingWeek(scope: LearningScope, moduleId: string): 
   } finally { client.release(); }
 }
 
+type LockedAttempt = Pick<LearningAttempt, "id" | "checkpoint" | "revision"> & {
+  completed_at: Date | null;
+  definition: RoadmapModule;
+};
+
+async function lockAttempt(client: PoolClient, scope: LearningScope, moduleId: string) {
+  const { rows } = await client.query<LockedAttempt>(`SELECT a.id,a.checkpoint,a.revision,a.completed_at,v.definition
+    FROM learning_attempts a JOIN learning_module_versions v USING(course_id,module_id,version)
+    JOIN learning_enrolments e ON (e.enrollment_id,e.student_id,e.course_id,e.course_version) =
+      (a.enrollment_id,a.student_id,a.course_id,a.version)
+    WHERE a.enrollment_id=$1 AND a.student_id=$2 AND a.course_id=$3 AND a.module_id=$4 AND a.version=$5 FOR UPDATE OF a`,
+    [scope.enrollmentId, scope.studentId, learningCourseId, moduleId, version]);
+  return rows[0];
+}
+
 export async function saveAttempt(scope: LearningScope, revision: number, checkpoint: LearningCheckpoint, moduleId = pilotModuleId) {
   const definition = definitions.get(moduleId);
   if (!definition) throw new Error("Unknown module");
@@ -95,38 +111,62 @@ export async function saveAttempt(scope: LearningScope, revision: number, checkp
       await client.query("ROLLBACK");
       return { locked: true as const, blockingWeek };
     }
-    await client.query("INSERT INTO learning_course_versions(course_id,version,title) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING", [learningCourseId, version, "AI for Young Creators"]);
-    await client.query("INSERT INTO learning_enrolments(enrollment_id,student_id,course_id,course_version) VALUES ($1,$2,$3,$4) ON CONFLICT DO NOTHING", [scope.enrollmentId, scope.studentId, learningCourseId, version]);
-    const match = await client.query("SELECT 1 FROM learning_enrolments WHERE enrollment_id=$1 AND student_id=$2 AND course_id=$3 AND course_version=$4", [scope.enrollmentId, scope.studentId, learningCourseId, version]);
-    if (!match.rowCount) throw new Error("Invalid learning enrolment scope");
-    await client.query("INSERT INTO learning_module_versions VALUES ($1,$2,$3,$4) ON CONFLICT DO NOTHING", [learningCourseId, moduleId, version, JSON.stringify(definition)]);
-    await client.query(`INSERT INTO learning_attempts(id,enrollment_id,student_id,course_id,module_id,version,checkpoint)
-      VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT DO NOTHING`, [randomUUID(), scope.enrollmentId, scope.studentId, learningCourseId, moduleId, version, JSON.stringify(initialCheckpoint)]);
-    const { rows } = await client.query(`SELECT a.*, v.definition FROM learning_attempts a JOIN learning_module_versions v USING(course_id,module_id,version)
-      WHERE enrollment_id=$1 AND student_id=$2 AND course_id=$3 AND module_id=$4 AND version=$5 FOR UPDATE OF a`, [scope.enrollmentId, scope.studentId, learningCourseId, moduleId, version]);
-    const row = rows[0];
+    let row = await lockAttempt(client, scope, moduleId);
+    if (!row) {
+      await client.query(`WITH course AS (
+          INSERT INTO learning_course_versions(course_id,version,title)
+          VALUES ($4,$6,'AI for Young Creators') ON CONFLICT DO NOTHING
+        ), enrolment AS (
+          INSERT INTO learning_enrolments(enrollment_id,student_id,course_id,course_version)
+          VALUES ($2,$3,$4,$6) ON CONFLICT DO NOTHING
+        ), module AS (
+          INSERT INTO learning_module_versions(course_id,module_id,version,definition)
+          VALUES ($4,$5,$6,$8) ON CONFLICT DO NOTHING
+        )
+        INSERT INTO learning_attempts(id,enrollment_id,student_id,course_id,module_id,version,checkpoint)
+        VALUES ($1,$2,$3,$4,$5,$6,$7) ON CONFLICT DO NOTHING`,
+        [randomUUID(), scope.enrollmentId, scope.studentId, learningCourseId, moduleId, version,
+        JSON.stringify(initialCheckpoint), JSON.stringify(definition)]);
+      row = await lockAttempt(client, scope, moduleId);
+    }
     if (!row) throw new Error("Invalid learning scope");
     if (row.completed_at) {
       const result = await view(client, row.id);
       await client.query("COMMIT");
       return { attempt: result };
     }
-    if (row.revision !== revision || !validCheckpoint(row.checkpoint, checkpoint, row.definition as RoadmapModule)) {
+    if (row.revision !== revision || !validCheckpoint(row.checkpoint, checkpoint, row.definition)) {
       const result = await view(client, row.id);
       await client.query("ROLLBACK");
       return { attempt: result, conflict: true };
     }
-    await client.query(`UPDATE learning_attempts SET checkpoint=$2, revision=revision+1, updated_at=now(),
-      completed_at=CASE WHEN $3 THEN now() ELSE NULL END WHERE id=$1`, [row.id, JSON.stringify(checkpoint), checkpoint.step === 5]);
-    await client.query("INSERT INTO learning_attempt_events(attempt_id,revision,checkpoint) VALUES ($1,$2,$3)", [row.id, revision + 1, JSON.stringify(checkpoint)]);
-    if (checkpoint.step === 5) {
-      await client.query("INSERT INTO learning_xp_transactions(attempt_id,amount) VALUES ($1,$2)", [row.id, row.definition.xpReward]);
-      const badgeId = moduleId === pilotModuleId ? "rule-or-ai-completed-v1" : `module-${moduleId}-completed-v${version}`;
+    const completed = checkpoint.step === 5;
+    const xp = completed ? row.definition.xpReward : 0;
+    const badgeId = moduleId === pilotModuleId ? "rule-or-ai-completed-v1" : `module-${moduleId}-completed-v${version}`;
+    const badges = completed ? [badgeId] : [];
+    if (completed) {
       await client.query("INSERT INTO learning_badge_definitions(badge_id,title,criteria) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING", [badgeId, `${row.definition.title} completion badge`, JSON.stringify({ moduleId, version, requiresCompletion: true })]);
-      await client.query("INSERT INTO learning_badge_transactions(attempt_id,badge_id) VALUES ($1,$2)", [row.id, badgeId]);
     }
-    const result = await view(client, row.id);
-    await client.query(`INSERT INTO learning_outbox_events(attempt_id,revision,event_type,payload) VALUES ($1,$2,$3,$4)`, [row.id, result.revision, result.completed ? "module_completed" : "checkpoint_saved", JSON.stringify({ studentId: scope.studentId, enrollmentId: scope.enrollmentId, courseId: learningCourseId, moduleId, xp: result.xp, badges: result.badges, step: result.checkpoint.step })]);
+    const result = toAttempt({
+      id: row.id, moduleId, definition: row.definition, checkpoint,
+      revision: revision + 1, completed, xp, badges,
+    });
+    await client.query(`WITH saved AS (
+        UPDATE learning_attempts SET checkpoint=$2,revision=revision+1,updated_at=now(),
+          completed_at=CASE WHEN $3::boolean THEN now() ELSE NULL END WHERE id=$1
+        RETURNING id,revision,checkpoint
+      ), history AS (
+        INSERT INTO learning_attempt_events(attempt_id,revision,checkpoint) SELECT id,revision,checkpoint FROM saved
+        RETURNING attempt_id,revision
+      ), xp_award AS (
+        INSERT INTO learning_xp_transactions(attempt_id,amount) SELECT id,$4 FROM saved WHERE $3
+      ), badge_award AS (
+        INSERT INTO learning_badge_transactions(attempt_id,badge_id) SELECT id,$5 FROM saved WHERE $3
+      )
+      INSERT INTO learning_outbox_events(attempt_id,revision,event_type,payload)
+      SELECT attempt_id,revision,$6,$7 FROM history`,
+      [row.id, JSON.stringify(checkpoint), completed, xp, badgeId, completed ? "module_completed" : "checkpoint_saved",
+      JSON.stringify({ studentId: scope.studentId, enrollmentId: scope.enrollmentId, courseId: learningCourseId, moduleId, xp, badges, step: checkpoint.step })]);
     await client.query("COMMIT");
     return { attempt: result };
   } catch (error) {

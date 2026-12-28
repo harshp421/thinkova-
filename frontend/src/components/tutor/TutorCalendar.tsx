@@ -8,7 +8,25 @@ import s from "./Calendar.module.css";
 const path = "/api/tutor/class-sessions";
 const ist = "Asia/Kolkata";
 const dateKey = new Intl.DateTimeFormat("sv-SE", { timeZone: ist });
+const timeKey = new Intl.DateTimeFormat("en-GB", {
+  timeZone: ist,
+  hour: "2-digit",
+  minute: "2-digit",
+  hourCycle: "h23",
+});
 const key = (date: string | number) => dateKey.format(new Date(date));
+const clock24 = (date: string | number) => timeKey.format(new Date(date));
+
+type RescheduleRequest = {
+  id: string;
+  classId?: string;
+  status: "PENDING" | "APPROVED" | "REJECTED";
+  requestedDay?: string;
+  requestedTime?: string;
+  reason?: string;
+  decisionNote?: string;
+  createdAt?: string;
+};
 const format = (date: string | number, options: Intl.DateTimeFormatOptions) =>
   new Date(date).toLocaleString("en-IN", { timeZone: ist, ...options });
 const time = (c: Session) =>
@@ -158,17 +176,46 @@ export function TutorCalendar({ name, history }: { name: string; history: boolea
   const [stats, setStats] = useState<{ registered: number; present: number }>();
   const [joining, setJoining] = useState(false);
   const [notice, setNotice] = useState("");
+  const [rescheduleRequests, setRescheduleRequests] = useState<RescheduleRequest[]>([]);
+  const [editingTiming, setEditingTiming] = useState(false);
+  const [reqDay, setReqDay] = useState("");
+  const [reqTime, setReqTime] = useState("");
+  const [reqReason, setReqReason] = useState("");
+  const [submittingReq, setSubmittingReq] = useState(false);
+  const [reqError, setReqError] = useState("");
   const openTabsRef = useRef<Map<string, Window>>(new Map());
   useEffect(() => {
     function sync() {
       setId(location.hash.startsWith("#calendar/") ? location.hash.slice(10) : "");
       setStage("details");
       setStats(undefined);
+      setEditingTiming(false);
+      setReqError("");
       window.scrollTo(0, 0);
     }
     sync();
     window.addEventListener("hashchange", sync);
     return () => window.removeEventListener("hashchange", sync);
+  }, []);
+  const loadRequests = async (signal?: AbortSignal) => {
+    try {
+      const res = await fetch("/api/tutor/requests?kind=RESCHEDULE&limit=50", {
+        cache: "no-store",
+        signal,
+      });
+      if (!res.ok) return;
+      const data = await res.json();
+      if (!signal?.aborted && Array.isArray(data.items)) {
+        setRescheduleRequests(data.items);
+      }
+    } catch {
+      // Non-fatal
+    }
+  };
+  useEffect(() => {
+    const controller = new AbortController();
+    void loadRequests(controller.signal);
+    return () => controller.abort();
   }, []);
   useEffect(() => {
     const controller = new AbortController();
@@ -305,6 +352,52 @@ export function TutorCalendar({ name, history }: { name: string; history: boolea
   const live = item?.status === "ONGOING";
   const check = stage === "check" && !done && item?.status !== "CANCELLED";
   const room = stage === "live" && live;
+  const classRequests = item
+    ? rescheduleRequests.filter((r) => r.classId === item.id)
+    : [];
+  const pendingReschedule = classRequests.find((r) => r.status === "PENDING");
+  const latestReschedule = pendingReschedule || classRequests[0];
+
+  function openEditTiming(sessionItem: Session) {
+    setReqDay(key(sessionItem.startsAt));
+    setReqTime(clock24(sessionItem.startsAt));
+    setReqReason("");
+    setReqError("");
+    setEditingTiming(true);
+  }
+
+  async function submitReschedule(e: React.FormEvent) {
+    e.preventDefault();
+    if (!item || submittingReq) return;
+    if (!reqDay || !reqTime || !reqReason.trim()) {
+      setReqError("Choose a new date, start time, and reason.");
+      return;
+    }
+    setSubmittingReq(true);
+    setReqError("");
+    try {
+      const res = await fetch("/api/tutor/requests", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          kind: "RESCHEDULE",
+          classId: item.id,
+          requestedDay: reqDay,
+          requestedTime: reqTime,
+          reason: reqReason.trim(),
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw Error(data.error || "Could not submit reschedule request.");
+      setEditingTiming(false);
+      setNotice("Reschedule request submitted for admin approval.");
+      await loadRequests();
+    } catch (err) {
+      setReqError(err instanceof Error ? err.message : "Could not submit reschedule request.");
+    } finally {
+      setSubmittingReq(false);
+    }
+  }
   const status = (c: Session) =>
     c.status === "SCHEDULED"
       ? Date.parse(c.endsAt) <= Date.now()
@@ -497,9 +590,28 @@ export function TutorCalendar({ name, history }: { name: string; history: boolea
                 <p>{item.prepNotes}</p>
               </>
             )}
+            {latestReschedule && (
+              <div className={s.requestBanner} role="status">
+                <strong>
+                  Reschedule request ({latestReschedule.status.toLowerCase()})
+                </strong>
+                {latestReschedule.requestedDay && latestReschedule.requestedTime
+                  ? ` · Requested ${latestReschedule.requestedDay} at ${latestReschedule.requestedTime} IST`
+                  : ""}
+                {latestReschedule.decisionNote ? ` · Admin note: ${latestReschedule.decisionNote}` : ""}
+              </div>
+            )}
             <hr />
             <div className={s.buttons}>
               <button onClick={back}>Back to calendar</button>
+              {item.status === "SCHEDULED" && !check && !room && !pendingReschedule && (
+                <button
+                  type="button"
+                  onClick={() => openEditTiming(item)}
+                >
+                  Edit timing
+                </button>
+              )}
               {!done && !room && item.status !== "CANCELLED" && (
                 <button
                   className={s.primary}
@@ -517,6 +629,56 @@ export function TutorCalendar({ name, history }: { name: string; history: boolea
               )}
             </div>
           </section>
+          {editingTiming && item.status === "SCHEDULED" && !check && !room && (
+            <section className={s.card}>
+              <h2>Request timing change</h2>
+              <p>
+                Choose a new date and start time in IST. An administrator will review and apply the reschedule.
+              </p>
+              <form className={s.rescheduleForm} onSubmit={(e) => void submitReschedule(e)}>
+                <div className={s.inputs}>
+                  <label>
+                    New date (IST)
+                    <input
+                      type="date"
+                      required
+                      min={today}
+                      value={reqDay}
+                      onChange={(e) => setReqDay(e.target.value)}
+                    />
+                  </label>
+                  <label>
+                    New start time (IST)
+                    <input
+                      type="time"
+                      required
+                      value={reqTime}
+                      onChange={(e) => setReqTime(e.target.value)}
+                    />
+                  </label>
+                </div>
+                <label>
+                  Reason for rescheduling
+                  <textarea
+                    required
+                    maxLength={1500}
+                    placeholder="Share why you need to move this session..."
+                    value={reqReason}
+                    onChange={(e) => setReqReason(e.target.value)}
+                  />
+                </label>
+                {reqError && <p role="alert">{reqError}</p>}
+                <div className={s.buttons}>
+                  <button type="button" onClick={() => setEditingTiming(false)} disabled={submittingReq}>
+                    Cancel
+                  </button>
+                  <button type="submit" className={s.primary} disabled={submittingReq}>
+                    {submittingReq ? "Submitting…" : "Submit request"}
+                  </button>
+                </div>
+              </form>
+            </section>
+          )}
           {(live || done) && (
             <section className={s.card}>
               <h2>Class attendance</h2>

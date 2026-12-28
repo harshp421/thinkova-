@@ -16,7 +16,8 @@ vi.mock("@backend/database/client", () => ({ dbManager: {
   }, schools: { getBatch: async () => ({ tutorId: "tutor-a" }), getTutor: async () => ({ userId: "tutor-a", status: "ACTIVE" }) },
 } }));
 import { GET, POST } from "../backend/app/api/learning/games/route";
-import { learningPool } from "../backend/learning/repository";
+import { learningPool, saveAttempt } from "../backend/learning/repository";
+import { drainLearningProjections } from "../backend/learning/projection";
 
 const module = ROADMAP_WEEKS[0]!.modules[0]!;
 const hook = module.hook.options[0]!.id;
@@ -140,5 +141,80 @@ describe.skipIf(!uri)("PostgreSQL learning API lifecycle", () => {
     const integrity = await learningPool().query(`SELECT count(*)::int AS count FROM learning_recovery_states
       WHERE student_id=$1 AND (scope_intact AND checkpoint_intact AND rewards_intact AND completion_event_intact) IS NOT TRUE`, [fixture.student]);
     expect(integrity.rows[0].count).toBe(0);
+  });
+
+  it.skipIf(process.env.THINKOVA_STRESS !== "1" || !uri?.includes(":55439/"))(
+    "persists concurrent checkpoints and drains the outbox without duplicate rewards",
+    async () => {
+      const prefix = "stress-" + randomUUID();
+      const scopes = Array.from({ length: 48 }, (_, index) => ({
+        studentId: prefix + "-" + index,
+        enrollmentId: prefix + "-enrolment-" + index,
+      }));
+      const times: number[] = [];
+      const attempts = await Promise.all(scopes.map(async scope => {
+        const checkpoint = (step: number) => ({
+          step, hook, game: step >= 4 ? game : {}, quiz: step === 5 ? quiz : {},
+        });
+        for (let step = 1; step <= 4; step++) {
+          const start = performance.now();
+          expect((await saveAttempt(scope, step - 1, checkpoint(step), module.id)).conflict).toBeUndefined();
+          times.push(performance.now() - start);
+        }
+        const start = performance.now();
+        const [finish, retry] = await Promise.all([
+          saveAttempt(scope, 4, checkpoint(5), module.id),
+          saveAttempt(scope, 4, checkpoint(5), module.id),
+        ]);
+        times.push(performance.now() - start);
+        expect(finish.attempt).toMatchObject({ completed: true, xp: module.xpReward });
+        expect(retry.attempt).toEqual(finish.attempt);
+        if (!finish.attempt) throw new Error("Expected saved learning attempt");
+        return finish.attempt;
+      }));
+      expect(new Set(attempts.map(attempt => attempt.id)).size).toBe(scopes.length);
+      const revisions = new Map<string, number>();
+      const write: NonNullable<Parameters<typeof drainLearningProjections>[0]> = async event => {
+        revisions.set(event.attempt_id, Math.max(event.revision, revisions.get(event.attempt_id) ?? 0));
+      };
+      let batches = 0;
+      const drainStarted = performance.now();
+      while (batches < 100 && await drainLearningProjections(write)) batches++;
+      expect(batches).toBeLessThan(100);
+      expect(await drainLearningProjections(write)).toBe(0);
+      for (const attempt of attempts) expect(revisions.get(attempt.id)).toBe(5);
+      const { rows } = await learningPool().query(
+        `SELECT count(*)::int AS attempts,
+          count(*) FILTER (WHERE (scope_intact AND checkpoint_intact AND rewards_intact AND completion_event_intact) IS NOT TRUE)::int AS violations
+          FROM learning_recovery_states WHERE student_id = ANY($1::text[])`,
+        [scopes.map(scope => scope.studentId)],
+      );
+      expect(rows[0]).toEqual({ attempts: scopes.length, violations: 0 });
+      times.sort((a, b) => a - b);
+      console.info("LEARNING_STRESS", {
+        learners: scopes.length, checkpointStages: times.length, duplicateCompletions: scopes.length,
+        checkpointP95Ms: Math.round(times[Math.ceil(times.length * 0.95) - 1]!),
+        drainBatches: batches, drainMs: Math.round(performance.now() - drainStarted),
+      });
+    },
+  );
+
+  it("keeps one checkpoint when two requests create the same attempt", async () => {
+    const scope = { enrollmentId: "race-" + randomUUID(), studentId: fixture.student };
+    const checkpoint = { ...initialCheckpoint, step: 1, hook };
+    const saves = await Promise.all([
+      saveAttempt(scope, 0, checkpoint, module.id),
+      saveAttempt(scope, 0, checkpoint, module.id),
+    ]);
+    expect(saves.filter(result => result.conflict)).toHaveLength(1);
+    expect(saves[0]?.attempt).toEqual(saves[1]?.attempt);
+    expect(saves[0]?.attempt).toMatchObject({ revision: 1, xp: 0, badges: [] });
+    await expect(saveAttempt({ ...scope, studentId: "other-learner" }, 1, checkpoint, module.id))
+      .rejects.toThrow("Invalid learning scope");
+    const { rows } = await learningPool().query(
+      "SELECT count(*)::int AS count FROM learning_attempt_events WHERE attempt_id=$1",
+      [saves[0]?.attempt?.id],
+    );
+    expect(rows[0].count).toBe(1);
   });
 });
