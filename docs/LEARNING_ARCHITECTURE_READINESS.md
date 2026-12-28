@@ -32,6 +32,18 @@ flowchart LR
 
 The shared default manages `w1-m1`. The dedicated local backend configuration enables all published AI for Young Creators modules. Browser-local historical XP remains labelled local. The optional MongoDB projection writes to the dedicated `learning_progress_projections` collection.
 
+## Deployment topology
+
+Keep one HTTPS entry point for the three dashboards. It routes to the frontend, which forwards `/api/*` to the backend at `BACKEND_ORIGIN`. The backend serves every role and hosts the optional projection worker. This flow can run with one frontend process and one backend process on the existing host. Add backend replicas behind the entry point only if load and availability measurements justify them.
+
+| Store | Application data | Deployment boundary |
+| --- | --- | --- |
+| MongoDB | Commerce accounts and enrolments, Schools courses and batches, tutor dashboard namespace | The configured Commerce and Schools connections resolve to the same MongoDB host set with different database names. The tutor dashboard reuses the Schools client. Confirm the production runtime points at the intended namespaces. |
+| Neon PostgreSQL | Module definitions, attempts, checkpoint history, XP, badges and the outbox | One learning database. These tables share the same transaction and connection pool. The worker projects progress into a collection in MongoDB Commerce. |
+| Redis, when configured | Admin verification and short-lived coordination | The Learn & Play checkpoint path uses MongoDB for eligibility and PostgreSQL for durable writes. |
+
+Budget database connections by backend process. The default PostgreSQL pool is five connections per process. MongoDB has a pool per configured driver and server. Measure connection use and checkpoint latency before adding processes or increasing pool sizes.
+
 | Backend boundary | Owner and verification gate |
 |---|---|
 | Identity and enrolment | The [database router](../backend/database/router/db-router.ts) keeps Commerce and Schools separate. The [learning API](../backend/app/api/learning/games/route.ts) resolves role and enrolment before the PostgreSQL transaction. Cross-database recovery must validate those references against restored MongoDB. |
