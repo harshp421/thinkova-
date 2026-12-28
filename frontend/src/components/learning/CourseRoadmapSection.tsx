@@ -21,6 +21,10 @@ import {
   RoadmapModule,
   formatMinutesLabel,
 } from "@shared/data/roadmap-modules";
+import {
+  firstIncompleteWeekBefore,
+  isWeekUnlocked,
+} from "@shared/lib/learning-progression";
 import { ThinkoMascot } from "./ThinkoMascot";
 import { ModulePreviewModal } from "./ModulePreviewModal";
 import { ModuleGuideModal } from "./ModuleGuideModal";
@@ -149,10 +153,21 @@ export function CourseRoadmapSection({
   }, [activeWeekNum]);
 
   const completedSet = useMemo(() => new Set(completedModuleIds), [completedModuleIds]);
+  const blockingWeek = useMemo(
+    () => firstIncompleteWeekBefore(activeWeekNum, completedSet, completedLevels),
+    [activeWeekNum, completedSet, completedLevels]
+  );
+  const isActiveWeekUnlocked = blockingWeek === null;
 
   // Determine status of each module in the selected week
   const weekModuleStates = useMemo(() => {
     const isWeekDoneFromBackend = activeWeekNum <= completedLevels;
+    if (!isActiveWeekUnlocked) {
+      return currentWeek.modules.map((mod) => ({
+        module: mod,
+        status: "locked" as const,
+      }));
+    }
     let assignedActive = false;
     return currentWeek.modules.map((mod, idx) => {
       const isDone = isWeekDoneFromBackend || completedSet.has(mod.id);
@@ -161,7 +176,6 @@ export function CourseRoadmapSection({
       }
       if (!assignedActive) {
         assignedActive = true;
-        // Allow Week 1 (or any current/unlocked week) first unfinished module to be active!
         const prevDone = idx === 0 || currentWeek.modules[idx - 1] && (isWeekDoneFromBackend || completedSet.has(currentWeek.modules[idx - 1]!.id));
         return {
           module: mod,
@@ -170,7 +184,7 @@ export function CourseRoadmapSection({
       }
       return { module: mod, status: "locked" as const };
     });
-  }, [activeWeekNum, completedLevels, completedSet, currentWeek.modules]);
+  }, [activeWeekNum, completedLevels, completedSet, currentWeek.modules, isActiveWeekUnlocked]);
 
   const doneCount = weekModuleStates.filter((s) => s.status === "completed").length;
   const allWeekModulesDone = doneCount === currentWeek.modules.length;
@@ -198,6 +212,10 @@ export function CourseRoadmapSection({
   const hasWatchedCurrentWeekVideo = completedVideoWeeks.includes(activeWeekNum);
 
   const handleHeroResume = () => {
+    if (!isActiveWeekUnlocked && blockingWeek !== null) {
+      setWeekNum(blockingWeek);
+      return;
+    }
     if (activeModuleEntry.module.moduleNumber === 1 && hasUploadedVideo && !hasWatchedCurrentWeekVideo) {
       onNavigateLesson(activeWeekNum);
     } else if (onStartModule && activeModuleEntry.status !== "locked") {
@@ -265,14 +283,18 @@ export function CourseRoadmapSection({
                 onClick={handleHeroResume}
                 className="inline-flex items-center justify-center rounded-full bg-gradient-to-b from-[#FF8144] to-[#F4581C] px-6 py-3 text-sm font-semibold text-white shadow-[0_8px_24px_rgba(255,107,44,0.38)] transition-all hover:brightness-105 active:scale-95 cursor-pointer"
               >
-                {allWeekModulesDone
+                {!isActiveWeekUnlocked && blockingWeek !== null
+                  ? `Go to Week ${blockingWeek}`
+                  : allWeekModulesDone
                   ? `Review: ${activeModuleEntry.module.title}`
                   : doneCount === 0
                   ? `Start: ${activeModuleEntry.module.title}`
                   : `Resume: ${activeModuleEntry.module.title}`}
               </button>
               <span className="text-xs sm:text-[13px] font-medium text-white/60">
-                {activeModuleEntry.module.durationMin} min left
+                {!isActiveWeekUnlocked && blockingWeek !== null
+                  ? `Complete Week ${blockingWeek} to unlock Week ${activeWeekNum}`
+                  : `${activeModuleEntry.module.durationMin} min left`}
               </span>
             </div>
           </div>
@@ -327,17 +349,21 @@ export function CourseRoadmapSection({
               const isWkDone =
                 wk.weekNumber <= completedLevels ||
                 wk.modules.every((m) => completedSet.has(m.id));
+              const isWkUnlocked = isWeekUnlocked(wk.weekNumber, completedSet, completedLevels);
               return (
                 <button
                   key={wk.weekNumber}
                   type="button"
                   onClick={() => setWeekNum(wk.weekNumber)}
+                  aria-label={`${wk.code}: ${wk.shortTitle}${!isWkUnlocked ? " (locked)" : isWkDone ? " (completed)" : ""}`}
                   className={cn(
                     "group flex min-w-[78px] shrink-0 flex-col items-start rounded-xl border px-2.5 py-2 text-left transition cursor-pointer",
                     isSelected
                       ? "border-[#FFCCBA] bg-[#FFF2EB] shadow-xs"
                       : isWkDone
                       ? "border-[#BBF7D0] bg-[#F0FDF4] hover:border-[#86EFAC]"
+                      : !isWkUnlocked
+                      ? "border-[#EAE7DF] bg-[#F2F1EC] opacity-75 hover:opacity-100"
                       : "border-[#EAE7DF] bg-[#F7F6F2] hover:border-[#D6D2C9] hover:bg-[#F2F0EA]"
                   )}
                 >
@@ -354,9 +380,11 @@ export function CourseRoadmapSection({
                     >
                       {wk.code}
                     </span>
-                    {isWkDone && (
+                    {isWkDone ? (
                       <span className="size-1.5 rounded-full bg-[#16A34A]" />
-                    )}
+                    ) : !isWkUnlocked ? (
+                      <Lock className="size-3 text-[#8A8F9A]" />
+                    ) : null}
                   </div>
                   <span
                     className={cn(
@@ -370,6 +398,30 @@ export function CourseRoadmapSection({
               );
             })}
           </div>
+
+          {/* Locked week notice */}
+          {!isActiveWeekUnlocked && blockingWeek !== null && (
+            <div
+              role="status"
+              className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-[#E5E2DA] bg-[#FAF9F5] px-4 py-3 text-xs text-[#4A4E59]"
+            >
+              <div className="flex items-center gap-2">
+                <Lock className="size-4 shrink-0 text-[#8A8F9A]" />
+                <span>
+                  <strong className="font-semibold text-[#0B0C0F]">Week {activeWeekNum} is locked.</strong>{" "}
+                  Complete all modules in Week {blockingWeek} to unlock it.
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setWeekNum(blockingWeek)}
+                className="inline-flex items-center gap-1 rounded-full bg-[#0B0C0F] px-3.5 py-1.5 text-[11px] font-semibold text-white hover:bg-[#1E2028] transition cursor-pointer"
+              >
+                <span>Go to Week {blockingWeek}</span>
+                <ArrowRight className="size-3" />
+              </button>
+            </div>
+          )}
 
           {/* Winding S-Curve Roadmap Canvas */}
           <div className="relative mx-auto mt-4 w-full max-w-[560px] aspect-[560/660] select-none">
@@ -729,9 +781,15 @@ export function CourseRoadmapSection({
         module={previewModule?.module || null}
         totalModulesInWeek={currentWeek.modules.length}
         status={previewModule?.status || "active"}
+        lockedReason={
+          !isActiveWeekUnlocked && blockingWeek !== null
+            ? `Complete all modules in Week ${blockingWeek} first to unlock Week ${activeWeekNum}.`
+            : undefined
+        }
         onClose={() => setPreviewModule(null)}
         onStart={(mod) => {
           setPreviewModule(null);
+          if (!isActiveWeekUnlocked) return;
           if (onStartModule) {
             onStartModule(mod);
           } else {
@@ -739,7 +797,7 @@ export function CourseRoadmapSection({
           }
         }}
         onWatchVideo={
-          previewModule?.module.moduleNumber === 1
+          isActiveWeekUnlocked && previewModule?.module.moduleNumber === 1
             ? () => {
                 const wk = previewModule.module.weekNumber;
                 setPreviewModule(null);

@@ -32,6 +32,7 @@ import { ClassFeedback } from "@/components/learning/ClassFeedback";
 import { ManagedLearnPlay } from "@/components/learning/ManagedLearnPlay";
 import { GameProgress } from "@/components/learning/GameProgress";
 import type { LearningAttempt } from "@shared/lib/learning-checkpoint";
+import { firstIncompleteWeekBefore, isWeekUnlocked } from "@shared/lib/learning-progression";
 
 export default function MyLearningPage() {
   const router = useRouter();
@@ -278,6 +279,12 @@ export default function MyLearningPage() {
     : -1;
   const hasNextModuleInWeek =
     activeModuleIdxInWeek >= 0 && activeModuleIdxInWeek < activeModuleWeek.modules.length - 1;
+  const effectiveCompletedModuleIds = managedGame
+    ? [...completedModuleIds.filter(id => !managedGame.enabledModules.includes(id)), ...managedGame.attempts.filter(attempt => attempt.completed).map(attempt => attempt.moduleId)]
+    : completedModuleIds;
+  const activeModuleBlockingWeek = activeRoadmapModule
+    ? firstIncompleteWeekBefore(activeRoadmapModule.weekNumber, effectiveCompletedModuleIds, completedLevels)
+    : null;
   const [courseSubTab, setCourseSubTab] = useState<CourseSubTab>(
     initialTabParam === "doubts" || initialTabParam === "live" || initialTabParam === "progress" ? initialTabParam : "courses"
   );
@@ -635,7 +642,7 @@ export default function MyLearningPage() {
                       currentLevel={currentLevel}
                       courseTitle={activeCourseTitle || "AI for Young Creators"}
                       dynamicLevels={dynamicLevels}
-                      completedModuleIds={managedGame ? [...completedModuleIds.filter(id => !managedGame.enabledModules.includes(id)), ...managedGame.attempts.filter(attempt => attempt.completed).map(attempt => attempt.moduleId)] : completedModuleIds}
+                      completedModuleIds={effectiveCompletedModuleIds}
                       completedVideoWeeks={completedVideoWeeks}
                       totalXp={totalXp}
                       verifiedXp={managedGame ? managedGame.attempts.reduce((sum, attempt) => sum + attempt.xp, 0) : undefined}
@@ -644,12 +651,18 @@ export default function MyLearningPage() {
                         setActiveWeekNumber(wk);
                         setHasExplicitWeekSelection(true);
                       }}
-                      onStartModule={(mod) =>
+                      onStartModule={(mod) => {
+                        const blockedBy = firstIncompleteWeekBefore(mod.weekNumber, effectiveCompletedModuleIds, completedLevels);
+                        if (blockedBy !== null) {
+                          setActiveWeekNumber(blockedBy);
+                          setHasExplicitWeekSelection(true);
+                          return;
+                        }
                         navigateView("learn-play", {
                           weekNumber: mod.weekNumber,
                           moduleId: mod.id,
-                        })
-                      }
+                        });
+                      }}
                       onNavigateLesson={(weekNum) =>
                         navigateView("lesson", { weekNumber: weekNum || currentLevel })
                       }
@@ -694,7 +707,24 @@ export default function MyLearningPage() {
           {/* ========================================================================= */}
           {/* VIEW A2: INTERACTIVE LEARN & PLAY MODULE RUNNER                           */}
           {/* ========================================================================= */}
-          {activeView === "learn-play" && activeRoadmapModule && activeCourseId && isEnrolled && (
+          {activeView === "learn-play" && activeRoadmapModule && activeCourseId && isEnrolled && activeModuleBlockingWeek !== null && (
+            <section className="rounded-[24px] border border-[#E5E2DA] bg-white p-8 text-center shadow-sm" role="status">
+              <h2 className="font-display text-xl font-semibold text-[#0B0C0F]">
+                Week {activeRoadmapModule.weekNumber} is locked
+              </h2>
+              <p className="mt-2 text-sm text-[#5A5F6B]">
+                Complete all modules in Week {activeModuleBlockingWeek} before starting Week {activeRoadmapModule.weekNumber}.
+              </p>
+              <button
+                type="button"
+                onClick={() => navigateView("course", { weekNumber: activeModuleBlockingWeek })}
+                className="mt-5 inline-flex items-center justify-center rounded-full bg-[#0B0C0F] px-6 py-2.5 text-sm font-semibold text-white hover:bg-[#1E2028] transition cursor-pointer"
+              >
+                Go to Week {activeModuleBlockingWeek}
+              </button>
+            </section>
+          )}
+          {activeView === "learn-play" && activeRoadmapModule && activeCourseId && isEnrolled && activeModuleBlockingWeek === null && (
             <ManagedLearnPlay
               key={studentId + activeCourseId + activeRoadmapModule.id}
               studentId={studentId}
@@ -777,6 +807,13 @@ export default function MyLearningPage() {
                 onNextLesson={() => {
                   setIsLessonCompleted(false);
                   if (firstMod) {
+                    const blockedBy = isWeekUnlocked(firstMod.weekNumber, effectiveCompletedModuleIds, completedLevels)
+                      ? null
+                      : firstIncompleteWeekBefore(firstMod.weekNumber, effectiveCompletedModuleIds, completedLevels);
+                    if (blockedBy !== null) {
+                      navigateView("course", { weekNumber: blockedBy });
+                      return;
+                    }
                     if (!managedGame?.enabledModules.includes(firstMod.id)) {
                       handleCompleteRoadmapModule(firstMod, firstMod.xpReward);
                     }

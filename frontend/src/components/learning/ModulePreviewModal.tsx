@@ -9,6 +9,7 @@ interface ModulePreviewModalProps {
   module: RoadmapModule | null;
   totalModulesInWeek: number;
   status: "completed" | "active" | "locked";
+  lockedReason?: string;
   onClose: () => void;
   onStart: (module: RoadmapModule) => void;
   videoActionLabel?: string;
@@ -19,6 +20,7 @@ export function ModulePreviewModal({
   module,
   totalModulesInWeek,
   status,
+  lockedReason,
   onClose,
   onStart,
   videoActionLabel,
@@ -140,7 +142,7 @@ export function ModulePreviewModal({
           <div className="mt-3 flex items-center gap-2 rounded-xl bg-[#F4F3EE] px-3.5 py-2.5 text-xs text-[#5A5F6B]">
             <Lock className="size-3.5 shrink-0 text-[#8A8F9A]" />
             <span>
-              Complete Module {Math.max(1, module.moduleNumber - 1)} first to unlock this stop on the road map.
+              {lockedReason || `Complete Module ${Math.max(1, module.moduleNumber - 1)} first to unlock this stop on the road map.`}
             </span>
           </div>
         )}

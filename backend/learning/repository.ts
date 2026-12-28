@@ -2,6 +2,7 @@ import { Pool, type PoolClient } from "pg";
 import { randomUUID } from "node:crypto";
 import { ROADMAP_WEEKS, type RoadmapModule } from "@shared/data/roadmap-modules";
 import { initialCheckpoint, learningCourseId, pilotModuleId, type LearningAttempt, type LearningCheckpoint } from "@shared/lib/learning-checkpoint";
+import { firstIncompleteWeekBefore, prerequisiteWeekModuleIds } from "@shared/lib/learning-progression";
 import { evaluateGame, validCheckpoint } from "./evaluate";
 
 let pool: Pool | undefined;
@@ -62,12 +63,38 @@ export async function readAttempts(scope: LearningScope): Promise<LearningAttemp
   } finally { client.release(); }
 }
 
+async function findBlockingWeek(client: PoolClient, scope: LearningScope, weekNumber: number): Promise<number | null> {
+  const prereqIds = prerequisiteWeekModuleIds(weekNumber);
+  if (!prereqIds.length) return null;
+  const { rows } = await client.query<{ module_id: string }>(
+    `SELECT module_id FROM learning_attempts
+     WHERE enrollment_id=$1 AND student_id=$2 AND course_id=$3 AND version=$4
+       AND module_id = ANY($5::text[]) AND completed_at IS NOT NULL`,
+    [scope.enrollmentId, scope.studentId, learningCourseId, version, prereqIds],
+  );
+  return firstIncompleteWeekBefore(weekNumber, rows.map(row => row.module_id));
+}
+
+export async function readBlockingWeek(scope: LearningScope, moduleId: string): Promise<number | null> {
+  const definition = definitions.get(moduleId);
+  if (!definition || definition.weekNumber <= 1) return null;
+  const client = await learningPool().connect();
+  try {
+    return await findBlockingWeek(client, scope, definition.weekNumber);
+  } finally { client.release(); }
+}
+
 export async function saveAttempt(scope: LearningScope, revision: number, checkpoint: LearningCheckpoint, moduleId = pilotModuleId) {
   const definition = definitions.get(moduleId);
   if (!definition) throw new Error("Unknown module");
   const client = await learningPool().connect();
   try {
     await client.query("BEGIN");
+    const blockingWeek = await findBlockingWeek(client, scope, definition.weekNumber);
+    if (blockingWeek !== null) {
+      await client.query("ROLLBACK");
+      return { locked: true as const, blockingWeek };
+    }
     await client.query("INSERT INTO learning_course_versions(course_id,version,title) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING", [learningCourseId, version, "AI for Young Creators"]);
     await client.query("INSERT INTO learning_enrolments(enrollment_id,student_id,course_id,course_version) VALUES ($1,$2,$3,$4) ON CONFLICT DO NOTHING", [scope.enrollmentId, scope.studentId, learningCourseId, version]);
     const match = await client.query("SELECT 1 FROM learning_enrolments WHERE enrollment_id=$1 AND student_id=$2 AND course_id=$3 AND course_version=$4", [scope.enrollmentId, scope.studentId, learningCourseId, version]);

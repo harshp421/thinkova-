@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import { NextRequest } from "next/server";
 import { ROADMAP_WEEKS } from "@shared/data/roadmap-modules";
 import { initialCheckpoint } from "@shared/lib/learning-checkpoint";
+import { firstIncompleteWeekBefore, isWeekUnlocked, prerequisiteWeekModuleIds } from "@shared/lib/learning-progression";
 import { evaluateGame, validCheckpoint } from "../backend/learning/evaluate";
 
 const fixture = vi.hoisted(() => ({ role: "PARENT", userId: "parent-a", student: "learner-a" }));
@@ -24,6 +25,24 @@ const quiz = Object.fromEntries(module.check.questions.map(question => [question
 it("rejects skipped steps and invalid quiz completion", () => {
   expect(validCheckpoint(initialCheckpoint, { step: 5, hook, game, quiz }, module)).toBe(false);
   expect(validCheckpoint({ step: 4, hook, game, quiz: {} }, { step: 5, hook, game, quiz: {} }, module)).toBe(false);
+});
+
+it("locks week 2 and later until every module of all prior weeks is complete", () => {
+  const week1Ids = ROADMAP_WEEKS[0]!.modules.map(item => item.id);
+  const partialWeek1 = week1Ids.slice(0, -1);
+
+  expect(prerequisiteWeekModuleIds(1)).toEqual([]);
+  expect(prerequisiteWeekModuleIds(2)).toEqual(week1Ids);
+  expect(isWeekUnlocked(1, [])).toBe(true);
+  expect(isWeekUnlocked(2, [])).toBe(false);
+  expect(isWeekUnlocked(2, partialWeek1)).toBe(false);
+  expect(firstIncompleteWeekBefore(2, partialWeek1)).toBe(1);
+  expect(isWeekUnlocked(2, week1Ids)).toBe(true);
+  expect(firstIncompleteWeekBefore(2, week1Ids)).toBeNull();
+  expect(isWeekUnlocked(3, week1Ids)).toBe(false);
+  expect(firstIncompleteWeekBefore(3, week1Ids)).toBe(2);
+  expect(isWeekUnlocked(2, [], 1)).toBe(true);
+  expect(isWeekUnlocked(3, [], 1)).toBe(false);
 });
 
 it("validates the five existing game types using module-specific choices", () => {
