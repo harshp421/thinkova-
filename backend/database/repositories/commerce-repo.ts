@@ -48,6 +48,12 @@ export interface AssessmentWithRelations {
   user: UserEntity;
 }
 
+function phoneLookupValues(phone: string) {
+  const digits = phone.replace(/\D/g, "");
+  const indian = digits.length === 10 ? digits : /^91\d{10}$/.test(digits) ? digits.slice(2) : null;
+  return [...new Set([digits, ...(indian ? [indian, "91" + indian, "+91" + indian] : [])])].filter(Boolean);
+}
+
 export interface ICommerceRepository {
   getOrdersAwaitingPayment(thresholdMinutes: number): Promise<OrderWithRelations[]>;
   getInstallmentBalance(enrollment: EnrollmentEntity, userId: string): Promise<number | null>;
@@ -491,14 +497,18 @@ export class PreSchemaCommerceRepository implements ICommerceRepository {
   }
 
   async getUserByEmail(email: string): Promise<UserEntity | null> {
-    const list = await this.router.find<UserEntity>("users", { email: email.toLowerCase().trim() }, undefined, "commerce");
+    const list = await this.router.find<UserEntity>("users", { email: email.toLowerCase().trim() }, { limit: 1 }, "commerce");
     return list.length > 0 && list[0] ? list[0] : null;
   }
 
   async getUserByPhone(phone: string): Promise<UserEntity | null> {
     if (!phone || !phone.trim()) return null;
-    const list = await this.router.find<UserEntity>("users", { phone: phone.trim() }, undefined, "commerce");
-    return list.length > 0 && list[0] ? list[0] : null;
+    const exact = phone.trim();
+    const matches = await this.router.find<UserEntity>(
+      "users", { phone: { $in: [...new Set([exact, ...phoneLookupValues(exact)])] } }, { limit: 2 }, "commerce",
+    );
+    if (matches.length > 1) throw new Error("Ambiguous account phone.");
+    return matches[0] ?? null;
   }
 
   async getStudentById(studentId: string): Promise<StudentEntity | null> {

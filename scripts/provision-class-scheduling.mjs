@@ -8,6 +8,7 @@ const { values } = parseArgs({
   options: {
     apply: { type: "boolean" },
     "admin-indexes-only": { type: "boolean" },
+    "commerce-indexes-only": { type: "boolean" },
     "dashboard-only": { type: "boolean" },
     "feedback-indexes-only": { type: "boolean" },
     "recording-indexes-only": { type: "boolean" },
@@ -130,6 +131,38 @@ async function main() {
     const commerce = commerceClient.db();
     if (schools.databaseName !== "thinkova_schools" || commerce.databaseName !== "thinkova_commerce") {
       throw new Error("Expected thinkova_schools and thinkova_commerce. Verify your target URI database names.");
+    }
+    if (values["commerce-indexes-only"]) {
+      const targets = [
+        ["users", { id: 1 }], ["users", { email: 1 }], ["users", { phone: 1 }],
+        ["students", { parentUserId: 1 }], ["students", { id: 1 }],
+        ["enrollments", { studentId: 1 }], ["enrollments", { cohortBatchId: 1, status: 1, studentId: 1 }],
+        ["orders", { enrollmentId: 1, createdAt: -1 }],
+        ["payments", { orderId: 1 }], ["sessions", { id: 1 }],
+        ["sessions", { expiresAt: 1 }, { expireAfterSeconds: 0 }],
+      ];
+      for (const [name, key, options] of targets) {
+        const collection = commerce.collection(name);
+        const indexes = await collection.indexes().catch(error => {
+          if (error.code === 26) return [];
+          throw error;
+        });
+        const existing = indexes.find(index => JSON.stringify(index.key) === JSON.stringify(key)
+          && !index.hidden && !index.partialFilterExpression && !index.sparse
+          && (!index.collation || index.collation.locale === "simple"));
+        if (existing && (!options || existing.expireAfterSeconds === options.expireAfterSeconds)) {
+          console.log("Verified", name, existing.name);
+          continue;
+        }
+        console.log(existing ? "TTL configuration differs:" : "Missing", name, Object.keys(key).join(","));
+        if (!values.apply) continue;
+        if (existing) {
+          await commerce.command({ collMod: name, index: { name: existing.name, expireAfterSeconds: 0 } });
+        } else {
+          await collection.createIndex(key, options);
+        }
+      }
+      return;
     }
     if (values["feedback-indexes-only"]) {
       await schools.command({ ping: 1 });

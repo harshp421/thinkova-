@@ -1,11 +1,42 @@
 export const TEST_ADMIN_EMAIL = "gunvanth-admin@gmail.com";
 export const TEST_ADMIN_ID = "admin_test_gunvanth";
+export const PROD_TEST_ADMIN_EMAIL = "prod-test-admin@thinkova.ai";
+export const PROD_TEST_ADMIN_ID = "admin_prod_test_thinkova";
+export const PROD_TEST_TUTOR_EMAIL = "prod-test-tutor@thinkova.ai";
+export const PROD_TEST_TUTOR_ID = "tutor_prod_test_thinkova";
+export const PROD_TEST_TUTOR_PROFILE_ID = "profile_prod_test_thinkova";
+export const PROD_TEST_STUDENT_EMAIL = "prod-test-student@thinkova.ai";
+export const PROD_TEST_STUDENT_ID = "student_prod_test_thinkova";
 export const TEST_TUTOR_EMAIL = "gunvanth-tutor@gmail.com";
 export const TEST_TUTOR_ID = "tutor_test_gunvanth";
 export const TEST_TUTOR_PROFILE_ID = "profile_test_gunvanth";
 
 export function isTestAdmin(user: { id?: string; userId?: string; email?: string }) {
   return (user.id || user.userId) === TEST_ADMIN_ID || user.email?.toLowerCase() === TEST_ADMIN_EMAIL;
+}
+
+export function isProdTestAdmin(user: { id?: string; userId?: string; email?: string }) {
+  return (user.id || user.userId) === PROD_TEST_ADMIN_ID || user.email?.toLowerCase() === PROD_TEST_ADMIN_EMAIL;
+}
+
+export function prodTestAdminEnabled() {
+  return process.env.THINKOVA_DISABLE_PROD_TEST_ADMIN !== "true" && process.env.THINKOVA_DISABLE_PROD_TEST_ACCOUNTS !== "true";
+}
+
+export function isProdTestTutor(user: { id?: string; userId?: string; email?: string }) {
+  return (user.id || user.userId) === PROD_TEST_TUTOR_ID || user.email?.toLowerCase() === PROD_TEST_TUTOR_EMAIL;
+}
+
+export function prodTestTutorEnabled() {
+  return process.env.THINKOVA_DISABLE_PROD_TEST_TUTOR !== "true" && process.env.THINKOVA_DISABLE_PROD_TEST_ACCOUNTS !== "true";
+}
+
+export function isProdTestStudent(user: { id?: string; userId?: string; email?: string }) {
+  return (user.id || user.userId) === PROD_TEST_STUDENT_ID || user.email?.toLowerCase() === PROD_TEST_STUDENT_EMAIL;
+}
+
+export function prodTestStudentEnabled() {
+  return process.env.THINKOVA_DISABLE_PROD_TEST_STUDENT !== "true" && process.env.THINKOVA_DISABLE_PROD_TEST_ACCOUNTS !== "true";
 }
 
 export function testAdminEnabled() {

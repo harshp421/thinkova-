@@ -1,5 +1,28 @@
 import { authFailure } from "@backend/lib/auth-failure";
-import { isTestAdmin, testAdminEnabled, TEST_ADMIN_ID, TEST_ADMIN_EMAIL, isTestTutor, testTutorEnabled, TEST_TUTOR_ID, TEST_TUTOR_EMAIL, TEST_TUTOR_PROFILE_ID } from "@backend/lib/test-admin";
+import {
+  isTestAdmin,
+  testAdminEnabled,
+  TEST_ADMIN_ID,
+  TEST_ADMIN_EMAIL,
+  isProdTestAdmin,
+  prodTestAdminEnabled,
+  PROD_TEST_ADMIN_ID,
+  PROD_TEST_ADMIN_EMAIL,
+  isProdTestTutor,
+  prodTestTutorEnabled,
+  PROD_TEST_TUTOR_ID,
+  PROD_TEST_TUTOR_EMAIL,
+  PROD_TEST_TUTOR_PROFILE_ID,
+  isProdTestStudent,
+  prodTestStudentEnabled,
+  PROD_TEST_STUDENT_ID,
+  PROD_TEST_STUDENT_EMAIL,
+  isTestTutor,
+  testTutorEnabled,
+  TEST_TUTOR_ID,
+  TEST_TUTOR_EMAIL,
+  TEST_TUTOR_PROFILE_ID,
+} from "@backend/lib/test-admin";
 import { NextRequest, NextResponse } from "next/server";
 import { dbManager, dbRouter } from "@backend/database/client";
 import { createSessionToken, setSessionCookie } from "@backend/lib/auth-session";
@@ -13,6 +36,15 @@ export async function POST(req: NextRequest) {
     const password = String(body.password || "").trim();
     if (identifier.toLowerCase() === TEST_ADMIN_EMAIL && !testAdminEnabled()) {
       return NextResponse.json({ error: "Test administrator is available only in development." }, { status: 403 });
+    }
+    if (identifier.toLowerCase() === PROD_TEST_ADMIN_EMAIL && !prodTestAdminEnabled()) {
+      return NextResponse.json({ error: "Production test administrator is disabled." }, { status: 403 });
+    }
+    if (identifier.toLowerCase() === PROD_TEST_TUTOR_EMAIL && !prodTestTutorEnabled()) {
+      return NextResponse.json({ error: "Production test tutor is disabled." }, { status: 403 });
+    }
+    if (identifier.toLowerCase() === PROD_TEST_STUDENT_EMAIL && !prodTestStudentEnabled()) {
+      return NextResponse.json({ error: "Production test student is disabled." }, { status: 403 });
     }
     if (identifier.toLowerCase() === TEST_TUTOR_EMAIL && !testTutorEnabled()) {
       return NextResponse.json({ error: "Test tutor is available only in local or development." }, { status: 403 });
@@ -69,7 +101,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Administrator account disabled." }, { status: 403 });
     }
 
-    const isMatch = verifyPassword(password, user.passwordHash);
+    const isMatch = await verifyPassword(password, user.passwordHash);
     if (!isMatch) {
       return NextResponse.json(
         {
@@ -84,6 +116,14 @@ export async function POST(req: NextRequest) {
     if (isTestTutor(user) && (!testTutorEnabled() || user.id !== TEST_TUTOR_ID ||
         user.email !== TEST_TUTOR_EMAIL || user.role !== "TUTOR")) {
       return NextResponse.json({ error: "Test tutor is available only in local or development." }, { status: 403 });
+    }
+    if (isProdTestTutor(user) && (!prodTestTutorEnabled() || user.id !== PROD_TEST_TUTOR_ID ||
+        user.email !== PROD_TEST_TUTOR_EMAIL || user.role !== "TUTOR")) {
+      return NextResponse.json({ error: "Production test tutor is disabled." }, { status: 403 });
+    }
+    if (isProdTestStudent(user) && (!prodTestStudentEnabled() || user.id !== PROD_TEST_STUDENT_ID ||
+        user.email !== PROD_TEST_STUDENT_EMAIL || user.role !== "PARENT")) {
+      return NextResponse.json({ error: "Production test student is disabled." }, { status: 403 });
     }
     if (portal !== undefined && !(
       (portal === "student" && user.role === "PARENT") ||
@@ -110,6 +150,30 @@ export async function POST(req: NextRequest) {
       setSessionCookie(response, token);
       return response;
     }
+    if (isProdTestAdmin(user)) {
+      if (
+        !prodTestAdminEnabled() ||
+        user.id !== PROD_TEST_ADMIN_ID ||
+        user.email !== PROD_TEST_ADMIN_EMAIL ||
+        user.role !== "SUPER_ADMIN" ||
+        portal !== "admin" ||
+        user.bypassAdminTwoFactor !== true
+      ) {
+        return NextResponse.json({ error: "Production test administrator login is not enabled for this account." }, { status: 403 });
+      }
+      if (req.headers.get("content-type")?.split(";")[0] !== "application/json") {
+        return NextResponse.json({ error: "Use the admin login page." }, { status: 403 });
+      }
+      const token = await createSessionToken({
+        userId: user.id, email: user.email, username: user.username,
+        fullName: user.fullName || "Production Test Admin", role: "SUPER_ADMIN",
+      }, req.headers.get("user-agent"));
+      const response = NextResponse.json({ success: true, redirectTo: "/admin" }, {
+        headers: { "Cache-Control": "no-store" },
+      });
+      setSessionCookie(response, token);
+      return response;
+    }
     if (user.role === "SUPER_ADMIN") {
       if (portal !== "admin" || !user.email || req.headers.get("content-type")?.split(";")[0] !== "application/json") {
         return NextResponse.json({error:"Use the admin login page for email verification."},{status:403});
@@ -125,6 +189,7 @@ export async function POST(req: NextRequest) {
       }, { limit: 1 }, "schools");
       tutorProfileId = active?.id;
       if (isTestTutor(user) && tutorProfileId !== TEST_TUTOR_PROFILE_ID) tutorProfileId = undefined;
+      if (isProdTestTutor(user) && tutorProfileId !== PROD_TEST_TUTOR_PROFILE_ID) tutorProfileId = undefined;
       if (!tutorProfileId) {
         return NextResponse.json({ error: "Your tutor profile needs administrator approval before sign-in.", code: "TUTOR_INACTIVE" }, { status: 403 });
       }

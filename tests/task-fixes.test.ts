@@ -11,7 +11,14 @@ import { GET as getProgress } from "../backend/app/api/learning/progress/route";
 import { getStudentProgressData } from "@shared/data/progress-data";
 import { dbManager } from "../backend/database/client";
 import { createSessionToken } from "../backend/lib/auth-session";
+import { notificationDispatcher } from "../backend/notifications/dispatcher";
 import { hashPassword } from "../backend/auth/crypto";
+
+const { afterCallbacks } = vi.hoisted(() => ({ afterCallbacks: [] as Array<() => Promise<void>> }));
+vi.mock("next/server", async (importOriginal) => ({
+  ...await importOriginal<typeof import("next/server")>(),
+  after: (callback: () => Promise<void>) => afterCallbacks.push(callback),
+}));
 
 describe("8 Core Tasks - Verification & Integration Tests", () => {
   const testUserId = `usr_test_${Date.now()}`;
@@ -27,7 +34,7 @@ describe("8 Core Tasks - Verification & Integration Tests", () => {
       username: "kavita",
       email: "kavita.verma@example.com",
       phone: "9876543210",
-      passwordHash: hashPassword("securePassword123"),
+      passwordHash: await hashPassword("securePassword123"),
       role: "PARENT" as const,
       isPhoneVerified: true,
       isEmailVerified: true,
@@ -187,12 +194,22 @@ describe("8 Core Tasks - Verification & Integration Tests", () => {
       }),
     });
 
+    const email = vi.spyOn(notificationDispatcher, "sendEmail").mockRejectedValueOnce(new Error("provider offline"));
+    const whatsapp = vi.spyOn(notificationDispatcher, "sendWhatsApp").mockResolvedValueOnce({} as Awaited<ReturnType<typeof notificationDispatcher.sendWhatsApp>>);
     const signupRes = await postSignup(signupReq);
     expect(signupRes.status).toBe(200);
     const signupData = await signupRes.json();
     expect(signupData.success).toBe(true);
     expect(signupData.user.phone).toBe(signupPhone);
     expect(signupData.user.fullName).toBe("Vikram Malhotra");
+    expect(email).not.toHaveBeenCalledWith(expect.objectContaining({ to: signupEmail }));
+    expect(whatsapp).not.toHaveBeenCalledWith(expect.objectContaining({ to: signupPhone }));
+    expect(afterCallbacks).toHaveLength(1);
+    await afterCallbacks.pop()!();
+    expect(email).toHaveBeenCalledWith(expect.objectContaining({ to: signupEmail }));
+    expect(whatsapp).toHaveBeenCalledWith(expect.objectContaining({ to: signupPhone }));
+    email.mockRestore();
+    whatsapp.mockRestore();
   });
 
   it("Student profile state: Newly created ward starts as not enrolled, no fake course progression", async () => {

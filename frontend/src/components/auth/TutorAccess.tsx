@@ -87,7 +87,7 @@ export function TutorAccess({ invite = false, redirect }: { invite?: boolean; re
           sizes="(max-width: 760px) 100vw, 47vw"
           className={css.photo}
           src={
-            invite && step !== 3 ? "/images/tutor/6623b3514e90dc15.png" : "/images/tutor/6492dc08da3f6834.png"
+            invite && step !== 3 ? "/images/tutor/6623b3514e90dc15.webp" : "/images/tutor/6492dc08da3f6834.webp"
           }
         />
         <Link href="/" className={css.logo}>

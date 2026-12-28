@@ -1,7 +1,8 @@
-import { describe, it, expect, beforeEach } from "vitest";
+import { describe, it, expect, beforeEach, vi } from "vitest";
 import { NextRequest } from "next/server";
 import {
   checkRateLimit,
+  checkSharedRateLimit,
   getClientIp,
   clearRateLimitStore,
   createRateLimitExceededResponse,
@@ -224,4 +225,31 @@ describe("Public Endpoints Rate-Limiter & Bot / Carding Protection", () => {
       expect(json.message).toContain("Allowed 10 requests per window");
     });
   });
+});
+
+it("uses one shared sliding-window decision and rejects unavailable multi-replica protection", async () => {
+  const headers = new Headers({ "cf-connecting-ip": "192.0.2.4" });
+  vi.stubEnv("UPSTASH_REDIS_REST_URL", "https://rate.example.test");
+  vi.stubEnv("UPSTASH_REDIS_REST_TOKEN", "fixture");
+  vi.stubEnv("RATE_LIMIT_NAMESPACE", "fixture");
+  vi.stubEnv("THINKOVA_MULTI_REPLICA", "true");
+  const redis = vi.fn<typeof fetch>().mockResolvedValue(Response.json({ result: [0, 0, 61_000, 60_000] }));
+  vi.stubGlobal("fetch", redis);
+  try {
+    await expect(checkSharedRateLimit("/api/auth/login", headers)).resolves.toMatchObject({
+      allowed: false, remaining: 0, retryAfterSeconds: 1,
+    });
+    const request = redis.mock.calls[0]?.[1];
+    expect(JSON.parse(String(request?.body))).toMatchObject([
+      "EVAL", expect.stringContaining("ZREMRANGEBYSCORE"), 1,
+      "fixture:rate:/api/auth/login:192.0.2.4", 60_000, 10, expect.any(String),
+    ]);
+    await expect(checkSharedRateLimit("/api/learning/videos", headers)).resolves.toBeNull();
+    expect(redis).toHaveBeenCalledTimes(1);
+    vi.stubEnv("UPSTASH_REDIS_REST_TOKEN", undefined);
+    await expect(checkSharedRateLimit("/api/auth/login", headers)).rejects.toThrow("Shared rate limiter unavailable");
+  } finally {
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+  }
 });

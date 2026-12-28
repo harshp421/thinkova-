@@ -159,7 +159,7 @@ export async function activateInvitation(input: unknown) {
     isEmailVerified: false,
     consentTimestamp: new Date(),
     createdAt: new Date(),
-    passwordHash: hashPassword(data.password),
+    passwordHash: await hashPassword(data.password),
   };
 
   // The identity and profile must commit together. Mongo sessions belong to one client.

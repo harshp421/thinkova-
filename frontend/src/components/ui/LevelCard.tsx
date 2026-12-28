@@ -33,7 +33,6 @@ export function LevelCard({
 }) {
   const { level, week, title, summary, topics, makes, parentsSee, image, icon } = data;
   const Icon = ICON_MAP[icon] ?? Award;
-  const hasCustomIcon = level >= 1 && level <= 8;
 
   return (
     <article
@@ -53,8 +52,7 @@ export function LevelCard({
           src={image.src}
           alt={image.alt}
           fill
-          unoptimized
-          quality={100}
+          quality={85}
           sizes="(min-width:1024px) 275px, (min-width:640px) 250px, 100vw"
           className={cn(
             "h-full w-full object-cover object-top transition-all duration-700 ease-out",
@@ -80,34 +78,15 @@ export function LevelCard({
       {/* ── RIGHT COLUMN: Content (Exact Figma sample media_1793197567948_60a7d2c6.png) ── */}
       <div className="flex flex-col justify-between p-6 sm:p-7 lg:py-6 lg:px-7">
         <div>
-          {/* Header Row: Custom Illustrated Peach Icon Tile + Title side by side */}
           <div className="flex items-center gap-3.5 sm:gap-4">
-            {hasCustomIcon ? (
-              <div
-                className={cn(
-                  "size-12 sm:size-14 shrink-0 overflow-hidden rounded-2xl transition-all duration-300",
-                  isActive ? "ring-2 ring-[#ff6020]/30 shadow-sm scale-105" : ""
-                )}
-              >
-                <Image
-                  src={`/images/curriculum/icons/level-${level}.png`}
-                  alt={`${title} icon`}
-                  width={56}
-                  height={56}
-                  className="h-full w-full object-contain"
-                  unoptimized
-                />
-              </div>
-            ) : (
-              <div
-                className={cn(
-                  "flex size-12 sm:size-14 shrink-0 items-center justify-center rounded-2xl bg-[#feece3] transition-all duration-300",
-                  isActive ? "ring-2 ring-[#ff6020]/30 shadow-sm scale-105" : ""
-                )}
-              >
-                <Icon aria-hidden className="size-6 text-[#ff6020] stroke-[2]" />
-              </div>
-            )}
+            <div
+              className={cn(
+                "flex size-12 sm:size-14 shrink-0 items-center justify-center rounded-2xl bg-[#feece3] transition-all duration-300",
+                isActive ? "ring-2 ring-[#ff6020]/30 shadow-sm scale-105" : ""
+              )}
+            >
+              <Icon aria-hidden className="size-6 text-[#ff6020] stroke-[2]" />
+            </div>
             <h3
               id={`level-${level}-title`}
               className="font-display text-[24px] sm:text-[28px] lg:text-[30px] font-semibold leading-tight tracking-[-0.03em] text-[#111216]"

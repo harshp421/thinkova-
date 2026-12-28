@@ -1,5 +1,5 @@
 import { authFailure } from "@backend/lib/auth-failure";
-import { NextRequest, NextResponse } from "next/server";
+import { after, NextRequest, NextResponse } from "next/server";
 import { dbManager } from "@backend/database/client";
 import { notificationDispatcher } from "@backend/notifications/dispatcher";
 import { createSessionToken, setSessionCookie } from "@backend/lib/auth-session";
@@ -42,8 +42,6 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Password must be at least 6 characters." }, { status: 400 });
     }
 
-    const cleanPhone = phone.replace(/\D/g, "");
-    const phone10 = cleanPhone.length === 12 && cleanPhone.startsWith("91") ? cleanPhone.slice(2) : cleanPhone;
     // A failed lookup must never be treated as an available email or phone.
     try {
       if (await dbManager.commerce.getUserByEmail(email)) {
@@ -51,21 +49,18 @@ export async function POST(req: NextRequest) {
           { error: "An account with this email already exists. Please log in instead." }, { status: 409 }
         );
       }
-      const phone12 = cleanPhone.length === 10 ? `91${cleanPhone}` : cleanPhone;
-      for (const candidate of new Set([cleanPhone, phone10, phone12])) {
-        if (await dbManager.commerce.getUserByPhone(candidate)) {
-          return NextResponse.json(
-            { error: "An account with this mobile number already exists. Please log in instead or use another number." },
-            { status: 409 }
-          );
-        }
+      if (await dbManager.commerce.getUserByPhone(phone)) {
+        return NextResponse.json(
+          { error: "An account with this mobile number already exists. Please log in instead or use another number." },
+          { status: 409 }
+        );
       }
     } catch {
       return NextResponse.json({ error: "Account lookup unavailable. Please retry." }, { status: 503 });
     }
     const userId = `usr_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
     const username = (fullName.split(" ")[0] || "parent").toLowerCase() + Math.floor(Math.random() * 899 + 100);
-    const passwordHash = password ? hashPassword(password) : undefined;
+    const passwordHash = password ? await hashPassword(password) : undefined;
     const user = {
       id: userId,
       fullName,
@@ -82,13 +77,12 @@ export async function POST(req: NextRequest) {
 
     // Save to dynamic database layer
     await dbManager.commerce.upsertUser(user);
-    console.log(`[Auth Signup] User persisted to database: ${user.id} (${user.email})`);
 
-    // Automation: Dispatch welcome email & optional WhatsApp confirmation
-    try {
+    // Dispatch after the HTTP response via the server lifecycle.
+    const welcome = async () => {
       const baseUrl = (process.env.NEXT_PUBLIC_SITE_URL || "https://www.thinkova.ai").replace(/\/$/, "");
 
-      await notificationDispatcher.sendEmail({
+      const deliveries: Promise<unknown>[] = [notificationDispatcher.sendEmail({
         to: email,
         subject: `Welcome to ThinkOva, ${fullName}! Set up your child's profile`,
         text: `Hello ${fullName},\n\nThank you for creating your parent account at ThinkOva. The next step is to tell us about your child so we can tailor their learning track.\n\nVisit: ${baseUrl}/tell-us-child\n\nWarm regards,\nThe ThinkOva Team`,
@@ -112,19 +106,19 @@ export async function POST(req: NextRequest) {
           </div>
         `,
         metadata: { userId, event: "PARENT_SIGNUP" },
-      });
+      })];
 
       if (whatsappUpdates) {
-        await notificationDispatcher.sendWhatsApp({
+        deliveries.push(notificationDispatcher.sendWhatsApp({
           to: phone,
           templateName: "welcome_parent_orientation",
           fallbackText: `Hi ${fullName}, welcome to ThinkOva! We'll send your child's weekly milestone reports and batch timings here. Add your child's details at ${baseUrl}/tell-us-child to begin.`,
           metadata: { userId, event: "PARENT_SIGNUP" },
-        });
+        }));
       }
-    } catch (dispatchErr) {
-      console.warn("[Auth Signup] Notification dispatch non-fatal warning:", dispatchErr);
-    }
+      const results = await Promise.allSettled(deliveries);
+      if (results.some(result => result.status === "rejected")) console.warn("[Auth Signup] Welcome delivery failed", userId);
+    };
 
     // Issue session token
     const token = await createSessionToken({
@@ -146,6 +140,7 @@ export async function POST(req: NextRequest) {
     });
 
     setSessionCookie(response, token);
+    after(welcome);
     return response;
   } catch (err: unknown) {
     const message = err instanceof Error ? err.message : "Internal server error";

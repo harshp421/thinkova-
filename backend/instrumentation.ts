@@ -15,7 +15,10 @@ export async function register() {
           error instanceof Error ? error.name : "UnknownError");
       }
     }
-    if (process.env.ENABLE_RECORDING_WORKER !== "false") {
+    const multiReplica = process.env.THINKOVA_MULTI_REPLICA === "true";
+    const inlineRecording = process.env.ENABLE_RECORDING_WORKER === "true" ||
+      (process.env.NODE_ENV === "development" && process.env.ENABLE_RECORDING_WORKER !== "false");
+    if (!multiReplica && inlineRecording) {
       const { startRecordingWorker } = await import("./recordings/source-worker");
       startRecordingWorker();
     }
@@ -27,9 +30,10 @@ export async function register() {
       const { startSignupRetries } = await import("./notifications/signup-retry");
       await startSignupRetries();
     }
-    const shouldAutoStart =
+    const shouldAutoStart = !multiReplica && (
       process.env.ENABLE_INTERNAL_CRON === "true" ||
-      (process.env.NODE_ENV === "development" && process.env.ENABLE_INTERNAL_CRON !== "false");
+      (process.env.NODE_ENV === "development" && process.env.ENABLE_INTERNAL_CRON !== "false")
+    );
 
     if (shouldAutoStart) {
       const { initScheduler } = await import("./cron/scheduler");

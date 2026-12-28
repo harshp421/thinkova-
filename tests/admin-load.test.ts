@@ -1,3 +1,4 @@
+import { readPaymentHomeTotals, refreshPaymentHomeTotals } from "../backend/admin/payments";
 import { adminDashboardDb } from "../backend/database/admin-dashboard";
 import { globalCronEngine } from "../backend/cron/engine";
 import { randomUUID } from "node:crypto";
@@ -67,6 +68,13 @@ it.skipIf(!uri || process.env.THINKOVA_STRESS !== "1")("loads every admin read a
       await dashboard.collection("class_sessions").createIndex({ batchId: 1, courseId: 1, startsAt: -1 });
       await dashboard.collection("class_attendance").createIndex({ studentId: 1, batchId: 1, courseId: 1, classId: 1 });
       await dashboard.collection("tutor_recording_publications").createIndex({ courseId: 1, batchId: 1, publishedAt: -1 });
+    });
+    await refreshPaymentHomeTotals();
+    await driver.withDatabase(async db => {
+      const summaries = await Promise.all(Array.from({ length: 32 }, () => readPaymentHomeTotals(db)));
+      expect(summaries.every(row => row && row.asOf instanceof Date &&
+        typeof row.collected === "number" && typeof row.failed === "number" && typeof row.awaiting === "number")).toBe(true);
+      expect(await db.collection("dashboard_payment_totals").countDocuments()).toBe(1);
     });
     const request = (name: string, method = "GET", body?: object) => new NextRequest("https://example.test/api/admin/" + name,
       { method, headers: { authorization: "Bearer " + token, "content-type": "application/json" }, body: body && JSON.stringify(body) });

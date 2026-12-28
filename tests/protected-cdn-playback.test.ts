@@ -500,6 +500,16 @@ describe("Protected CDN Playback, Auth, Format & Range Seeking", () => {
       expect(await master.text()).toContain("stream=playlist&height=240&studentId=stu_cdn_1");
       const playlist=await (await view("stream=playlist&height=240")).text();
       expect(playlist).toContain("#EXT-X-BYTERANGE:376@1880");
+      vi.stubEnv("VIDEO_DIRECT_HLS_MEDIA", "true");
+      const directPlaylist = await view("stream=playlist&height=240");
+      expect(directPlaylist.headers.get("cache-control")).toBe("private, no-store");
+      const directMedia = (await directPlaylist.text()).split("\n").find(line => line.startsWith("https://"));
+      const directUrl = new URL(directMedia!);
+      expect(directUrl.searchParams.get("sp")).toBe("r");
+      expect(directUrl.searchParams.get("rsct")).toBe("video/mp2t");
+      expect(Date.parse(directUrl.searchParams.get("se")!) - Date.now()).toBeLessThanOrEqual(300_000);
+      expect(directUrl.pathname).toMatch(/\.ts$/);
+      vi.stubEnv("VIDEO_DIRECT_HLS_MEDIA", undefined);
       expect(playlist).not.toContain("sig=");
       expect((await view("stream=media&height=360")).status).toBe(404);
       expect((await view("stream=media&height=240&studentId=wrong")).status).toBe(404);

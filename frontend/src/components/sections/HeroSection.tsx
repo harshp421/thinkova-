@@ -71,7 +71,7 @@ export function HeroSection() {
       {/* Right Hero Image Panel */}
       <div className="pointer-events-none absolute inset-y-0 right-0 w-[55%] select-none overflow-hidden">
         <Image
-          src="/images/hero-lab-student.png"
+          src="/images/hero-lab-student.webp"
           alt="Student holding autonomous robotics rover in a computer lab"
           fill
           priority

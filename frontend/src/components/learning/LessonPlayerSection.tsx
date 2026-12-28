@@ -201,7 +201,7 @@ export function LessonPlayerSection({
   useEffect(() => {
     void fetchTutorVideo();
     function poll() { if (!document.hidden && navigator.onLine) void fetchTutorVideo(true); }
-    const timer = setInterval(poll, 5000);
+    const timer = setInterval(poll, 60_000);
     document.addEventListener("visibilitychange", poll);
     window.addEventListener("online", poll);
     return () => {

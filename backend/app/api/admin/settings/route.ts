@@ -154,13 +154,13 @@ export function POST(req: NextRequest) {
       }
       if (input.action === "password") {
         if (!session) throw new DashboardError(401, "Sign in again.");
-        if (!user.passwordHash || !verifyPassword(input.current, user.passwordHash))
+        if (!user.passwordHash || !(await verifyPassword(input.current, user.passwordHash)))
           throw new DashboardError(422, "Current password is incorrect.");
         const hashes: string[] = [user.passwordHash, ...(user.adminPasswordHistory ?? [])].slice(0, 3);
-        if (hashes.some(hash => verifyPassword(input.next, hash)))
+        if ((await Promise.all(hashes.map(hash => verifyPassword(input.next, hash)))).some(Boolean))
           throw new DashboardError(422, "Choose a password different from your last three.");
         const result = await users.updateOne({ _id: user._id, passwordHash: user.passwordHash }, {
-          $set: { passwordHash: hashPassword(input.next), adminPasswordHistory: hashes.slice(0, 2) },
+          $set: { passwordHash: await hashPassword(input.next), adminPasswordHistory: hashes.slice(0, 2) },
           $unset: { resetPasswordToken: "", resetPasswordExpires: "" },
         });
         if (!result.modifiedCount) throw new DashboardError(409, "Password changed. Try again.");

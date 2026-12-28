@@ -1,7 +1,7 @@
 import type { CurriculumLevel } from "@/types";
 
 const img = (n: number, w: number, h: number, alt: string) => ({
-  src: `/images/curriculum/level-${n}-color.png`,
+  src: `/images/curriculum/level-${n}-color.webp`,
   width: w,
   height: h,
   alt,

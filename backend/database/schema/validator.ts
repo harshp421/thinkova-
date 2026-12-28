@@ -156,6 +156,8 @@ export class PreSchemaValidator {
       passwordHash: data.passwordHash ? String(data.passwordHash) : undefined,
       resetPasswordToken: data.resetPasswordToken ? String(data.resetPasswordToken) : undefined,
       resetPasswordExpires: data.resetPasswordExpires ? this.toDate(data.resetPasswordExpires, "User", "resetPasswordExpires") : undefined,
+      ...(typeof data.adminDisabled === "boolean" ? { adminDisabled: data.adminDisabled } : {}),
+      ...(typeof data.bypassAdminTwoFactor === "boolean" ? { bypassAdminTwoFactor: data.bypassAdminTwoFactor } : {}),
     };
   }
 

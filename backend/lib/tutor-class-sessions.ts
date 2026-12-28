@@ -456,6 +456,9 @@ export async function studentLiveClasses(req: NextRequest) {
           }));
           return response({success:true,studentId,isEnrolled:!!scope.length,nextLiveClass:upcomingSchedule[0]??null,upcomingSchedule});
         }
+        if (req.nextUrl.searchParams.get("activeOnly") === "1") {
+          return response({ success: true, classes: sessions });
+        }
         const replays = await loadReplays();
         const historyScope = enrollments.filter(allowsLive).map(item => ({
           batchId: item.cohortBatchId, courseId: item.courseId!,

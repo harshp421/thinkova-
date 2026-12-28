@@ -51,6 +51,7 @@ describe("Meeting link policy", () => {
   });
 });
 
+const fixturePassword = await hashPassword("fixture-password-123");
 const disposableUri = process.env.THINKOVA_CLASS_TEST_MONGO_URI;
 if (disposableUri && !/^mongodb:\/\/127\.0\.0\.1:\d+\/thinkova_class_test\?directConnection=true$/.test(disposableUri)) {
   throw new Error("Class integration tests require a dedicated loopback test database.");
@@ -63,7 +64,7 @@ describe.skipIf(!disposableUri)("Tutor scheduling with a MongoDB replica set", (
   const unique = randomUUID();
   const user = {
     id: `user_${unique}`, fullName: "Fixture Tutor", username: "fixture-tutor",
-    email: `${unique}@example.test`, role: "TUTOR", passwordHash: hashPassword("fixture-password-123"),
+    email: `${unique}@example.test`, role: "TUTOR", passwordHash: fixturePassword,
   };
   const batchId = `batch_${unique}`;
   const courseId = `course_${unique}`;
@@ -164,6 +165,9 @@ describe.skipIf(!disposableUri)("Tutor scheduling with a MongoDB replica set", (
     expect(learner.classes.map((row: { id: string }) => row.id)).toEqual([ids.live]);
     expect(learner.completedClasses).toEqual([expect.objectContaining({ id: ids.ended, status: "COMPLETED" })]);
     expect(learner.completedClasses[0]).not.toHaveProperty("meetingUrl");
+    const quickRefresh = await studentClasses(authReq(parentUrl + "&activeOnly=1", parent));
+    expect(await quickRefresh.json()).toEqual({ success: true, classes: learner.classes });
+    expect((await studentClasses(authReq(parentUrl + "&activeOnly=1", other))).status).toBe(404);
     const feedbackPath = "/api/learning/feedback";
     const input = { studentId, classId: ids.ended, rating: 2, positive: ["Fun activities"], improvements: ["Audio or video"],
       comment: "=test", recommend: false, shareName: false };

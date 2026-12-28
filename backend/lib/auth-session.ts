@@ -1,5 +1,28 @@
 import { dbRouter } from "@backend/database/router/db-router";
-import { isTestAdmin, testAdminEnabled, TEST_ADMIN_ID, TEST_ADMIN_EMAIL, isTestTutor, testTutorEnabled, TEST_TUTOR_ID, TEST_TUTOR_EMAIL, TEST_TUTOR_PROFILE_ID } from "./test-admin";
+import {
+  isTestAdmin,
+  testAdminEnabled,
+  TEST_ADMIN_ID,
+  TEST_ADMIN_EMAIL,
+  isProdTestAdmin,
+  prodTestAdminEnabled,
+  PROD_TEST_ADMIN_ID,
+  PROD_TEST_ADMIN_EMAIL,
+  isProdTestTutor,
+  prodTestTutorEnabled,
+  PROD_TEST_TUTOR_ID,
+  PROD_TEST_TUTOR_EMAIL,
+  PROD_TEST_TUTOR_PROFILE_ID,
+  isProdTestStudent,
+  prodTestStudentEnabled,
+  PROD_TEST_STUDENT_ID,
+  PROD_TEST_STUDENT_EMAIL,
+  isTestTutor,
+  testTutorEnabled,
+  TEST_TUTOR_ID,
+  TEST_TUTOR_EMAIL,
+  TEST_TUTOR_PROFILE_ID,
+} from "./test-admin";
 import crypto from "crypto";
 import { cookies } from "next/headers";
 import type { NextResponse } from "next/server";
@@ -121,6 +144,12 @@ export function signedSessionClaims(token: string): AuthSessionPayload | null {
     payload = JSON.parse(base64UrlDecode(body)) as AuthSessionPayload;
     if (isTestAdmin(payload) && (!testAdminEnabled() || payload.userId !== TEST_ADMIN_ID ||
         payload.email !== TEST_ADMIN_EMAIL || payload.role !== "SUPER_ADMIN")) return null;
+    if (isProdTestAdmin(payload) && (!prodTestAdminEnabled() || payload.userId !== PROD_TEST_ADMIN_ID ||
+        payload.email !== PROD_TEST_ADMIN_EMAIL || payload.role !== "SUPER_ADMIN")) return null;
+    if (isProdTestTutor(payload) && (!prodTestTutorEnabled() || payload.userId !== PROD_TEST_TUTOR_ID ||
+        payload.email !== PROD_TEST_TUTOR_EMAIL || payload.role !== "TUTOR" || payload.tutorProfileId !== PROD_TEST_TUTOR_PROFILE_ID)) return null;
+    if (isProdTestStudent(payload) && (!prodTestStudentEnabled() || payload.userId !== PROD_TEST_STUDENT_ID ||
+        payload.email !== PROD_TEST_STUDENT_EMAIL || payload.role !== "PARENT")) return null;
     if (isTestTutor(payload) && (!testTutorEnabled() || payload.userId !== TEST_TUTOR_ID ||
         payload.email !== TEST_TUTOR_EMAIL || payload.role !== "TUTOR" || payload.tutorProfileId !== TEST_TUTOR_PROFILE_ID)) return null;
     if (!payload.sessionId || !Number.isFinite(payload.expiresAt) || Date.now() >= payload.expiresAt) {
@@ -140,6 +169,7 @@ export interface VerifiedUserAccount {
   phone?: string;
   role: string;
   adminDisabled?: boolean;
+  bypassAdminTwoFactor?: boolean;
 }
 
 export interface VerifiedSessionContext {
@@ -182,6 +212,7 @@ async function verifyAccountWithUser(payload: AuthSessionPayload): Promise<Verif
   ]);
   if (!account || account.role !== payload.role || account.email !== payload.email) return null;
   if (payload.role === "SUPER_ADMIN" && account.adminDisabled) return null;
+  if (isProdTestAdmin(payload) && account.bypassAdminTwoFactor !== true) return null;
   if (payload.role === "TUTOR" && payload.tutorProfileId && !tutorMatches[0]) return null;
   return Date.now() < payload.expiresAt ? { session: payload, account } : null;
 }

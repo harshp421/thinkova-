@@ -90,21 +90,21 @@ const solutionItems = [
   {
     title: "Understand it",
     body: "How AI learns from examples, and why its answers need checking.",
-    image: "/images/solution-understand-color.png",
+    image: "/images/solution-understand-color.webp",
     icon: "/images/solution/icon-understand.png",
     alt: "A smiling boy holding a stack of books",
   },
   {
     title: "Use it safely",
     body: "Private information stays private. Tools are approved and managed by us.",
-    image: "/images/solution-safely-color.png",
+    image: "/images/solution-safely-color.webp",
     icon: "/images/solution/icon-safely.png",
     alt: "Two children smiling at a laptop together",
   },
   {
     title: "Build with it",
     body: "Each child designs, builds and tests an AI helper for a real problem.",
-    image: "/images/solution-build-color.png",
+    image: "/images/solution-build-color.webp",
     icon: "/images/solution/icon-build.png",
     alt: "A girl raising her hand next to classmates with laptops",
   },
@@ -363,7 +363,7 @@ export function MobileView() {
           onClick={() => setHeroColored((v) => !v)}
         >
           <Image
-            src="/images/hero-student-hd.png"
+            src="/images/hero-student-hd.webp"
             alt="A student with headphones using a laptop"
             fill
             priority
