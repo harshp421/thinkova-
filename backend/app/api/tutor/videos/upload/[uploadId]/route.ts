@@ -5,6 +5,7 @@ import { verifyTutorVideoAccess } from "@backend/lib/tutor-access";
 import { verifyVideoUpload, videoUploadUrl } from "@backend/lib/video-uploads";
 import { publishRecording, stagedPreview } from "@backend/recordings/review";
 import { storeVideoStream } from "@backend/recordings/store-video";
+import { recordingFailure } from "@backend/recordings/job-failure";
 import { queueSourceUpload, receiveSourceChunk } from "@backend/recordings/source-chunks";
 import { applyVideoCors, checkVideoApiCors } from "@backend/lib/video-api-cors";
 
@@ -51,14 +52,16 @@ async function handle(req: NextRequest, { params }: Context) {
           req.headers.get("x-chunk-sha256") ?? "", req);
         return NextResponse.json({ success: true });
       }
-      if (req.method === "POST" && upload.status !== "READY") await queueSourceUpload(upload);
-      const status = upload.status === "READY" ? "READY" : req.method === "POST" ? "queued" : upload.job?.state ?? "UPLOADING";
+      const current = req.method === "POST" && upload.status !== "READY" ? await queueSourceUpload(upload) : upload;
+      const finished = ["READY", "PENDING_REVIEW", "REJECTED"].includes(current.status);
+      const status = finished ? current.status : current.job?.state ?? "UPLOADING";
       return NextResponse.json({
-        success: true, videoId: upload.id, status, progress: upload.job?.progress ?? 0,
-        chunkSize: upload.chunkSize, chunks: upload.chunks ?? {}, sourceIdentity: upload.sourceIdentity,
-        error: upload.job?.state === "failed" ? "Processing failed. Retry the staged recording." : undefined,
-        videoUrl: status === "READY" ? videoUploadUrl(upload.id) : undefined,
-      }, { headers: { "Cache-Control": "private, no-store" } });
+        success: true, videoId: current.id, status, progress: finished ? 100 : current.job?.progress ?? 0,
+        phase: current.job?.phase,
+        chunkSize: current.chunkSize, chunks: current.chunks ?? {}, sourceIdentity: current.sourceIdentity,
+        error: recordingFailure(current),
+        videoUrl: status === "READY" ? videoUploadUrl(current.id) : undefined,
+      }, { status: req.method === "POST" && !finished ? 202 : 200, headers: { "Cache-Control": "private, no-store" } });
     }
     if (req.method === "GET") {
       if (upload.reviewRequired && ["STAGED", "PENDING_REVIEW", "APPROVED"].includes(upload.status)) return stagedPreview(upload);

@@ -53,7 +53,9 @@ const stamp = (value: string) =>
     timeZone: "Asia/Kolkata",
   });
 async function json(url: string, init?: RequestInit) {
-  const response = await fetch(url, { cache: "no-store", ...init });
+  const deadline = AbortSignal.timeout(15_000);
+  const signal = init?.signal ? AbortSignal.any([init.signal, deadline]) : deadline;
+  const response = await fetch(url, { cache: "no-store", ...init, signal });
   const body = await response.json();
   if (!response.ok) throw Error(body.error || "Unable to complete the request.");
   return body;
@@ -341,6 +343,7 @@ export function TutorSettings({
   activity = [],
   classes = [],
   feedError = "",
+  retryFeed,
 }: {
   section: "profile" | "notifications";
   signOut: () => void;
@@ -348,6 +351,7 @@ export function TutorSettings({
   activity?: Activity[];
   classes?: Upcoming[];
   feedError?: string;
+  retryFeed?: () => void;
 }) {
   const path = useSyncExternalStore(
     subscribe,
@@ -480,7 +484,10 @@ export function TutorSettings({
           detail="Important updates about your classes, learners and portfolio reviews."
         />
         {messages}
-        {(feedError || extraError) && <p role="status">Some activity sources are temporarily unavailable.</p>}
+        {(feedError || extraError) && <p role="status">Some activity sources are temporarily unavailable. <button onClick={() => {
+          if (extraError) setRefresh(value => value + 1);
+          if (feedError) retryFeed?.();
+        }}>Retry notifications</button></p>}
         <div className={s.columns}>
           <Card
             title="Recent activity"

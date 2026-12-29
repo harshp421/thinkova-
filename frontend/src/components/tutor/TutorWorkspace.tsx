@@ -105,6 +105,7 @@ export function TutorWorkspace({
   children,
   questions,
   doubtError,
+  retryDoubts,
   openBatch,
 }: {
   section: TutorSection;
@@ -115,6 +116,7 @@ export function TutorWorkspace({
   children: ReactNode;
   questions: Question[];
   doubtError: string;
+  retryDoubts: () => void;
   openBatch: (id: string) => void;
 }) {
   const [menu, setMenu] = useState(false);
@@ -180,12 +182,15 @@ export function TutorWorkspace({
     window.scrollTo(0, 0);
   };
   const lastOverviewFetch = useRef(0);
+  const [overviewRefresh, setOverviewRefresh] = useState(0);
+  const [overviewFailed, setOverviewFailed] = useState(false);
   useEffect(() => {
     setNow(new Date());
     setError("");
     if (!["dashboard", "batches", "notifications", "reviews", "recordings", "builder"].includes(section)) return;
     if (lastOverviewFetch.current && Date.now() - lastOverviewFetch.current < 30000) return;
     const controller = new AbortController();
+    setOverviewFailed(false);
     async function load(url: string) {
       const res = await fetch(url, { cache: "no-store",
         signal: AbortSignal.any([controller.signal, AbortSignal.timeout(12000)]),
@@ -201,6 +206,7 @@ export function TutorWorkspace({
       if (!controller.signal.aborted) setSummary(data);
       return true;
     }).catch(() => {
+      if (!controller.signal.aborted) setOverviewFailed(true);
       report("Tutor overview");
       return false;
     });
@@ -217,7 +223,7 @@ export function TutorWorkspace({
       }
     });
     return () => controller.abort();
-  }, [section]);
+  }, [section, overviewRefresh]);
   const [profileCard,setProfileCard]=useState<{fullName:string;roleTitle:string;photo:string}>();
   const [supportAwaiting, setSupportAwaiting] = useState(0);
   const syncProfile=useCallback((profile:{fullName:string;roleTitle:string;photo:string})=>setProfileCard(profile),[]);
@@ -337,7 +343,7 @@ export function TutorWorkspace({
       <main id="main" className={css.content}>
         {error && <p role="alert">{error}</p>}
         {section === "batches" ? (
-          summary && !error ? (
+          summary ? (
             <BatchExplorer
               data={summary}
               classes={classes}
@@ -348,9 +354,11 @@ export function TutorWorkspace({
                 openBatch(id);
               }}
             />
-          ) : !error ? (
+          ) : overviewFailed ? (
+            <button onClick={() => setOverviewRefresh(value => value + 1)}>Retry loading batches</button>
+          ) : (
             <p role="status">Loading batches…</p>
-          ) : null
+          )
         ) : home ? (
           <>
             <div className={css.greeting}>
@@ -564,7 +572,13 @@ export function TutorWorkspace({
         {section === "builder" && <CourseBuilder />}
         {section === "help" && <TutorHelpPanel onCountsChange={syncSupportCounts} />}
         {section === "feedback" && <ClassFeedbackInbox />}
-        {(section === "profile" || section === "notifications") && <TutorSettings section={section} signOut={signOut} onProfile={syncProfile} activity={activity} classes={classes} feedError={error || doubtError}/>}
+        {(section === "profile" || section === "notifications") && <TutorSettings section={section} signOut={signOut} onProfile={syncProfile} activity={activity} classes={classes} feedError={error || doubtError} retryFeed={() => {
+          if (error) {
+            lastOverviewFetch.current = 0;
+            setOverviewRefresh(value => value + 1);
+          }
+          if (doubtError) retryDoubts();
+        }}/>}
         {children}
         {section==="reviews"&&<Portfolios onReviewed={id=>setSummary(old=>old&&({...old,reviews:old.reviews.filter(w=>w.id!==id)}))}/>}
         {home && <button className={css.assessmentsLink} onClick={()=>navigate("assessments")}>Assessments</button>}

@@ -28,7 +28,8 @@ export function AdminUpload({ session }: { session: TutorClassSession }) {
           setMessage(result.error || "Processing failed.");
           return;
         }
-        setMessage("Processing recording · " + result.progress + "%");
+        setMessage(result.status === "queued" ? "Recording queued. Waiting for the processing worker." :
+          "Processing recording · " + result.progress + "%");
       } catch {
         if (c.signal.aborted) return;
         setMessage("Reconnecting to processing job…");
@@ -81,13 +82,21 @@ export function AdminUpload({ session }: { session: TutorClassSession }) {
         </label>
       )}
       <p role="status">{message}</p>
+      {failed && <p>Recording ID {job}</p>}
       {failed && (
         <button
-          onClick={() =>
-            queueRecording(job)
-              .then(() => setFailed(false))
-              .catch(() => setMessage("Retry failed."))
-          }
+          disabled={busy}
+          onClick={async () => {
+            setBusy(true);
+            try {
+              await queueRecording(job);
+              setFailed(false);
+            } catch (error) {
+              setMessage(error instanceof Error ? error.message : "Could not queue the recording again.");
+            } finally {
+              setBusy(false);
+            }
+          }}
         >
           Retry processing
         </button>

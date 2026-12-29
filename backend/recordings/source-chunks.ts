@@ -70,11 +70,24 @@ export async function receiveSourceChunk(upload: VideoUploadEntity, index: numbe
 export async function queueSourceUpload(upload: VideoUploadEntity) {
   if (!upload.job && Date.now() >= new Date(upload.expiresAt).getTime()) throw new Error("Upload ticket expired.");
   if (Object.keys(upload.chunks ?? {}).length !== chunkCount(upload)) throw new Error("Source chunks are still missing.");
-  await recordingDriver().withDatabase(db => db.collection<VideoUploadEntity>("video_uploads").updateOne(
-    { id: upload.id, status: { $in: ["UPLOADING", "STAGED"] }, $or: [
-      { job: { $exists: false }, expiresAt: { $gt: new Date() } }, { "job.state": "failed" },
-    ] },
-    { $set: { "job.state": "queued", "job.retryAt": new Date(), "job.attempts": 0, "job.progress": upload.job?.progress ?? 0 },
-      $unset: { "job.error": "" } },
-  ));
+  return recordingDriver().withDatabase(async db => {
+    const rows = db.collection<VideoUploadEntity>("video_uploads");
+    const now = new Date();
+    const queued = await rows.findOneAndUpdate(
+      { id: upload.id, status: { $in: ["UPLOADING", "STAGED"] }, $or: [
+        { job: { $exists: false }, expiresAt: { $gt: now } }, { "job.state": "failed" },
+      ] },
+      { $set: { "job.state": "queued", "job.retryAt": now, "job.updatedAt": now, "job.attempts": 0,
+        "job.progress": upload.job?.progress ?? 0 },
+        $unset: { "job.error": "" } },
+      { returnDocument: "after" },
+    );
+    if (queued) return queued;
+    // A retry can race another request, a worker claim, completion, or deletion.
+    const current = await rows.findOne({ id: upload.id });
+    if (current && (["READY", "PENDING_REVIEW", "REJECTED"].includes(current.status) ||
+      (["UPLOADING", "STAGED"].includes(current.status) &&
+        (current.job?.state === "queued" || current.job?.state === "running")))) return current;
+    throw new Error("The recording is no longer available to process. Reload the recording status.");
+  });
 }

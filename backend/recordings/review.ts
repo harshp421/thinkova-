@@ -99,9 +99,12 @@ export async function publishRecording(upload: VideoUploadEntity, signal: AbortS
         : undefined;
       await transferRecordingBlocks(config, upload.blobName, file, sizeBytes, upload.contentType, signal, onTransferProgress, token ? 3 : 1);
       properties = await getAzureVideoProperties(config, upload.blobName);
-    } catch {
-      // A retry may race a successful commit or lose the commit response.
+    } catch (error) {
       signal.throwIfAborted();
+      const fileError = (error as NodeJS.ErrnoException | undefined)?.code;
+      if (token && (["ENOENT", "EACCES", "EPERM", "ENOSPC", "EROFS"].includes(fileError ?? "") ||
+        (error instanceof Error && error.message === "Staged file size mismatch."))) throw error;
+      // A retry may race a successful commit or lose the commit response.
       properties = await getAzureVideoProperties(config, upload.blobName);
       if (!properties) throw new Error("Azure transfer was interrupted. Resume with the same recording ID.");
     }
