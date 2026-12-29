@@ -9,18 +9,22 @@ import { decideRecording, recordingDriver } from "@backend/recordings/review";
 import { videoUploadUrl } from "@backend/lib/video-uploads";
 import { tutorDashboardDb } from "@backend/database/tutor-dashboard";
 import { published } from "@backend/admin/builder";
+import { recordingFailure } from "@backend/recordings/job-failure";
 import { recordingChecklist } from "@shared/lib/recording-review";
 import { allowsReplay } from "@backend/lib/enrolment-access";
 import type { EnrollmentEntity } from "@backend/database/types";
 
 const projection = { _id: 0, id: 1, originalFileName: 1, title: 1, description: 1, courseId: 1, courseTitle: 1,
-  batchId: 1, weekNumber: 1, status: 1, "job.state": 1, "job.progress": 1, "job.phase": 1, "job.updatedAt": 1, metadata: 1, tutorName: 1,
+  batchId: 1, weekNumber: 1, status: 1, "job.state": 1, "job.progress": 1, "job.phase": 1, "job.updatedAt": 1, "job.error": 1, metadata: 1, tutorName: 1,
   createdAt: 1, completedAt: 1, uploadedAt: 1, classId: 1, sizeBytes: 1, storedSizeBytes: 1,
   approvalRequired: 1, review: 1, replacesId: 1, supersededBy: 1, "renditions.height": 1, "deletion.error": 1, "deletion.requestedAt": 1 };
 const statuses: VideoUploadEntity["status"][] = ["UPLOADING", "STAGED", "PENDING_REVIEW", "APPROVED", "REJECTED", "READY", "UNPUBLISHED", "DELETING"];
 const playable = (row: { status: string }) => ["READY", "PENDING_REVIEW", "REJECTED"].includes(row.status);
-const playbackSummary = ({ renditions, ...row }: VideoUploadEntity) => ({
-  ...row, adaptive: Boolean(renditions?.length), ...(playable(row) ? { videoUrl: videoUploadUrl(row.id) } : {}),
+const playbackSummary = ({ renditions, job, ...row }: VideoUploadEntity) => ({
+  ...row,
+  ...(job ? { job: { state: job.state, progress: job.progress, phase: job.phase, updatedAt: job.updatedAt,
+    failure: recordingFailure({ status: row.status, job }) } } : {}),
+  adaptive: Boolean(renditions?.length), ...(playable(row) ? { videoUrl: videoUploadUrl(row.id) } : {}),
 });
 
 export async function GET(req: NextRequest) {

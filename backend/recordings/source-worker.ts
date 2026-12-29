@@ -10,6 +10,7 @@ import { ensureFastStartMp4 } from "./compress";
 import { inspectPlaybackFormat, probeRecording } from "./probe";
 import { chunkCount, sourceDigest, sourceDirectory } from "./source-chunks";
 import { publishRecording, recordingDriver, stagingPath } from "./review";
+import { recordingFailure } from "./job-failure";
 import { cleanExpiredRecordingStaging } from "./staging-cleanup";
 import { processRecordingDeletions } from "./delete";
 
@@ -368,10 +369,15 @@ export async function runNextRecording(stage: RecordingStage, shutdown?: AbortSi
       return;
     }
     const attempts = upload.job?.attempts ?? 1;
-    await collection.updateOne(scope,
-      { $set: { "job.state": attempts >= 3 ? "failed" : "queued", "job.retryAt": new Date(Date.now() + 15_000),
-        "job.error": error instanceof Error ? error.message : "Recording processing interrupted." },
-        $unset: { "job.token": "", "job.leaseUntil": "" } });
+    const message = error instanceof Error ? error.message : "Recording processing interrupted.";
+    const state = attempts >= 3 ? "failed" : "queued";
+    const updated = await collection.findOneAndUpdate(scope,
+      { $set: { "job.state": state, "job.retryAt": new Date(Date.now() + 15_000),
+        "job.error": message, "job.updatedAt": new Date() },
+        $unset: { "job.token": "", "job.leaseUntil": "" } }, { returnDocument: "after" });
+    if (updated && state === "failed") {
+      console.error("[Recording worker] Job failed", { recordingId: upload.id, stage, reason: recordingFailure(updated) });
+    }
   } finally { clearInterval(timer); }
 }
 

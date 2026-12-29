@@ -16,14 +16,14 @@ import { ReviewRecording } from "./ReviewRecording";
 type Entry = {
   id: string; originalFileName: string; title?: string; description?: string; courseId: string; courseTitle?: string;
   batchId?: string; weekNumber: number; status: string; videoUrl?: string; tutorName?: string;
-  job?: { state: string; progress: number; phase?: string; updatedAt?: string }; createdAt: string; completedAt?: string;
+  job?: { state: string; progress: number; phase?: string; updatedAt?: string; failure?: string }; createdAt: string; completedAt?: string;
   deletion?: { error?: string };
   metadata?: { durationSeconds?: number };
   approvalRequired?: boolean;
   adaptive?: boolean;
 };
 type ClassRow = TutorClassSession & { published?: boolean };
-type Catalog = { assignments: ClassAssignment[]; classes: ClassRow[]; hasMore: boolean };
+type Catalog = { assignments: ClassAssignment[]; classes: ClassRow[]; };
 const endpoint = "/api/admin/recordings";
 const titleOf = (row: Entry) => row.title || row.originalFileName.replace(/\.(mp4|mov|webm|m4v)$/i, "");
 const stateOf = (row: Entry) => row.status === "DELETING" ? "Deleting" : row.status === "READY" ? "Published" : row.status === "PENDING_REVIEW" ? "To review" : row.status === "REJECTED" ? "Changes requested" : row.status === "UNPUBLISHED" ? "Unpublished" : row.job?.state === "failed" ? "Processing failed" : row.job ? "Processing" : "Uploading";
@@ -43,6 +43,8 @@ export default function PublishedRecordings() {
   const [message, setMessage] = useState("");
   const [error, setError] = useState("");
   const [refresh, setRefresh] = useState(0);
+  const [catalogLoading, setCatalogLoading] = useState(false);
+  const [catalogError, setCatalogError] = useState("");
   const [busy, setBusy] = useState(false);
   const [stage, setStage] = useState<"list" | "details" | "audience" | "confirmation">("list");
   const [file, setFile] = useState<File>();
@@ -91,17 +93,23 @@ export default function PublishedRecordings() {
   useEffect(() => {
     if (stage !== "audience") return;
     const controller = new AbortController();
-    const query = new URLSearchParams({ view: "completed", ...(courseId ? { courseId } : {}), ...(batchId ? { batchId } : {}) });
-    void fetch("/api/tutor/class-sessions?" + query, { signal: controller.signal, cache: "no-store" }).then(async res => {
+    setCatalogLoading(true);
+    setCatalogError("");
+    const query = new URLSearchParams({ view: "recording", ...(courseId && batchId ? { courseId, batchId } : {}) });
+    void fetch("/api/tutor/class-sessions?" + query, {
+      signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)]), cache: "no-store",
+    }).then(async res => {
       const data = await res.json();
       if (!res.ok) throw Error(data.error);
       if (!controller.signal.aborted) setCatalog(previous => ({
-        ...data,
-        assignments: [...new Map([...(previous?.assignments || []), ...data.assignments].map((assignment: ClassAssignment) => [
-          assignment.courseId + ":" + assignment.batchId, assignment,
-        ])).values()] as ClassAssignment[],
+        classes: data.classes,
+        assignments: courseId && batchId ? previous?.assignments ?? data.assignments : data.assignments,
       }));
-    }).catch(err => { if (!controller.signal.aborted) setError(err.message); });
+    }).catch(() => {
+      if (!controller.signal.aborted) setCatalogError("Could not load recording classes.");
+    }).finally(() => {
+      if (!controller.signal.aborted) setCatalogLoading(false);
+    });
     return () => controller.abort();
   }, [stage, courseId, batchId, refresh]);
 
@@ -186,7 +194,7 @@ export default function PublishedRecordings() {
         {row.status === "READY" && <><button className={s.link} onClick={() => select(row)}>View recording →</button><button onClick={() => confirmUnpublish(row)}>Unpublish</button></>}
         {row.status === "READY" && row.approvalRequired && <button onClick={() => setReviewId(row.id)}>Review details</button>}
         {["PENDING_REVIEW","REJECTED"].includes(row.status) && <button className={s.link} onClick={() => setReviewId(row.id)}>{row.status === "PENDING_REVIEW" ? "Review →" : "View review →"}</button>}
-        {row.status !== "DELETING" && row.job?.state === "failed" && <button onClick={() => void retry(row.id)} disabled={busy}>Retry processing</button>}
+        {row.status !== "DELETING" && row.job?.state === "failed" && <><span className={s.muted}>{row.job.failure}</span><button onClick={() => void retry(row.id)} disabled={busy}>Retry processing</button></>}
         {row.status === "DELETING" ? <><span className={s.muted}>{row.deletion?.error || "Waiting for storage deletion"}</span>
           {row.deletion?.error && <button className={s.danger} onClick={() => confirmDelete(row)} disabled={busy}>Retry deletion</button>}</> :
           <button className={s.danger} onClick={() => confirmDelete(row)} disabled={busy}>Delete recording</button>}
@@ -202,17 +210,22 @@ export default function PublishedRecordings() {
       <div className={s.actions}><button onClick={reset}>Cancel</button><button className={s.primary} disabled={!file || !title.trim()} onClick={() => setStage("audience")}>Continue</button></div>
     </section><section className={s.card}><h2>Upload guidance</h2><p>Use MP4 or MOV. Give the recording the same title as the class. You’ll choose the audience in the next step.</p></section></div>}
     {stage === "audience" && <div className={s.columns}><section className={s.card}><h2>Recording access</h2><p>Only eligible learners in the selected batch can view this recording.</p>
+      {catalogLoading && <p role="status">Loading recording classes…</p>}
+      {catalogError && <p role="alert">{catalogError} <button onClick={() => setRefresh(value => value + 1)}>Retry</button></p>}
+      {!catalogLoading && !catalogError && catalog && !choices.length && <p>No eligible completed classes. Check that the course and tutor assignment are active.</p>}
+      {!catalogLoading && !catalogError && batchId && !catalog?.classes.length && <p>No eligible completed classes for this batch.</p>}
       <label>Course<select value={courseId} disabled={busy} onChange={e => { setCourse(e.target.value); setBatch(""); setClass(""); }}><option value="">Choose course</option>{choices.map(([id,name]) => <option key={id} value={id}>{name}</option>)}</select></label>
       <label>Batch<select value={batchId} disabled={busy || !courseId} onChange={e => { setBatch(e.target.value); setClass(""); }}><option value="">Choose batch</option>{batches.map(row => <option key={row.batchId} value={row.batchId}>{row.batchCode}</option>)}</select></label>
       <label>Class session<select value={classId} disabled={busy || !batchId} onChange={e => setClass(e.target.value)}><option value="">Choose completed class</option>{catalog?.classes.filter(row => row.batchId === batchId && row.courseId === courseId).map(row => <option key={row.id} value={row.id}>{date(row.startsAt)} · {row.title}</option>)}</select></label>
       {message && <p role="status">{message}</p>}
-      <div className={s.actions}><button disabled={busy} onClick={() => setStage("details")}>Back</button><button className={s.primary} disabled={busy || !session || !user} onClick={() => void publish()}>{busy ? "Uploading…" : "Upload and publish"}</button></div>
+      <div className={s.actions}><button disabled={busy} onClick={() => setStage("details")}>Back</button><button className={s.primary} disabled={busy || catalogLoading || !!catalogError || !session || !user} onClick={() => void publish()}>{busy ? "Uploading…" : "Upload and publish"}</button></div>
     </section><section className={s.card}><h2>Recording access</h2><p><strong>{title}</strong></p><p>Visibility · Batch only</p><p>{assignment?.courseTitle || "Select course"} · {assignment?.batchCode || "Select batch"}</p></section></div>}
     {stage === "confirmation" && <section className={s.card}><h2>{job?.status === "READY" ? <><CheckCircle2 size={24} /> Recording published</> : job?.job?.state === "failed" ? "Processing failed" : heading}</h2>
       <p>{title}</p><p>{assignment?.courseTitle} · {assignment?.batchCode}</p>
       {job?.status !== "READY" && <><p role="status">{job?.job?.progress ?? 0}% · {job?.status === "UPLOADING" || job?.status === "STAGED" ? phaseOf(job) : stateOf(job || { status: "UPLOADING" } as Entry)}</p>
         <progress className={s.progress} max={100} value={job?.job?.progress ?? 0} aria-label="Recording processing progress" />
         {job?.job?.updatedAt && <p className={s.muted}>Last progress update {formatDate(job.job.updatedAt, { timeStyle: "medium" })}</p>}</>}
+      {job?.job?.failure && <p role="status">{job.job.failure}</p>}
       <div className={s.actions}>{job?.job?.state === "failed" && <button disabled={busy} onClick={() => void retry(job.id)}>Retry processing</button>}
         {job?.status === "READY" && <button onClick={() => select(job)}>View recording →</button>}
         {job?.status === "PENDING_REVIEW" && <button className={s.primary} onClick={() => setReviewId(job.id)}>Review recording →</button>}

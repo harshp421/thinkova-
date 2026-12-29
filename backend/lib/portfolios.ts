@@ -77,6 +77,7 @@ export async function roster(filter: {
 }) {
   const commerce = database("commerce"),
     schools = database("schools");
+  const batchPickerOnly = !filter.studentId && !filter.tutorUserId && !filter.batchId && !filter.termId;
   const studentBatches = filter.studentId
     ? await commerce.withDatabase((db) =>
         db
@@ -96,6 +97,8 @@ export async function roster(filter: {
         ...(filter.batchId ? { id: filter.batchId } : studentBatches ? { id: { $in: studentBatches } } : {}),
       })
       .toArray();
+    const batchOptions = batches.map((b) => ({ id: String(b.id), batchCode: String(b.batchCode) }));
+    if (batchPickerOnly) return { batches: batchOptions, pairs: new Map<string, string | undefined>() };
     const ids = batches.map((b) => b.id);
     const links = await db
       .collection("batch_course_assignments")
@@ -109,10 +112,10 @@ export async function roster(filter: {
     const pairs = new Map(
       links.map((l) => [JSON.stringify([l.batchId, l.courseId]), titles.get(l.courseId)]),
     );
-    return { batches: batches.map((b) => ({ id: String(b.id), batchCode: String(b.batchCode) })), pairs };
+    return { batches: batchOptions, pairs };
   });
   if (filter.batchId && !groups.batches.length) deny();
-  if (!filter.studentId && !filter.tutorUserId && !filter.batchId && !filter.termId)
+  if (batchPickerOnly)
     return { batches: groups.batches, terms: [] as Term[] };
   const enrollments = await commerce.withDatabase((db) =>
     db

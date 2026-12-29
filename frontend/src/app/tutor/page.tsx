@@ -90,6 +90,7 @@ function TutorDashboard() {
   const [isLoading, setIsLoading] = useState<boolean>(true);
   const [tutorProfile, setTutorProfile] = useState<{ id: string; fullName: string; email: string; bio?: string; status: string; subject?:string; availability?:string } | null>(null);
   const [dataError, setDataError] = useState("");
+  const [batchRetry, setBatchRetry] = useState(0);
   const [batches, setBatches] = useState<TutorBatch[]>([]);
   const [batchId, setBatchId] = useState("");
   const [batch, setBatch] = useState<TutorBatch | null>(null);
@@ -131,7 +132,7 @@ function TutorDashboard() {
       setDataError("");
       try {
         const url = "/api/tutor/batches" + (batchId ? "?batchId=" + encodeURIComponent(batchId) : "");
-        const res = await fetch(url, { cache: "no-store", signal: controller.signal });
+        const res = await fetch(url, { cache: "no-store", signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)]) });
         const data = await res.json();
         if (!res.ok || !data.success) throw new Error(data.error || "Could not load the assigned batch.");
         if (controller.signal.aborted) return;
@@ -147,14 +148,14 @@ function TutorDashboard() {
         setStatusMessage(null);
       } catch (err) {
         if (!controller.signal.aborted) {
-          setDataError(err instanceof Error ? err.message : "Could not load the batch.");
+          setDataError(err instanceof Error && err.name !== "TimeoutError" ? err.message : "Could not load the assigned batch.");
           setBatch(null); setRoster([]); setAssessments([]); setTutorProfile(null);
         }
       } finally { if (!controller.signal.aborted) setIsLoading(false); }
     }
     void loadBatch();
     return () => controller.abort();
-  }, [batchId,needsBatch]);
+  }, [batchId, needsBatch, batchRetry]);
 
   const toggleAttendance = (studentId: string) => {
     setAttendanceMap((prev) => ({
@@ -241,10 +242,10 @@ function TutorDashboard() {
 
   const batchSection = ["roster", "assessments", "schedule"].includes(activeTab);
   return (
-    <TutorWorkspace questions={doubts.items} doubtError={doubts.error} openBatch={id=>{setBatchId(id);setActiveTab("roster")}}
+    <TutorWorkspace questions={doubts.items} doubtError={doubts.error} retryDoubts={doubts.retry} openBatch={id=>{setBatchId(id);setActiveTab("roster")}}
       section={activeTab} select={setActiveTab} name={displayTutorName} initials={displayTutorInitials}
       signOut={() => void logout().catch(() => setDataError("Sign-out failed. Please try again."))}>
-        {dataError && <p role="alert" className="rounded-xl bg-amber-50 p-3 text-sm text-amber-900">{dataError}</p>}
+        {batchSection && dataError && <p role="alert" className="rounded-xl bg-amber-50 p-3 text-sm text-amber-900">{dataError} <button onClick={() => setBatchRetry(value => value + 1)}>Retry</button></p>}
         {batchSection && batches.length > 0 && <label className="block text-sm font-medium">Assigned batch
           <select value={batchId || batch?.id || ""} disabled={isLoading} onChange={e => setBatchId(e.target.value)} className="ml-2 rounded-lg border border-stone-300 bg-white px-3 py-2">
             {!batch && <option value="">Select a batch</option>}

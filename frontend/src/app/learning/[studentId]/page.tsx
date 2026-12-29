@@ -60,6 +60,7 @@ export default function MyLearningPage() {
   const [activeCourseTitle, setActiveCourseTitle] = useState<string>("");
   const [progressRetry, setProgressRetry] = useState(0);
   const [progressUnavailable, setProgressUnavailable] = useState(false);
+  const [progressLoading, setProgressLoading] = useState(true);
   const [isSwitchCourseOpen, setIsSwitchCourseOpen] = useState<boolean>(false);
   const [otherCourses, setOtherCourses] = useState<Array<{ id: string; title: string; batchDate?: string; image?: string }>>([]);
   const [dynamicLevels, setDynamicLevels] = useState<Array<{
@@ -80,12 +81,15 @@ export default function MyLearningPage() {
 
   useEffect(() => {
     const controller = new AbortController();
+    setProgressLoading(Boolean(studentId));
     setProgressUnavailable(false);
     setIsEnrolled(false);
     setActiveCourseId("");
     setActiveCourseTitle("");
     setCompletedLevels(0);
     setDynamicLevels([]);
+    setCompletedVideoWeeks([]);
+    setOtherCourses([]);
     async function load(path: string) {
       for (const timeout of [12_000, 30_000]) {
         try {
@@ -111,7 +115,7 @@ export default function MyLearningPage() {
         if (progressRes?.ok) {
           const data = await progressRes.json();
           const hasEnrolment = Boolean(data.isEnrolled);
-          setIsEnrolled(hasEnrolment);
+          if (hasEnrolment) setIsEnrolled(true);
           if (data.progress?.courseId) {
             setActiveCourseId(data.progress.courseId);
           } else if (data.activeEnrollments?.[0]?.courseId) {
@@ -155,8 +159,9 @@ export default function MyLearningPage() {
           }
         }
       } catch { if (!controller.signal.aborted) setProgressUnavailable(true); }
+      finally { if (!controller.signal.aborted) setProgressLoading(false); }
     }
-    fetchStudentProgress();
+    void fetchStudentProgress();
     return () => controller.abort();
   }, [studentId, requestedCourse, progressRetry]);
 
@@ -584,7 +589,11 @@ export default function MyLearningPage() {
                 </div>
               </div>
 
-              {!isEnrolled ? (
+              {!isEnrolled && progressLoading ? (
+                <p role="status">Checking your course access…</p>
+              ) : !isEnrolled && progressUnavailable ? (
+                <p role="alert">Could not check course access. <button onClick={() => setProgressRetry(value => value + 1)}>Retry</button></p>
+              ) : !isEnrolled ? (
                 <><div className="rounded-[28px] border border-dashed border-[#DCD8CF] bg-white p-8 text-center sm:p-14 shadow-sm">
                   <div className="mx-auto flex size-14 items-center justify-center rounded-2xl bg-[#FFF2EB] text-[#FF6026]">
                     <BookOpen className="size-7" />

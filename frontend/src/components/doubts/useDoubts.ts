@@ -101,6 +101,7 @@ export function useDoubts(query: string, enabled = true, poll = true) {
     items: data.query === query ? data.items : [],
     loading: !!query && data.query !== query && !error,
     error,
+    retry: () => setRefresh((n) => n + 1),
     act,
     busy,
     add,

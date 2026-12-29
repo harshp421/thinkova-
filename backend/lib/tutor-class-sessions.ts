@@ -160,6 +160,44 @@ function audit(db: Db, actorUserId: string, row: StoredClass, action: string, se
   }, { session });
 }
 
+async function recordingCatalog(db: Db, courseId: string | null, batchId: string | null) {
+  const sessions = dashboard(db).collection<StoredClass>("class_sessions");
+  const filter = { status: "COMPLETED" as const, ...(courseId ? { courseId } : {}), ...(batchId ? { batchId } : {}) };
+  const pairs = await sessions.aggregate<{ _id: { batchId: string; courseId: string; tutorId: string } }>([
+    { $match: filter },
+    { $group: { _id: { batchId: "$batchId", courseId: "$courseId", tutorId: "$tutorId" } } },
+  ], { maxTimeMS: 8_000 }).toArray();
+  const batchIds = [...new Set(pairs.map(row => row._id.batchId))];
+  const courseIds = [...new Set(pairs.map(row => row._id.courseId))];
+  const tutorIds = [...new Set(pairs.map(row => row._id.tutorId))];
+  const [batches, links, courses, tutors, hidden] = await Promise.all([
+    db.collection<CohortBatchEntity>("batches").find({ id: { $in: batchIds } }).toArray(),
+    db.collection("batch_course_assignments").find({
+      batchId: { $in: batchIds }, courseId: { $in: courseIds }, status: "ACTIVE",
+    }).toArray(),
+    db.collection<CourseEntity>("courses").find({ id: { $in: courseIds }, status: "ACTIVE" }).toArray(),
+    db.collection<TutorEntity>("tutors").distinct("id", { id: { $in: tutorIds }, status: "ACTIVE" }),
+    generatedSchoolIds(db),
+  ]);
+  const byBatch = new Map(batches.filter(batch => !hidden.includes(batch.schoolId)).map(batch => [batch.id, batch]));
+  const titles = new Map(courses.map(course => [course.id, course.title]));
+  const pairKey = (batch: string, course: string) => JSON.stringify([batch, course]);
+  const active = new Set(links.map(link => pairKey(link.batchId, link.courseId)));
+  const activeTutors = new Set(tutors);
+  const assignments: ClassAssignment[] = pairs.flatMap(({ _id: pair }) => {
+    const batch = byBatch.get(pair.batchId);
+    const title = titles.get(pair.courseId);
+    return batch && title && batch.tutorId === pair.tutorId && activeTutors.has(pair.tutorId)
+      && active.has(pairKey(pair.batchId, pair.courseId))
+      ? [{ batchId: batch.id, batchCode: batch.batchCode, courseId: pair.courseId, courseTitle: title }]
+      : [];
+  }).sort((a, b) => a.courseTitle.localeCompare(b.courseTitle) || a.batchCode.localeCompare(b.batchCode));
+  const selected = courseId && batchId && assignments.some(row => row.courseId === courseId && row.batchId === batchId);
+  const classes = selected ? await sessions.find({ ...filter, tutorId: byBatch.get(batchId!)!.tutorId })
+    .sort({ startsAt: -1, _id: -1 }).limit(50).toArray() : [];
+  return response({ success: true, assignments, classes: classes.map(row => classView(row)) });
+}
+
 export function listTutorClasses(req: NextRequest) {
   return tutorClassRequest(req, async (account, driver) => driver.withDatabase(async (db) => {
     const query = req.nextUrl.searchParams;
@@ -167,6 +205,10 @@ export function listTutorClasses(req: NextRequest) {
     const courseId = query.get("courseId");
     if ((batchId && !classId.safeParse(batchId).success) || (courseId && !classId.safeParse(courseId).success)) {
       throw new ClassError(400, "Invalid class filters.");
+    }
+    if (query.get("view") === "recording") {
+      if (account.role !== "SUPER_ADMIN") throw new ClassError(403, "Administrator access required.");
+      return recordingCatalog(db, courseId, batchId);
     }
     const [tutor, hiddenSchoolIds] = await Promise.all([
       tutorForAccount(db, account),

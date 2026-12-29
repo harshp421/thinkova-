@@ -161,6 +161,13 @@ describe.skipIf(!disposableUri)("Tutor scheduling with a MongoDB replica set", (
         status: "COMPLETED", revision: 4, completedAt: endsAt.toISOString(),
       });
     }
+    const recordingUrl = "/api/tutor/class-sessions?view=recording";
+    expect((await list(req("GET", recordingUrl))).status).toBe(403);
+    const recordingChoices = await (await list(authReq(recordingUrl, admin))).json();
+    expect(recordingChoices.assignments).toEqual(expect.arrayContaining([expect.objectContaining({ batchId, courseId })]));
+    expect(recordingChoices.classes).toEqual([]);
+    const recordingClasses = await (await list(authReq(recordingUrl + "&batchId=" + batchId + "&courseId=" + courseId, admin))).json();
+    expect(recordingClasses.classes).toEqual([expect.objectContaining({ id: ids.ended, status: "COMPLETED" })]);
     const learner = await studentView.json();
     expect(learner.classes.map((row: { id: string }) => row.id)).toEqual([ids.live]);
     expect(learner.completedClasses).toEqual([expect.objectContaining({ id: ids.ended, status: "COMPLETED" })]);

@@ -169,6 +169,7 @@ export function TutorCalendar({ name, history }: { name: string; history: boolea
   const [items, setItems] = useState<Session[]>([]);
   const [assignments, setAssignments] = useState<ClassAssignment[]>([]);
   const [loading, setLoading] = useState(true);
+  const [retry, setRetry] = useState(0);
   const [error, setError] = useState("");
   const [selected, setSelected] = useState(() => key(Date.now()));
   const [id, setId] = useState("");
@@ -228,15 +229,18 @@ export function TutorCalendar({ name, history }: { name: string; history: boolea
       if (controller.signal.aborted || (!hasOpenMeeting && document.hidden) || pending) return;
       pending = true;
       lastLoad = Date.now();
+      const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)]);
       try {
         const all: Session[] = [];
         for (let offset = 0; ; offset += 50) {
           const res = await fetch(path + "?offset=" + offset, {
             cache: "no-store",
-            signal: controller.signal,
+            signal,
           });
           const data = await res.json();
-          if (!res.ok) throw Error(data.error);
+          if (!res.ok || !Array.isArray(data.assignments) || !Array.isArray(data.classes))
+            throw Error(data.error || "Unable to load the calendar.");
+          if (controller.signal.aborted) return;
           if (!offset) setAssignments(data.assignments);
           all.push(...data.classes);
           if (!data.hasMore) break;
@@ -264,10 +268,10 @@ export function TutorCalendar({ name, history }: { name: string; history: boolea
         setItems(all.sort((a, b) => a.startsAt.localeCompare(b.startsAt)));
         setError("");
       } catch (e) {
-        if (!controller.signal.aborted) setError(e instanceof Error ? e.message : "Unable to load calendar.");
+        if (!controller.signal.aborted) setError(e instanceof Error && e.name !== "TimeoutError" ? e.message : "Unable to load the calendar.");
       } finally {
         pending = false;
-        setLoading(false);
+        if (!controller.signal.aborted) setLoading(false);
         if (refreshQueued) {
           refreshQueued = false;
           void load();
@@ -289,7 +293,7 @@ export function TutorCalendar({ name, history }: { name: string; history: boolea
       unsubscribe();
       document.removeEventListener("visibilitychange", load);
     };
-  }, []);
+  }, [retry]);
   const item = items.find((c) => encodeURIComponent(c.id) === id);
   useEffect(() => {
     if (!item) return;
@@ -446,10 +450,10 @@ export function TutorCalendar({ name, history }: { name: string; history: boolea
         </header>
       )}
       {notice && <p role="status">{notice}</p>}
-      {error && <p role="alert">{error}</p>}
+      {error && <p role="alert">{error} <button onClick={() => { setError(""); setLoading(true); setRetry(value => value + 1); }}>Retry</button></p>}
       {loading ? (
-        <p>Loading classes…</p>
-      ) : !id ? (
+        <p role="status">Loading classes…</p>
+      ) : error && !items.length ? null : !id ? (
         <>
           {!history && (
             <section className={s.card}>

@@ -11,12 +11,71 @@ import { dbRouter } from "../backend/database/client";
 import { createTestSession } from "./fixtures";
 import { runNextRecording } from "../backend/recordings/source-worker";
 import { sourceDigest, sourceDirectory } from "../backend/recordings/source-chunks";
+import { GET as uploadStatus, POST as queueUpload } from "../backend/app/api/tutor/videos/upload/[uploadId]/route";
 import { GET as library } from "../backend/app/api/tutor/recordings/route";
 import { GET as playback } from "../backend/app/api/learning/videos/blob/[uploadId]/route";
 import { tutorDashboardDb } from "../backend/database/tutor-dashboard";
 import type { VideoUploadEntity } from "../backend/database/types";
 
 const uri = process.env.THINKOVA_CLASS_TEST_MONGO_URI;
+it.skipIf(!uri)("reports recording status and queues a failed job exactly once", async () => {
+  if (!uri || !/^mongodb:\/\/127\.0\.0\.1:\d+\/thinkova_class_test\?directConnection=true$/.test(uri))
+    throw Error("Disposable Mongo only");
+  const driver = new MongoDatabaseDriver(uri.replace("class_test", "recording_status_" + randomUUID().slice(0, 8)));
+  dbRouter.registerDriver("recording-status", driver);
+  dbRouter.setDomainRoute("schools", "recording-status");
+  dbRouter.setDomainRoute("commerce", "memory");
+  try {
+    const id = randomUUID();
+    const admin = await createTestSession({
+      userId: "recording-status-admin", role: "SUPER_ADMIN", username: "admin",
+      fullName: "Fixture Admin", email: "recording-admin@example.test",
+    });
+    const rows = await driver.withDatabase(db => Promise.resolve(db.collection("video_uploads")));
+    await rows.insertOne({
+      id, ownerUserId: "recording-status-admin", status: "UPLOADING", sizeBytes: 32, chunkSize: 32,
+      chunks: { "0": { bytes: 32, sha256: "a".repeat(64) } },
+      job: { state: "failed", progress: 0, attempts: 3, phase: "assembling",
+        error: "ENOENT: no such file or directory, open /private/staging/chunk" },
+    });
+    const context = { params: Promise.resolve({ uploadId: id }) };
+    const request = (method: string, query = "") => new NextRequest(
+      "http://localhost/api/tutor/videos/upload/" + id + query,
+      { method, headers: { authorization: "Bearer " + admin } },
+    );
+    const failed = await uploadStatus(request("GET", "?status=1"), context);
+    expect(failed.status).toBe(200);
+    const failure = await failed.json();
+    expect(failure).toMatchObject({ status: "failed", phase: "assembling", error: expect.stringContaining("staging volume") });
+    expect(JSON.stringify(failure)).not.toContain("/private/staging");
+    const retries = await Promise.all([queueUpload(request("POST"), context), queueUpload(request("POST"), context)]);
+    for (const response of retries) {
+      expect(response.status).toBe(202);
+      const queued = await response.json();
+      expect(queued.status).toBe("queued");
+      expect(queued.error).toBeUndefined();
+    }
+    expect((await rows.findOne({ id }))?.job).toMatchObject({ state: "queued", attempts: 0 });
+
+    await rows.updateOne({ id }, { $set: { "job.state": "running", "job.attempts": 1 } });
+    const running = await queueUpload(request("POST"), context);
+    expect(running.status).toBe(202);
+    expect((await running.json()).status).toBe("running");
+    expect((await rows.findOne({ id }))?.job.attempts).toBe(1);
+    await rows.updateOne({ id }, { $set: { "job.state": "queued", "job.attempts": 2, "job.retryAt": new Date(0) } });
+    await runNextRecording("encode", undefined, id);
+    const workerFailure = await uploadStatus(request("GET", "?status=1"), context);
+    expect(await workerFailure.json()).toMatchObject({ status: "failed", error: expect.stringContaining("staging volume") });
+    await rows.updateOne({ id }, { $set: { status: "READY" } });
+    const published = await queueUpload(request("POST"), context);
+    expect(published.status).toBe(200);
+    expect(await published.json()).toMatchObject({ status: "READY", progress: 100 });
+  } finally {
+    dbRouter.setDomainRoute("schools", "memory");
+    await driver.disconnect();
+  }
+});
+
 it.skipIf(!uri)(
   "encodes aligned HLS, verifies private block publication, tutor library, redirects and revocation",
   async () => {

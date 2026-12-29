@@ -120,7 +120,7 @@ export function PortfolioScreen({
   const [path = "", search] = hash.split("?");
   const params = new URLSearchParams(search);
   const id = params.get("id");
-  const reviewed = path === "#review-project/reviewed" || params.has("reviewed");
+  const reviewed = ["#review-project/reviewed", "#review-portfolio/reviewed"].includes(path) || params.has("reviewed");
   const screen = path.split("/")[1];
   function navigate(target?: Item, next: Screen = "details", attachment?: SubmittedFile, tab = reviewed) {
     const p = new URLSearchParams();
@@ -135,18 +135,21 @@ export function PortfolioScreen({
   }
   const [edits, setEdits] = useState<Record<string, { scores: number[]; feedback: string }>>({});
   const [message, setMessage] = useState("");
+  const [loadError, setLoadError] = useState("");
+  const [retry, setRetry] = useState(0);
   const [busy, setBusy] = useState(false);
   useEffect(() => {
     const c = new AbortController();
     if (!initialData) setData(undefined);
+    setLoadError("");
     setMessage("");
     fetch(api + "?" + new URLSearchParams(batch ? { batchId: batch } : {}), {
-      signal: c.signal,
+      signal: AbortSignal.any([c.signal, AbortSignal.timeout(15_000)]),
       cache: "no-store",
     })
       .then(async (r) => {
         const d: Data = await r.json();
-        if (!r.ok) throw Error();
+        if (!r.ok || !Array.isArray(d.batches) || !Array.isArray(d.terms) || !Array.isArray(d.work)) throw Error();
         if (c.signal.aborted) return;
         if (!batch) {
           setOptions(d.batches);
@@ -158,10 +161,10 @@ export function PortfolioScreen({
         setData(d);
       })
       .catch(() => {
-        if (!c.signal.aborted) setMessage("Could not load portfolios. Refresh to retry.");
+        if (!c.signal.aborted) setLoadError("Could not load portfolios.");
       });
     return () => c.abort();
-  }, [batch, admin, initialData]);
+  }, [batch, admin, initialData, retry]);
   const w = data?.work.find((x) => x.submissionId === id);
   const file = w?.files.find((f) => f.id === params.get("file") && !f.url);
   const page: Screen =
@@ -351,7 +354,8 @@ export function PortfolioScreen({
           </label>
         </div>
       )}
-      {!data && !message && <p>Loading portfolios…</p>}
+      {loadError && <p role="alert">{loadError} <button onClick={() => setRetry(value => value + 1)}>Retry</button></p>}
+      {!data && !loadError && <p role="status">Loading portfolios…</p>}
       {data && !w && (
         <>
           {admin && (

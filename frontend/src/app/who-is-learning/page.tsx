@@ -206,7 +206,15 @@ export default function WhoIsLearningPage() {
         Parent account · {parentDisplayName} ·{" "}
         <button
           type="button"
-          onClick={() => router.push("/#tracks")}
+          onClick={() => {
+            const learner = effectiveStudents.find(student => student.id === selectedId) ?? effectiveStudents[0];
+            if (learner) {
+              setActiveStudent(learner);
+              router.push("/profile");
+            } else {
+              handleAddChild();
+            }
+          }}
           className="hover:text-white transition underline"
         >
           Manage profiles
