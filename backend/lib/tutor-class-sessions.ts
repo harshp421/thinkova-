@@ -210,6 +210,14 @@ export function listTutorClasses(req: NextRequest) {
       if (account.role !== "SUPER_ADMIN") throw new ClassError(403, "Administrator access required.");
       return recordingCatalog(db, courseId, batchId);
     }
+    if (account.role === "SUPER_ADMIN" && query.get("view") === "completed" && !batchId && !courseId) {
+      const rows = await dashboard(db).collection<StoredClass>("class_sessions")
+        .find({ status: "COMPLETED" })
+        .sort({ startsAt: -1, _id: -1 })
+        .limit(50)
+        .toArray();
+      return response({ success: true, classes: rows.map((row) => classView(row)), assignments: [], hasMore: false });
+    }
     const [tutor, hiddenSchoolIds] = await Promise.all([
       tutorForAccount(db, account),
       generatedSchoolIds(db),

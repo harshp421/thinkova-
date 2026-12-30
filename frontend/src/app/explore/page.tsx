@@ -38,12 +38,14 @@ export default function ExplorePage() {
   const [allCourses,setCourses]=useState<Course[]>(initial);
   useEffect(()=>{const c=new AbortController();fetch("/api/courses",{signal:c.signal,cache:"no-store"}).then(r=>r.json()).then(d=>{if(d.courses?.length)setCourses(d.courses)}).catch(()=>{});return()=>c.abort()},[]);
   const initialTrack = searchParams.get("track") || "all";
+  const initialQuery = searchParams.get("q") || "";
   const [selectedTrack, setSelectedTrack] = useState<string>(initialTrack);
   const [selectedGrade, setSelectedGrade] = useState<number>(activeStudent?.currentGrade || 6);
   const [isGradeDropdownOpen, setIsGradeDropdownOpen] = useState(false);
-  const [searchQuery, setSearchQuery] = useState("");
+  const [searchQuery, setSearchQuery] = useState(initialQuery);
   const [filterKitOnly, setFilterKitOnly] = useState(false);
   const [filterStartsThisMonth, setFilterStartsThisMonth] = useState(false);
+  const [sortBy, setSortBy] = useState<"starting_soon" | "az" | "shortest">("starting_soon");
 
   const studentName = activeStudent?.fullName || user?.fullName || "Learner";
 
@@ -74,6 +76,12 @@ export default function ExplorePage() {
       return true;
     });
 
+    if (sortBy === "az") {
+      return [...list].sort((a, b) => a.title.localeCompare(b.title));
+    }
+    if (sortBy === "shortest") {
+      return [...list].sort((a, b) => parseInt(a.duration || "8", 10) - parseInt(b.duration || "8", 10));
+    }
     if (selectedTrack === "all" && !searchQuery.trim()) {
       const order = [
         "robotics-starter",
@@ -83,7 +91,7 @@ export default function ExplorePage() {
         "design-starter",
         "electronics-iot",
       ];
-      return list.sort((a, b) => {
+      return [...list].sort((a, b) => {
         const idxA = order.indexOf(a.id);
         const idxB = order.indexOf(b.id);
         return (idxA === -1 ? 99 : idxA) - (idxB === -1 ? 99 : idxB);
@@ -91,7 +99,7 @@ export default function ExplorePage() {
     }
 
     return list;
-  }, [allCourses,selectedTrack, selectedGrade, searchQuery, filterKitOnly]);
+  }, [allCourses, selectedTrack, selectedGrade, searchQuery, filterKitOnly, sortBy]);
 
   const fitGradeCount = filteredCourses.length;
   const olderGradeCount = allCourses.length - fitGradeCount;
@@ -123,7 +131,7 @@ export default function ExplorePage() {
       <AppSidebar activeItem="explore" />
 
       {/* Main Explore Content */}
-      <div className="flex-1 min-w-0 flex flex-col p-6 sm:p-10 lg:p-12 overflow-y-auto">
+      <div className="flex-1 min-w-0 flex flex-col p-6 pt-20 sm:p-10 sm:pt-20 lg:p-12 overflow-y-auto">
         {/* Header Strip: Explore + Search + Grade Selector */}
         <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
           <div>
@@ -278,9 +286,16 @@ export default function ExplorePage() {
               Kit included
             </button>
 
-            <div className="rounded-full border border-[#E3DFD5] bg-white px-3 py-1.5 font-medium text-[#0B0C0F]">
-              Sort: Starting soon ▾
-            </div>
+            <select
+              aria-label="Sort courses"
+              value={sortBy}
+              onChange={(e) => setSortBy(e.target.value as "starting_soon" | "az" | "shortest")}
+              className="rounded-full border border-[#E3DFD5] bg-white px-3 py-1.5 font-medium text-[#0B0C0F] outline-none cursor-pointer focus:border-[#FF6026]"
+            >
+              <option value="starting_soon">Sort: Starting soon</option>
+              <option value="az">Sort: A–Z</option>
+              <option value="shortest">Sort: Shortest first</option>
+            </select>
           </div>
         </div>
 

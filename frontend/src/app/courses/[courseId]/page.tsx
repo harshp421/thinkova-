@@ -118,7 +118,7 @@ export default function CourseDetailsPage() {
       <AppSidebar activeItem="explore" />
 
       {/* Main Content Area */}
-      <div className="flex-1 min-w-0 flex flex-col p-6 sm:p-10 lg:p-12 overflow-y-auto">
+      <div className="flex-1 min-w-0 flex flex-col p-6 pt-20 sm:p-10 sm:pt-20 lg:p-12 overflow-y-auto">
         {/* Breadcrumb matching Image 3 */}
         <nav className="flex items-center gap-2 text-xs text-[#8F94A0]">
           <Link href="/explore" className="hover:text-[#0B0C0F] transition">
@@ -136,9 +136,9 @@ export default function CourseDetailsPage() {
         </nav>
 
         {/* 2-Column Grid */}
-        <div className="mt-6 grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+        <div className="mt-6 grid grid-cols-1 xl:grid-cols-12 gap-8 items-start">
           {/* Left Column: Hero Showcase + Tabs + Weekly Plan (Cols 1-8) */}
-          <div className="lg:col-span-8 space-y-8">
+          <div className="xl:col-span-8 space-y-8 min-w-0">
             {/* Main Course Hero Card matching Image 3 */}
             <div className="overflow-hidden rounded-[28px] border border-[#EAE6DE] bg-white p-6 sm:p-8 shadow-sm">
               <div className="flex flex-col md:flex-row gap-7 items-stretch">
@@ -311,7 +311,7 @@ export default function CourseDetailsPage() {
           </div>
 
           {/* Right Sticky Column: Black Pricing Card + Demo Day Tests Card (Cols 9-12) */}
-          <div className="lg:col-span-4 space-y-6 sticky top-8">
+          <div className="xl:col-span-4 space-y-6 xl:sticky xl:top-8">
             {/* Black Pricing Card matching Image 3 */}
             <div className="rounded-[28px] bg-[#0E1015] p-7 text-white shadow-xl">
               <span className="text-[11px] font-bold uppercase tracking-wider text-white/50">

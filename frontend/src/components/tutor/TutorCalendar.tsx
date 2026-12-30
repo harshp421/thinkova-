@@ -505,7 +505,7 @@ export function TutorCalendar({ name, history }: { name: string; history: boolea
               {history
                 ? "Recording and publication are managed by the administrator."
                 : show.length +
-                  " sessions · " +
+                  (show.length === 1 ? " session · " : " sessions · ") +
                   format(base, { day: "numeric", month: "short" }) +
                   " – " +
                   format(base + 2 * day, { day: "numeric", month: "short" })}

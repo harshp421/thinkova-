@@ -33,13 +33,15 @@
 .searchLine select {
   width: 100%;
   min-width: 0;
-  max-width: none;
+  max-width: 100%;
   min-height: 40px;
   border: 1px solid #e5ded3;
   border-radius: 12px;
   padding: 8px 12px;
   color: #121315;
   background: white;
+  text-overflow: ellipsis;
+  overflow: hidden;
 }
 .fields :is(input[type="checkbox"], input[type="radio"]) {
   accent-color: #ff672b;

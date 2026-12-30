@@ -96,7 +96,7 @@ export default function EventsPage() {
       <AppSidebar activeItem="events" />
 
       {/* Main Events Area */}
-      <main className="flex-1 min-w-0 p-6 sm:p-10 lg:p-12 overflow-y-auto">
+      <main className="flex-1 min-w-0 p-6 pt-20 sm:p-10 sm:pt-20 lg:p-12 overflow-y-auto">
         <div className="mx-auto max-w-[1140px] space-y-8 animate-fade-in">
           
           {/* Header Title & Subtitle */}

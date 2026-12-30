@@ -117,7 +117,7 @@ export function Profile({ edit, security }: { edit: () => void; security: () => 
         </Card>
         <Card title="Account actions" description="Manage your session">
           <div className={s.accountActions}><button className={s.textButton + " " + s.underlined} onClick={() => void signOut()}>Sign out of this device</button>
-            <Link href="mailto:support@thinkova.in">Help and support <ArrowRight size={15} /></Link></div>
+            <Link href="mailto:support@thinkova.ai">Help and support <ArrowRight size={15} /></Link></div>
           <Status error={error} />
         </Card>
       </div>

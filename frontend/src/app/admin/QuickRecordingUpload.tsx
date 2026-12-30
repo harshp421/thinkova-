@@ -23,6 +23,8 @@ export function QuickRecordingUpload() {
   const inputRef = useRef<HTMLInputElement>(null);
 
   const [sessions, setSessions] = useState<TutorClassSession[]>();
+  const [loadFailed, setLoadFailed] = useState(false);
+  const [retryCount, setRetryCount] = useState(0);
   const [selectedId, setSelectedId] = useState("");
   const [file, setFile] = useState<File>();
   const [dragging, setDragging] = useState(false);
@@ -33,9 +35,10 @@ export function QuickRecordingUpload() {
 
   useEffect(() => {
     const controller = new AbortController();
+    setLoadFailed(false);
     fetch("/api/tutor/class-sessions?view=completed", {
       cache: "no-store",
-      signal: controller.signal,
+      signal: AbortSignal.any([controller.signal, AbortSignal.timeout(10_000)]),
     })
       .then(async (res) => {
         if (!res.ok) throw new Error("Unable to load completed sessions.");
@@ -47,11 +50,12 @@ export function QuickRecordingUpload() {
       })
       .catch(() => {
         if (!controller.signal.aborted) {
+          setLoadFailed(true);
           setSessions([]);
         }
       });
     return () => controller.abort();
-  }, []);
+  }, [retryCount]);
 
   function pickFile(candidate?: File) {
     if (!candidate) return;
@@ -130,14 +134,24 @@ export function QuickRecordingUpload() {
             setError("");
           }}
         >
-          {!sessions && <option value="">Loading completed sessions…</option>}
-          {sessions?.length === 0 && <option value="">No completed sessions yet</option>}
+          {!sessions && !loadFailed && <option value="">Loading completed sessions…</option>}
+          {loadFailed && <option value="">Could not load completed sessions</option>}
+          {!loadFailed && sessions?.length === 0 && <option value="">No completed sessions yet</option>}
           {sessions?.map((session) => (
             <option key={session.id} value={session.id}>
               {labelFor(session)}
             </option>
           ))}
         </select>
+        {loadFailed && (
+          <button
+            type="button"
+            onClick={() => { setSessions(undefined); setRetryCount((n) => n + 1); }}
+            style={{ marginTop: 6, fontSize: 12, textDecoration: "underline" }}
+          >
+            Retry loading sessions
+          </button>
+        )}
       </div>
 
       <div className={css.uploadRow}>

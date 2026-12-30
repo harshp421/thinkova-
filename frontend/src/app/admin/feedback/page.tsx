@@ -118,7 +118,7 @@ export default function FeedbackPage() {
       <div className={s.filters}><label className={s.search}><Search size={18} /><input value={q} maxLength={150} aria-label="Search feedback" placeholder="Search by learner, class or comment" onChange={e => change(setQuery, e.target.value)} /></label>
         <select aria-label="Course" value={course} onChange={e => change(setCourse, e.target.value)}><option value="">Course</option>{data?.courses.map(item => <option key={item._id} value={item._id}>{item.name}</option>)}</select>
         <select aria-label="Tutor" value={tutor} onChange={e => change(setTutor, e.target.value)}><option value="">Tutor</option>{data?.tutors.map(item => <option key={item._id} value={item._id}>{item.name}</option>)}</select>
-        <select aria-label="Rating" value={rating} onChange={e => change(setRating,e.target.value)}><option value="">Rating</option>{[5,4,3,2,1].map(n => <option key={n} value={n}>{n} stars</option>)}</select>
+        <select aria-label="Rating" value={rating} onChange={e => change(setRating,e.target.value)}><option value="">Rating</option>{[5,4,3,2,1].map(n => <option key={n} value={n}>{n === 1 ? "1 star" : n + " stars"}</option>)}</select>
       </div>
       <nav className={s.tabs} aria-label="Feedback status">{[["all","All",data?.all],["attention","Needs attention",data?.needsAttention],["reviewed","Reviewed",data?.reviewedCount]].map(([value,label,count]) =>
         <button key={value} aria-pressed={status === value} onClick={() => change(setStatus, String(value))}>{label} <span>{count ?? 0}</span></button>)}</nav>

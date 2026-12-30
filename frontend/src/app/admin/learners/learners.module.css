@@ -114,6 +114,14 @@
   opacity: 0.5;
   cursor: default;
 }
+.page .primary:disabled {
+  background: #ebe8e1;
+  border-color: #ebe8e1;
+  color: #595f6f;
+}
+.page th {
+  white-space: nowrap;
+}
 .page :is(.btn, .primary):hover:not(:disabled) {
   filter: brightness(0.95);
 }

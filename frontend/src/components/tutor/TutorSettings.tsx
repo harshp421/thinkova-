@@ -271,7 +271,7 @@ export function TutorHelp() {
   const articles = faqs.filter((entry) =>
     entry.join(" ").toLowerCase().includes(search.trim().toLowerCase()),
   );
-  const email = "support@thinkova.in";
+  const email = "support@thinkova.ai";
   return (
     <div className={s.root}>
       <Heading

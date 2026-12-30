@@ -80,31 +80,46 @@ export default function ProfilePage() {
   const [saveSuccessMessage, setSaveSuccessMessage] = useState("");
   const [saveErrorMessage, setSaveErrorMessage] = useState("");
 
-  // Certificates list matching Image
-  const certificatesList = [
-    {
-      id: "cert-agent-blueprint",
-      title: "Agent blueprint",
-      subtitle: "Level 5 · 29 Oct 2026",
-    },
-    {
-      id: "cert-canteen-helper",
-      title: "Canteen Helper Challenge",
-      subtitle: "Hackathon · 3 Oct 2026",
-    },
-    {
-      id: "cert-five-prompts",
-      title: "Five tested prompts",
-      subtitle: "Level 2 · 8 Oct 2026",
-    },
-  ];
+  // Certificates list from live API
+  const [certificatesList, setCertificatesList] = useState<Array<{ id: string; title: string; subtitle: string }>>([]);
+
+  useEffect(() => {
+    if (!activeStudent?.id) {
+      setCertificatesList([]);
+      return;
+    }
+    const controller = new AbortController();
+    fetch(`/api/learning/certificates?studentId=${encodeURIComponent(activeStudent.id)}`, {
+      cache: "no-store",
+      signal: controller.signal,
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (controller.signal.aborted || !data) return;
+        const items = Array.isArray(data.certificates) ? data.certificates : [];
+        setCertificatesList(
+          items.map((c: { id?: string; title?: string; courseTitle?: string; issuedAt?: string }) => ({
+            id: c.id || String(Math.random()),
+            title: c.title || c.courseTitle || "Certificate",
+            subtitle: c.issuedAt ? new Date(c.issuedAt).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" }) : "Issued",
+          }))
+        );
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setCertificatesList([]);
+      });
+    return () => controller.abort();
+  }, [activeStudent?.id]);
 
   // Fetch device specimen analysis on mount
   useEffect(() => {
+    if (!activeStudent?.id) {
+      setSpecimenData(null);
+      return;
+    }
     async function loadSpecimen() {
       try {
-        const studentQuery = activeStudent?.id || "aarav";
-        const res = await fetch(`/api/profile/device-specimen?studentId=${studentQuery}`);
+        const res = await fetch(`/api/profile/device-specimen?studentId=${encodeURIComponent(activeStudent!.id)}`);
         if (res.ok) {
           const data = await res.json();
           if (data.specimen) {
@@ -296,7 +311,7 @@ export default function ProfilePage() {
       <AppSidebar activeItem="profile" />
 
       {/* Main Profile Area */}
-      <main className="flex-1 min-w-0 p-6 sm:p-10 lg:p-12 overflow-y-auto">
+      <main className="flex-1 min-w-0 p-6 pt-20 sm:p-10 sm:pt-20 lg:p-12 overflow-y-auto">
         <div className="mx-auto max-w-[1140px] space-y-6 animate-fade-in">
           
           {/* Page Title */}
@@ -309,7 +324,7 @@ export default function ProfilePage() {
             <div className="flex items-center gap-4 sm:gap-5">
               {/* Avatar circle matching Figma illustration */}
               <div className="size-16 sm:size-20 rounded-full bg-[#FFF1EC] text-[#FF6026] border-2 border-[#FF6026]/30 flex items-center justify-center font-bold text-2xl shadow-xs shrink-0 select-none">
-                AS
+                {(fullName || activeStudent?.fullName || "L").split(/\s+/).filter(Boolean).slice(0, 2).map((p) => p[0]?.toUpperCase()).join("") || "L"}
               </div>
 
               <div>
@@ -685,7 +700,9 @@ export default function ProfilePage() {
                 </div>
 
                 <div className="space-y-3 pt-1 text-xs">
-                  {certificatesList.map((c) => (
+                  {certificatesList.length === 0 ? (
+                    <p className="text-xs text-[#5A5F6B] py-2">No certificates issued yet. Complete your course and final portfolio to earn one.</p>
+                  ) : certificatesList.map((c) => (
                     <div
                       key={c.id}
                       className="flex items-center justify-between py-2 border-t border-[#E3E0D9]/60"
@@ -713,25 +730,35 @@ export default function ProfilePage() {
                 </div>
               </div>
 
-              {/* Card 3: Switch learner card (Exact match to Figma) */}
-              <div
-                onClick={handleSwitchLearner}
-                className="rounded-[24px] bg-white p-4 sm:p-5 border border-[#E3E0D9] shadow-xs hover:border-[#FF6026] transition cursor-pointer flex items-center justify-between group"
-              >
-                <div className="flex items-center gap-3.5">
-                  <div className="size-10 rounded-full bg-[#FAF9F5] border border-[#E3E0D9] text-[#0B0C0F] font-bold text-xs flex items-center justify-center shrink-0 group-hover:border-[#FF6026] transition">
-                    MS
-                  </div>
-                  <div>
-                    <h4 className="text-xs sm:text-sm font-bold text-[#0B0C0F] group-hover:text-[#FF6026] transition">
-                      Switch to Meera
-                    </h4>
-                    <p className="text-[11px] text-[#5A5F6B]">Grade 9</p>
-                  </div>
-                </div>
+              {/* Card 3: Switch learner card */}
+              {(() => {
+                const otherLearner = students.find((s) => s.id !== activeStudent?.id);
+                const otherInitials = otherLearner
+                  ? otherLearner.fullName.split(/\s+/).filter(Boolean).slice(0, 2).map((p) => p[0]?.toUpperCase()).join("")
+                  : "+";
+                return (
+                  <div
+                    onClick={handleSwitchLearner}
+                    className="rounded-[24px] bg-white p-4 sm:p-5 border border-[#E3E0D9] shadow-xs hover:border-[#FF6026] transition cursor-pointer flex items-center justify-between group"
+                  >
+                    <div className="flex items-center gap-3.5">
+                      <div className="size-10 rounded-full bg-[#FAF9F5] border border-[#E3E0D9] text-[#0B0C0F] font-bold text-xs flex items-center justify-center shrink-0 group-hover:border-[#FF6026] transition">
+                        {otherInitials}
+                      </div>
+                      <div>
+                        <h4 className="text-xs sm:text-sm font-bold text-[#0B0C0F] group-hover:text-[#FF6026] transition">
+                          {otherLearner ? `Switch to ${otherLearner.fullName}` : "Switch or add learner"}
+                        </h4>
+                        <p className="text-[11px] text-[#5A5F6B]">
+                          {otherLearner ? `Grade ${otherLearner.currentGrade}` : "Manage child profiles"}
+                        </p>
+                      </div>
+                    </div>
 
-                <ChevronRight className="size-4 text-[#5A5F6B] group-hover:text-[#FF6026] group-hover:translate-x-0.5 transition" />
-              </div>
+                    <ChevronRight className="size-4 text-[#5A5F6B] group-hover:text-[#FF6026] group-hover:translate-x-0.5 transition" />
+                  </div>
+                );
+              })()}
 
             </div>
 

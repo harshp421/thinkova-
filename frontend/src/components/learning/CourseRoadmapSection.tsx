@@ -423,8 +423,74 @@ export function CourseRoadmapSection({
             </div>
           )}
 
-          {/* Winding S-Curve Roadmap Canvas */}
-          <div className="relative mx-auto mt-4 w-full max-w-[560px] aspect-[560/660] select-none">
+          {/* Mobile Vertical Roadmap List (< 640px) */}
+          <div className="mt-4 space-y-3 sm:hidden">
+            {weekModuleStates.map(({ module, status }) => (
+              <button
+                key={module.id}
+                type="button"
+                onClick={() => handleNodeClick(module, status)}
+                className={cn(
+                  "flex w-full items-center gap-3.5 rounded-2xl border p-3.5 text-left transition",
+                  status === "active"
+                    ? "border-[#FF6B2C] bg-[#FFF5EF]"
+                    : status === "completed"
+                      ? "border-[#E5E2DA] bg-white"
+                      : "border-[#E5E2DA] bg-[#F9F8F5] opacity-80"
+                )}
+              >
+                <span
+                  className={cn(
+                    "flex size-10 shrink-0 items-center justify-center rounded-full text-white",
+                    status === "active"
+                      ? "bg-[#FF6B2C]"
+                      : status === "completed"
+                        ? "bg-[#16A34A]"
+                        : "bg-[#DCD8CF] text-[#6B707B]"
+                  )}
+                >
+                  {status === "active" ? (
+                    <Play className="size-4 fill-white translate-x-0.5" />
+                  ) : status === "completed" ? (
+                    <Check className="size-4 stroke-[3]" />
+                  ) : (
+                    <Lock className="size-4" />
+                  )}
+                </span>
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-sm font-semibold text-[#0B0C0F] truncate">{module.title}</span>
+                    {status === "completed" && (
+                      <span className="shrink-0 rounded-full bg-[#FFF2EB] px-2 py-0.5 text-[10px] font-bold text-[#FF6B2C]">
+                        +{module.xpReward} XP
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-xs text-[#6B707B]">
+                    Module {module.moduleNumber} · {module.shortTag} · {module.durationMin} min
+                  </p>
+                </div>
+              </button>
+            ))}
+            <button
+              type="button"
+              onClick={() => setIsGuideOpen(true)}
+              className="flex w-full items-center gap-3.5 rounded-2xl border border-[#FFD1BE] bg-[#FFF5EF] p-3.5 text-left"
+            >
+              <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-[#FF6B2C] text-white">
+                <Trophy className="size-5" />
+              </span>
+              <div className="min-w-0 flex-1">
+                <div className="text-sm font-bold text-[#0B0C0F]">{currentWeek.badgeTitle}</div>
+                <div className="text-xs text-[#6B707B]">
+                  {allWeekModulesDone ? "Badge unlocked!" : currentWeek.badgeSubtitle}
+                </div>
+              </div>
+            </button>
+          </div>
+
+          {/* Winding S-Curve Roadmap Canvas (>= 640px) */}
+          <div className="hidden sm:block relative mx-auto mt-4 w-full max-w-[560px] aspect-[560/660] select-none">
             {/* Dashed SVG Path Layer */}
             <svg
               viewBox={`0 0 ${MAP_W} ${MAP_H}`}
@@ -561,7 +627,7 @@ export function CourseRoadmapSection({
 
                     {/* Small +50 XP badge on completed nodes */}
                     {status === "completed" && (
-                      <span className="absolute -bottom-1 -right-2 rounded-full bg-[#FF6B2C] px-1.5 py-0.5 text-[9px] font-bold text-white shadow-xs ring-2 ring-white">
+                      <span className="absolute -bottom-1.5 -right-1 sm:-bottom-1 sm:-right-2 rounded-full bg-[#FF6B2C] px-1 sm:px-1.5 py-0.5 text-[8px] sm:text-[9px] font-bold text-white shadow-xs ring-2 ring-white">
                         +{module.xpReward}
                       </span>
                     )}
@@ -572,7 +638,7 @@ export function CourseRoadmapSection({
                     type="button"
                     onClick={() => handleNodeClick(module, status)}
                     style={labelPositionStyle}
-                    className="absolute z-10 cursor-pointer group focus:outline-none"
+                    className="absolute z-20 cursor-pointer group focus:outline-none rounded-lg bg-[#F4F3EE]/90 px-1.5 py-0.5 sm:bg-transparent sm:p-0"
                   >
                     <div
                       className={cn(
