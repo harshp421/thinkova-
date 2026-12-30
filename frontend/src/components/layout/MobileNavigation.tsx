@@ -6,7 +6,7 @@ import { Menu, X } from "lucide-react";
 import type { NavLink } from "@/types";
 import { useAuth } from "@/lib/auth-context";
 
-export function MobileNavigation({ links, enrolUrl }: { links: NavLink[]; enrolUrl: string }) {
+export function MobileNavigation({ links, enrolUrl, active }: { active?: string; links: NavLink[]; enrolUrl: string }) {
   const [open, setOpen] = useState(false);
   const { user } = useAuth();
 
@@ -23,6 +23,7 @@ export function MobileNavigation({ links, enrolUrl }: { links: NavLink[]; enrolU
 
   const handleNavClick = (e: React.MouseEvent<HTMLAnchorElement>, href: string) => {
     setOpen(false);
+    if (e.defaultPrevented) return;
     if (href.startsWith("#") || href.startsWith("/#")) {
       const targetId = href.replace(/^\/?#/, "");
       // Query all matching elements to find the visible one (mobile vs desktop)
@@ -65,11 +66,12 @@ export function MobileNavigation({ links, enrolUrl }: { links: NavLink[]; enrolU
           <nav aria-label="Mobile">
             <ul className="divide-y divide-white/10">
               {links.map((l) => (
-                <li key={l.href}>
+                <li key={l.label}>
                   <a
                     href={l.href}
                     onClick={(e) => handleNavClick(e, l.href)}
-                    className="flex min-h-12 items-center text-lg text-white"
+                    aria-current={active === l.href ? "location" : undefined}
+                    className="flex min-h-12 items-center text-lg text-white aria-[current=location]:shadow-[inset_0_-2px_#FF6B2C]"
                   >
                     {l.label}
                   </a>

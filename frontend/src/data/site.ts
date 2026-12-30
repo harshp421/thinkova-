@@ -27,7 +27,7 @@ export const siteConfig = {
   classVideoUrl: process.env.NEXT_PUBLIC_CLASS_VIDEO_URL || "",
   loginUrl: "/login",
   signupUrl: "/signup",
-  enrolUrl: process.env.NEXT_PUBLIC_ENROL_URL || "/#enrol",
+  enrolUrl: process.env.NEXT_PUBLIC_ENROL_URL || "/enrol",
   bookingUrl: process.env.NEXT_PUBLIC_BOOKING_URL || "/#school-pack",
   whatsappUrl: whatsappDigits ? `https://wa.me/${whatsappDigits}` : "/#contact",
   whatsappLabel: formatWhatsappLabel(whatsappDigits),

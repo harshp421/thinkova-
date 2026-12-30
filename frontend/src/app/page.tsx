@@ -1,6 +1,6 @@
 import { EnrollmentSelection } from "@/lib/enrollment-selection";
 import { Header } from "@/components/layout/Header";
-import { Footer } from "@/components/layout/Footer";
+import { HomeFooter } from "@/components/sections/HomeFooter";
 import { ResponsiveHome } from "@/components/layout/ResponsiveHome";
 
 // Modular Section Components (Figma 1440px Web · Desktop 727:81)
@@ -12,10 +12,8 @@ import { SolutionSection } from "@/components/sections/SolutionSection";
 import { OutcomesSection } from "@/components/sections/OutcomesSection";
 import { TeachingSection } from "@/components/sections/TeachingSection";
 import { AudienceSection } from "@/components/sections/AudienceSection";
+import { ParentsSection } from "@/components/sections/ParentsSection";
 import { PricingSection } from "@/components/sections/PricingSection";
-import { EnrolSection } from "@/components/sections/EnrolSection";
-import { SafetySection } from "@/components/sections/SafetySection";
-import { JoiningProcessSection } from "@/components/sections/JoiningProcessSection";
 import { FAQSection } from "@/components/sections/FAQSection";
 import { SchoolsSection } from "@/components/sections/SchoolsSection";
 import { FinalCTASection } from "@/components/sections/FinalCTASection";
@@ -33,15 +31,13 @@ export default function HomePage() {
           <OutcomesSection />
           <TeachingSection />
           <AudienceSection />
+          <ParentsSection />
           <PricingSection />
-          <EnrolSection />
-          <SafetySection />
-          <JoiningProcessSection />
-          <FAQSection />
           <SchoolsSection />
+          <FAQSection />
           <FinalCTASection />
         </main>
-        <Footer />
+        <HomeFooter />
       </ResponsiveHome>
     </EnrollmentSelection>
   );

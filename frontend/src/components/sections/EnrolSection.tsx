@@ -312,7 +312,7 @@ export function EnrolSection() {
                         <strong>Sign up or log in is required to enrol</strong> so your child&apos;s progress and kit are securely tracked in your parent portal.
                       </span>
                       <a
-                        href="/signup-student?redirectTo=%2F%23enrol-title"
+                        href={`/signup-student?redirectTo=${encodeURIComponent("/enrol?enrolPlan=" + payPlan + "&courseId=" + courseId + "#enrol-title")}`}
                         className="shrink-0 rounded-lg bg-[#FF6B2C] px-3 py-1.5 font-semibold text-white transition hover:bg-[#E05316]"
                       >
                         Sign Up
