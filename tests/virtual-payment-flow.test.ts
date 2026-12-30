@@ -123,7 +123,6 @@ describe("Cashfree Live Payment & Automated Email Pipeline", () => {
           parentName: "Test Parent",
           parentEmail: "quote-parent@example.test",
           parentPhone: "9876543210",
-          schoolUid: "DPS-PUN-01",
         }),
       });
     expect((await createOrderHandler(orderRequest())).status).toBe(401);
@@ -132,9 +131,12 @@ describe("Cashfree Live Payment & Automated Email Pipeline", () => {
     await authenticateParent(request);
     const response = await createOrderHandler(request);
     expect(response.status).toBe(200);
-    const { orderId, enrollmentId } = await response.json();
+    const { orderId, enrollmentId, studentId } = await response.json();
     expect((await dbManager.commerce.getOrderById(orderId))?.amountInPaise).toBe(amount * 100);
-    expect((await dbManager.commerce.getEnrollmentById(enrollmentId))?.courseId).toBe(courseId);
+    expect(await dbManager.commerce.getEnrollmentById(enrollmentId)).toMatchObject({
+      courseId, schoolUid: "", status: "PENDING_PAYMENT", cohortBatchId: "batch_dps_01",
+    });
+    expect(await dbManager.commerce.getStudentById(studentId)).toMatchObject({ schoolUid: "", currentGrade: 6 });
   });
 
   it.each([
@@ -156,7 +158,6 @@ describe("Cashfree Live Payment & Automated Email Pipeline", () => {
             parentName: "Parent",
             parentPhone: "9876543210",
             parentEmail: "parent@example.test",
-            schoolUid: "DPS-PUN-01",
           }),
         });
       const first = request(),
@@ -230,6 +231,7 @@ describe("Cashfree Live Payment & Automated Email Pipeline", () => {
       {
         ...first,
         id: "fallback-payment-batch",
+        schoolId: "another-school",
         maxCapacity: 10,
         startDate: new Date(Date.now() + 86400000 * 1000),
       },
@@ -246,7 +248,6 @@ describe("Cashfree Live Payment & Automated Email Pipeline", () => {
         courseId,
         grade: 6,
         termsAccepted: true,
-        schoolUid: "DPS-PUN-01",
         studentName: "Fallback Student",
         parentName: "Parent",
         parentPhone: "9876543210",
@@ -259,6 +260,64 @@ describe("Cashfree Live Payment & Automated Email Pipeline", () => {
     expect(
       (await dbManager.commerce.getEnrollmentById((await result.json()).enrollmentId))?.cohortBatchId,
     ).toBe("fallback-payment-batch");
+  });
+
+  it.each([
+    ["hidden", { parentVisible: false }, "ACTIVE"],
+    ["ended", { scheduleManaged: true, endsAt: new Date(0) }, "ACTIVE"],
+    ["wrong grade", { gradeLevels: [7] }, "ACTIVE"],
+    ["inactive batch", { status: "COMPLETED" }, "ACTIVE"],
+    ["inactive course assignment", {}, "INACTIVE"],
+  ])("rejects a %s batch before reserving a seat or calling Cashfree", async (_label, batch, assignmentStatus) => {
+    await dbRouter.update<Record<string, unknown>>("batches", "batch_dps_01", batch, "schools");
+    await dbRouter.update("batch_course_assignments", "batch_dps_01:robotics-starter", {
+      status: assignmentStatus,
+    }, "schools");
+    const request = new Request("https://example.test/api/cashfree/order", {
+      method: "POST",
+      body: JSON.stringify({
+        courseId: "robotics-starter", grade: 6, termsAccepted: true,
+        studentName: "No matching batch learner", parentName: "Parent",
+        parentPhone: "9876543210", parentEmail: "parent@example.test",
+      }),
+    });
+    await authenticateParent(request);
+    const ordersBefore = await dbRouter.count("orders", {}, "commerce");
+    const response = await createOrderHandler(request);
+    expect(response.status).toBe(409);
+    expect(await response.json()).toMatchObject({ code: "NO_MATCHING_BATCH" });
+    expect(await dbRouter.count("orders", {}, "commerce")).toBe(ordersBefore);
+    expect(globalThis.fetch).not.toHaveBeenCalled();
+  });
+
+  it("checks ownership and the saved grade and preserves school metadata across legacy retries", async () => {
+    const headers = new Headers();
+    const request = (overrides: object) => new Request("https://example.test/api/cashfree/order", {
+      method: "POST", headers,
+      body: JSON.stringify({
+        courseId: "ai-study-helper", studentId: "stu_01", grade: 6, termsAccepted: true,
+        studentName: "Arjun Verma", parentName: "Parent",
+        parentPhone: "9876543210", parentEmail: "parent@example.test", ...overrides,
+      }),
+    });
+    const first = request({ grade: 7 });
+    await authenticateParent(first, "usr_parent_01");
+    for (const [key, value] of first.headers) headers.set(key, value);
+    const mismatch = await createOrderHandler(first);
+    expect(mismatch.status).toBe(422);
+    expect(await mismatch.json()).toMatchObject({ code: "GRADE_MISMATCH" });
+    expect((await createOrderHandler(request({ studentId: "other-learner" }))).status).toBe(404);
+    expect(globalThis.fetch).not.toHaveBeenCalled();
+
+    const order = await createOrderHandler(request({}));
+    expect(order.status).toBe(200);
+    const { orderId, enrollmentId } = await order.json();
+    const retry = await createOrderHandler(request({ schoolUid: "obsolete!" }));
+    expect(retry.status).toBe(200);
+    expect(await retry.json()).toMatchObject({ orderId, enrollmentId });
+    expect(await dbManager.commerce.getStudentById("stu_01")).toMatchObject({ schoolUid: "DPS-PUN-01", currentGrade: 6 });
+    expect(await dbManager.commerce.getEnrollmentById(enrollmentId)).toMatchObject({ schoolUid: "DPS-PUN-01" });
+    expect(await dbRouter.count("school_code_reviews", {}, "schools")).toBe(0);
   });
 
   it.each(["webhook", "lookup"])(
@@ -397,7 +456,14 @@ describe("Cashfree Live Payment & Automated Email Pipeline", () => {
     expect(user?.phone).toBe("9820143210");
   });
 
-  it("confirms a mocked Cashfree payment and exposes the enrolled course to the learner", async () => {
+  it.each(["school-associated", "school-independent"] as const)("confirms a %s enrolment and unlocks access after mocked Cashfree payment", async (mode) => {
+    const schoolUid = mode === "school-associated" ? "DPS-PUN-01" : "";
+    if (schoolUid) {
+      await dbManager.commerce.upsertStudent({
+        id: "rohan-school-learner", parentUserId: "fixture-rohan", fullName: "Rohan Verma",
+        schoolUid, schoolName: "Delhi Public School, Pune", currentGrade: 7, createdAt: new Date(),
+      });
+    }
     // A. Create the order
     const orderReq = new Request("http://localhost:3000/api/cashfree/order", {
       method: "POST",
@@ -408,7 +474,7 @@ describe("Cashfree Live Payment & Automated Email Pipeline", () => {
         parentName: "Suresh Verma",
         parentEmail: "suresh.verma@example.com",
         parentPhone: "9876543211",
-        schoolUid: "DPS-PUN-01",
+        ...(schoolUid && { studentId: "rohan-school-learner" }),
         grade: 7,
         paymentPlan: "FULL",
         courseId: "ai-study-helper",
@@ -416,7 +482,7 @@ describe("Cashfree Live Payment & Automated Email Pipeline", () => {
       }),
     });
 
-    await authenticateParent(orderReq);
+    await authenticateParent(orderReq, "fixture-rohan");
     const orderRes = await createOrderHandler(orderReq);
     expect(orderRes.status).toBe(200);
     const orderData = await orderRes.json();
@@ -505,7 +571,8 @@ describe("Cashfree Live Payment & Automated Email Pipeline", () => {
     expect(updatedOrder?.status).toBe("PAID");
 
     const updatedEnrollment = await dbManager.commerce.getEnrollmentById(updatedOrder!.enrollmentId);
-    expect(updatedEnrollment?.status).toBe("ENROLLED");
+    expect(updatedEnrollment).toMatchObject({ status: "ENROLLED", schoolUid });
+    expect(await dbManager.commerce.getStudentById(orderData.studentId)).toMatchObject({ currentGrade: 7, schoolUid });
     expect(await (await progress()).json()).toMatchObject({
       isEnrolled: true, progress: { enrollmentId: orderData.enrollmentId, courseId: "ai-study-helper" },
     });
@@ -533,7 +600,17 @@ describe("Cashfree Live Payment & Automated Email Pipeline", () => {
     const whatsapps = defaultDispatcher.getWhatsAppOutbox("9876543211");
     expect(whatsapps.length).toBe(1);
     expect(whatsapps[0]!.fallbackText).toContain("Rohan Verma");
-    expect(whatsapps[0]!.fallbackText).toContain("Delhi Public School, Pune");
+    if (schoolUid) {
+      expect(email.subject).toContain("ThinkOva AI Course at Delhi Public School, Pune");
+      expect(email.html).toContain("School Lab Session");
+      expect(whatsapps[0]!.fallbackText).toContain("Delhi Public School, Pune");
+    } else {
+      expect(email.subject).toContain("registered for a ThinkOva course");
+      expect(email.html).toContain("Class schedule");
+      expect(email.html).not.toContain("computer lab");
+      expect(whatsapps[0]!.fallbackText).toContain("Open your learner dashboard for class details.");
+      expect(whatsapps[0]!.fallbackText).not.toContain("School & Lab");
+    }
   });
 
   it("3. Handles Cashfree payment failure webhook and automatically generates Payment Failure email alert", async () => {

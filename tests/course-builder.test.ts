@@ -187,7 +187,6 @@ it.skipIf(!uri)(
         checkout(
           request(parent, "POST", {
             courseId: id,
-            schoolUid: "ABC123",
             parentEmail: "parent@example.test",
             parentPhone: "9876543210",
             parentName: "Parent",
@@ -215,6 +214,7 @@ it.skipIf(!uri)(
         expect((await student(child)).status).toBe(403);
         await driver.withDatabase(async (db) => {
           const enrollment = await db.collection("enrollments").findOne({ id: result.enrollmentId });
+          expect(enrollment).toMatchObject({ schoolUid: "", cohortBatchId: "batch", status: "PENDING_PAYMENT" });
           if (child === "split") expect(enrollment?.installmentBalanceInPaise).toBe(249900);
           await db
             .collection("enrollments")

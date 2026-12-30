@@ -5,8 +5,6 @@ import {activeSeat} from "@backend/lib/enrolment-access";
 import { createHash } from "node:crypto";
 import { reconcileCashfreeOrder } from "@backend/payments/confirmation";
 import { registrationResponse } from "@backend/lib/registration-response";
-import { generatedSchool } from "@backend/lib/school-identity";
-import { flagUnknownSchool } from "@backend/lib/school-registry";
 import type { CohortBatchEntity, EnrollmentEntity, OrderEntity } from "@backend/database/types";
 import { enrollmentPricing } from "@shared/lib/enrollment-pricing";
 import { dbRouter } from "@backend/database/router/db-router";
@@ -25,7 +23,6 @@ interface CreateCashfreeOrderBody {
   parentName: string;
   parentEmail: string;
   parentPhone: string;
-  schoolUid: string;
   grade: number;
   subscriptionPlan?: SubscriptionPlan;
   joinOnly?: boolean;
@@ -67,20 +64,12 @@ export async function POST(request: Request) {
     if (body.renewOnly === true) return await renewSubscription(session.userId, body, parent.data);
     const {
       studentName,
-      schoolUid: suppliedCode,
       grade,
       paymentPlan = "FULL",
 
       courseId,
     } = body;
 
-    const schoolUid = typeof suppliedCode === "string" ? suppliedCode.trim().toUpperCase() : "";
-    if (!/^[A-Z0-9_-]{1,64}$/.test(schoolUid)) {
-      return registrationResponse(
-        { error: "Enter the school code provided by your school." },
-        { status: 422 },
-      );
-    }
     if (!Number.isInteger(grade) || grade < 1 || grade > 12) {
       return registrationResponse(
         { error: "Select a grade from 1 to 12.", code: "INVALID_GRADE" },
@@ -159,72 +148,56 @@ export async function POST(request: Request) {
       return registrationResponse({ error: "Use the email on the signed-in parent account." }, { status: 422 });
     const cleanPhone = subscriptionPlan ? parent.data.parentPhone : normalisePhone(user.phone || parent.data.parentPhone);
 
-    // Resolve the verified school and its real assigned batch before changing any student or payment data.
-    const school = await dbManager.schools.findByUid(schoolUid);
-    if (!school) {
-      try {
-        await flagUnknownSchool(schoolUid);
-      } catch {
-        return registrationResponse(
-          { error: "School verification unavailable. Please retry." },
-          { status: 503 },
-        );
-      }
-      return registrationResponse(
-        { error: "School code awaiting verification. Check the code with your school." },
-        { status: 422 },
-      );
-    }
-    if (school.status !== "ACTIVE" || generatedSchool(school)) {
-      return registrationResponse(
-        { error: "School verification required before checkout." },
-        { status: 409 },
-      );
-    }
-    const directory = dbRouter.getDriverForDomain("schools");
-    const batches = await directory.find<CohortBatchEntity>(
-      "batches",
-      {
-        schoolId: school.id,
-        gradeLevels: grade,
-        parentVisible: { $ne: false },
-        $or: [{scheduleManaged:{$ne:true}},{endsAt:{$gt:new Date()}}],
-        status: { $in: ["UPCOMING", "RUNNING"] },
-      },
-      { sort: { startDate: "asc", id: "asc" } },
-    );
-    const assignments = batches.length
-      ? await directory.find<{ batchId: string }>("batch_course_assignments", {
-          batchId: { $in: batches.map((row) => row.id) },
-          courseId,
-          status: "ACTIVE",
-        })
-      : [];
-    const eligible = new Set(assignments.map((row) => row.batchId));
-    const eligibleBatches = batches.filter((row) => eligible.has(row.id));
-    if (!eligibleBatches.length)
-      return registrationResponse(
-        { error: "No matching batch for this school, course and grade." },
-        { status: 409 },
-      );
-
-    // 2. Ensure Student entity exists in thinkova_commerce.students (re-use if provided or found by name)
-    let studentId = body.studentId;
-    let student = studentId ? await dbManager.commerce.getStudentById(studentId) : null;
-    if (studentId && student?.parentUserId !== userId)
+    const requestedStudentId = body.studentId;
+    let student = requestedStudentId ? await dbManager.commerce.getStudentById(requestedStudentId) : null;
+    if (requestedStudentId && student?.parentUserId !== userId)
       return registrationResponse({ error: "Student unavailable" }, { status: 404 });
     if (!student) {
       const parentStudents = await dbManager.commerce.getStudentsByParentId(userId);
       student =
         parentStudents.find((s) => s.fullName.toLowerCase().trim() === studentName.toLowerCase().trim()) ||
         null;
-      if (student) {
-        studentId = student.id;
-      }
     }
 
+    if (student && student.currentGrade !== grade) {
+      return registrationResponse(
+        { error: "Use the learner's saved grade for checkout.", code: "GRADE_MISMATCH" },
+        { status: 422 },
+      );
+    }
+
+    const directory = dbRouter.getDriverForDomain("schools");
+    const assignments = await directory.find<{ batchId: string }>("batch_course_assignments", {
+      courseId,
+      status: "ACTIVE",
+    });
+    const assignedBatches = assignments.length
+      ? await directory.find<CohortBatchEntity & { endsAt?: Date }>(
+          "batches",
+          {
+            id: { $in: [...new Set(assignments.map((row) => row.batchId))] },
+            gradeLevels: grade,
+            parentVisible: { $ne: false },
+            status: { $in: ["UPCOMING", "RUNNING"] },
+          },
+          { sort: { startDate: "asc", id: "asc" } },
+        )
+      : [];
+    const now = Date.now();
+    const eligibleBatches = assignedBatches.filter(
+      (batch) => batch.scheduleManaged !== true || (batch.endsAt != null && +new Date(batch.endsAt) > now),
+    );
+    if (!eligibleBatches.length) {
+      return registrationResponse(
+        { error: "No open batch matches this course and grade.", code: "NO_MATCHING_BATCH" },
+        { status: 409 },
+      );
+    }
+    const eligible = new Set(eligibleBatches.map((row) => row.id));
+    const needsStudentProfile = !student;
+
     if (!student) {
-      studentId =
+      const studentId =
         "stu_" +
         createHash("sha256")
           .update(JSON.stringify([userId, studentName.trim().toLowerCase()]))
@@ -234,8 +207,8 @@ export async function POST(request: Request) {
         id: studentId,
         parentUserId: userId,
         fullName: studentName.trim(),
-        schoolName: school.officialName,
-        schoolUid,
+        schoolName: "",
+        schoolUid: "",
         currentGrade: grade,
         preferredTrack: body.trackId || "robotics",
         createdAt: new Date(),
@@ -244,7 +217,7 @@ export async function POST(request: Request) {
 
     const orderType = !subscriptionPlan && paymentPlan === "INSTALLMENTS" ? "INSTALLMENT_1" : "FULL_PAYMENT";
     const studentKey = student.id;
-    const enrolledStudent = { ...student, schoolUid, schoolName: school.officialName, currentGrade: grade };
+    const learner = student;
     const reserve = () =>
       dbRouter.commerceTransaction(async () => {
         // Serialize retries for the same learner and course even when they target different batches.
@@ -276,7 +249,7 @@ export async function POST(request: Request) {
           if (previous) {
             const term = enrollments.find(row => row.id === previous.enrollmentId);
             return { kind: "existing" as const, order: previous, matchesBatch: !!term &&
-              term.schoolUid === schoolUid && eligible.has(term.cohortBatchId) };
+              eligible.has(term.cohortBatchId) };
           }
         }
         if (!enrolled && enrollments.length) {
@@ -292,7 +265,7 @@ export async function POST(request: Request) {
           );
           const enrollment = existing && enrollments.find(row => row.id === existing.enrollmentId);
           return existing ? { kind: "existing" as const, order: existing, matchesBatch: !!enrollment &&
-            enrollment.schoolUid === schoolUid && eligible.has(enrollment.cohortBatchId) } : { kind: "pending" as const };
+            eligible.has(enrollment.cohortBatchId) } : { kind: "pending" as const };
         }
         let installmentDueDays: number | undefined;
         if (orderType === "INSTALLMENT_1") {
@@ -313,14 +286,14 @@ export async function POST(request: Request) {
           await dbManager.commerce.upsertOrder(order);
           return { kind: "new" as const, order };
         };
-        if (enrolled && enrolled.schoolUid === schoolUid && eligible.has(enrolled.cohortBatchId))
+        if (enrolled && eligible.has(enrolled.cohortBatchId))
           return makeOrder(enrolled.id);
         if (enrolled) return { kind: "ineligible" as const };
         for (const batch of eligibleBatches) {
           const seats = { ...activeSeat(), cohortBatchId: batch.id, status: { $in: ["ENROLLED", "PENDING_PAYMENT"] } };
           if ((await dbRouter.count("enrollments", seats, "commerce")) >= batch.maxCapacity) continue;
           await dbRouter.upsert("seat_reservation_locks", { id: batch.id, orderId }, "commerce");
-          await dbManager.commerce.upsertStudent(enrolledStudent);
+          if (needsStudentProfile) await dbManager.commerce.upsertStudent(learner);
           const enrollmentId = "enr_" + crypto.randomUUID();
           const enrolledAt = new Date();
           const enrollment: EnrollmentEntity = {
@@ -328,7 +301,7 @@ export async function POST(request: Request) {
             studentId: studentKey,
             cohortBatchId: batch.id,
             courseId,
-            schoolUid,
+            schoolUid: learner.schoolUid || "",
             paymentPlan: subscriptionPlan ? "SUBSCRIPTION" : paymentPlan,
             ...(hasSubscription ? { subscriptionAccessUntil: new Date(subscription.expiresAt) } : {}),
             status: "PENDING_PAYMENT",
@@ -404,7 +377,7 @@ export async function POST(request: Request) {
     const bookedOrder = reservation.order;
     const enrollmentId = bookedOrder.enrollmentId;
     if (reservation.kind === "existing" && !reservation.matchesBatch) {
-      return registrationResponse({error:"An earlier checkout is open for this learner at a different school or grade."}, {status:409});
+      return registrationResponse({error:"An earlier checkout is open for this learner in a batch that is no longer eligible."}, {status:409});
     }
     if (bookedOrder.orderType !== orderType || bookedOrder.subscriptionPlan !== subscriptionPlan || bookedOrder.amountInPaise !== amountInPaise) {
       return registrationResponse(
@@ -420,7 +393,7 @@ export async function POST(request: Request) {
       customerId: userId, customerName: parent.data.parentName, customerEmail: user.email, customerPhone: cleanPhone,
     }, {
       studentId: student.id, courseId, returnUrl: subscriptionPlan ? undefined : body.returnUrl,
-      note: subscriptionPlan ? `ThinkOva ${subscriptionPlans[subscriptionPlan].label} learner subscription` : `ThinkOva Course Admission - ${schoolUid} (${studentName})`,
+      note: subscriptionPlan ? `ThinkOva ${subscriptionPlans[subscriptionPlan].label} learner subscription` : `ThinkOva Course Admission (${learner.fullName})`,
     });
   } catch (err: unknown) {
     if (err instanceof PaymentAlreadyConfirmed) {

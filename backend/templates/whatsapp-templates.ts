@@ -48,32 +48,35 @@ export const whatsappTemplates = {
   enrolmentConfirmed: (d: WhatsAppEnrolmentPayload) => {
     const parent = d.parentName?.trim() || "Parent";
     const student = d.studentName?.trim() || "Your child";
-    const school = d.schoolName?.trim() || "Your School";
-    const startDate = d.startDate || "Upcoming Saturday batch";
+    const school = d.schoolName?.trim();
+    const startDate = d.startDate || "See your learner dashboard for class details";
     const grade = d.grade ? ` (Grade ${d.grade})` : "";
     const refLine = d.orderId ? `• *Reference ID:* ${d.orderId}\n` : "";
     const amountLine = d.amountPaid ? `• *Payment:* ${d.amountPaid} (Paid in full)\n` : "";
 
     const text = [
-      `🎉 *ADMISSION CONFIRMED · ThinkOva AI Program*`,
+      school ? `🎉 *ADMISSION CONFIRMED · ThinkOva AI Program*` : `🎉 *ADMISSION CONFIRMED · ThinkOva*`,
       `━━━━━━━━━━━━━━━━━━━━━━━━━━`,
       `Dear *${parent}*,`,
       ``,
-      `We are thrilled to welcome *${student}*${grade} to the 8-Week Applied AI Program at *${school}*!`,
+      school ? `We are thrilled to welcome *${student}*${grade} to the 8-Week Applied AI Program at *${school}*!`
+        : `*${student}*${grade} is enrolled in a ThinkOva course.`,
       ``,
       `📋 *Enrolment Summary*`,
       `• *Student:* ${student}${grade}`,
-      `• *School & Lab:* ${school}`,
+      school ? `• *School & Lab:* ${school}` : `• *Schedule:* ${startDate}`,
       `${refLine}${amountLine}• *Status:* Confirmed & Registered ✅`,
       ``,
       `🗓️ *What Happens Next:*`,
-      `1️⃣ *Online Parent Session (30 min):* The orientation link will be shared here 2 days prior.`,
-      `2️⃣ *Level 1 Kickoff:* 90 minutes in your school’s computer lab.`,
-      `3️⃣ *Progress Reports:* Live WhatsApp milestone cards after Levels 2, 4, and 6.`,
-      `4️⃣ *Level 8 Demo Day:* Live showcase at school where you see your child’s AI helper in action!`,
-      ``,
-      `📥 *Official 8-Week Curriculum & Lab Guide (PDF):*`,
-      `https://www.thinkova.ai/downloads/ThinkOva-Eight-Week-Curriculum.pdf`,
+      ...(school ? [
+        `1️⃣ *Online Parent Session (30 min):* The orientation link will be shared here 2 days prior.`,
+        `2️⃣ *Level 1 Kickoff:* 90 minutes in your school’s computer lab.`,
+        `3️⃣ *Progress Reports:* Live WhatsApp milestone cards after Levels 2, 4, and 6.`,
+        `4️⃣ *Level 8 Demo Day:* Live showcase at school where you see your child’s AI helper in action!`,
+        ``,
+        `📥 *Official 8-Week Curriculum & Lab Guide (PDF):*`,
+        `https://www.thinkova.ai/downloads/ThinkOva-Eight-Week-Curriculum.pdf`,
+      ] : [`Open your learner dashboard for class details.`]),
       ``,
       `💬 Have any questions? Simply reply to this chat anytime — our academic mentors are here to assist!`,
       ``,
@@ -91,7 +94,7 @@ export const whatsappTemplates = {
           parameters: [
             { type: "text", text: parent },
             { type: "text", text: student },
-            { type: "text", text: school },
+            { type: "text", text: school || "ThinkOva" },
             { type: "text", text: startDate },
           ],
         },

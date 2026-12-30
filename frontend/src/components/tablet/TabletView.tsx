@@ -186,7 +186,6 @@ export function TabletView() {
   const [childName, setChildName] = useState("");
   const [childGrade, setChildGrade] = useState("");
   const [childSec, setChildSec] = useState("A");
-  const [schoolCode, setSchoolCode] = useState("");
   const [parentName, setParentName] = useState("");
   const [parentEmail, setParentEmail] = useState("");
   const [mobileNum, setMobileNum] = useState("");
@@ -205,12 +204,10 @@ export function TabletView() {
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   // Field validation checks for tablet form
-  const isTabletSchoolCodeValid = /^[A-Z0-9_-]{1,64}$/.test(schoolCode.trim());
   const isTabletPhoneValid = /^\d{10}$/.test(mobileNum.trim());
   const isTabletEmailValid = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(parentEmail.trim());
   const isTabletFormValid =
     childName.trim().length >= 2 &&
-    isTabletSchoolCodeValid &&
     parentName.trim().length >= 2 &&
     isTabletPhoneValid &&
     isTabletEmailValid && termsAccepted;
@@ -260,7 +257,6 @@ export function TabletView() {
           parentName: parentName.trim(),
           parentEmail: parentEmail.trim(),
           parentPhone: mobileNum.trim(),
-          schoolUid: schoolCode.trim().toUpperCase(),
           grade: Number(childGrade.replace("Grade ", "")),
           subscriptionPlan: selectedPlan,
           courseId,
@@ -551,7 +547,7 @@ export function TabletView() {
                 }}
                 className="flex h-[48px] items-center justify-center gap-2 rounded-[8px] bg-gradient-to-b from-[#FF8B4E] via-[#FF6B2C] to-[#F2561A] px-6 text-[15px] font-semibold text-[#0B0C0F] shadow-[0px_10px_28px_-8px_rgba(255,107,44,0.35),inset_0px_1px_0px_rgba(255,255,255,0.28)] transition-all hover:brightness-105 active:scale-95"
               >
-                <span>Enrol with your school code</span>
+                <span>Enrol in a course</span>
                 <ArrowRight className="size-4 stroke-[2.5]" />
               </button>
 
@@ -1478,10 +1474,10 @@ export function TabletView() {
                 </div>
                 <div className="flex w-[145px] flex-col items-start gap-[2px]">
                   <h3 className="font-sans text-[15px] font-semibold leading-[21px] text-white">
-                    Get your school code
+                    Choose a course
                   </h3>
                   <p className="font-sans text-[13px] font-normal leading-[18px] text-[#A7ACB8]">
-                    In your school’s circular or WhatsApp.
+                    Find a course for your learner’s grade.
                   </p>
                 </div>
               </div>
@@ -1765,8 +1761,7 @@ export function TabletView() {
                 Enrol your child
               </h2>
               <p className="mt-2.5 text-[16px] text-[#5A5F6B]">
-                It takes about three minutes. Keep your school code handy. Your school shares it with
-                parents.
+                Enrolment takes about three minutes.
               </p>
             </div>
           </ScrollReveal>
@@ -1838,7 +1833,7 @@ export function TabletView() {
                   <ArrowRight className="size-4 stroke-[2.5]" />
                 </button>
                 <p className="text-[14px] text-[#5A5F6B]">
-                  No school code? Ask your class teacher or <a href={siteConfig.whatsappUrl} target="_blank" rel="noopener noreferrer" className="underline underline-offset-2 hover:text-[#FF6B2C]">WhatsApp us</a>.
+                  Need help choosing a course? <a href={siteConfig.whatsappUrl} target="_blank" rel="noopener noreferrer" className="underline underline-offset-2 hover:text-[#FF6B2C]">WhatsApp us</a>.
                 </p>
               </div>
             </ScrollReveal>
@@ -1862,53 +1857,18 @@ export function TabletView() {
                     </button>
                   </div>
 
-                  <div className="grid grid-cols-2 gap-4">
-                    <div>
-                      <label className="block text-xs font-semibold text-[#0B0C0F]">
-                        Child's full name
-                      </label>
-                      <input
-                        type="text"
-                        required
-                        placeholder="As on school records"
-                        value={childName}
-                        onChange={(e) => setChildName(e.target.value)}
-                        className="mt-1.5 w-full rounded-[8px] border border-[#E3E1D9] bg-[#F4F3EE] px-3.5 py-2.5 text-sm text-[#0B0C0F] placeholder:text-[#9ca3af] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#FF6B2C]"
-                      />
-                    </div>
-
-                    <div>
-                      <div className="flex items-center justify-between">
-                        <label className="block text-xs font-semibold text-[#0B0C0F]">
-                          School code <span className="text-red-500">*</span>
-                        </label>
-                        <span className={cn("text-[11px] font-mono", schoolCode.length > 0 ? "text-green-600 font-semibold" : "text-[#5A5F6B]")}>
-                          {schoolCode.length}/64
-                        </span>
-                      </div>
-                      <input
-                        type="text"
-                        maxLength={64}
-                        required
-                        placeholder="e.g. TH-1234ABCD"
-                        value={schoolCode}
-                        onChange={(e) => {
-                          const val = e.target.value.toUpperCase();
-                          setSchoolCode(val);
-                        }}
-                        className={cn(
-                          "mt-1.5 w-full rounded-[8px] border px-3.5 py-2.5 text-sm font-mono uppercase text-[#0B0C0F] focus:bg-white focus:outline-none focus:ring-2 transition",
-                          schoolCode.length > 0 && !isTabletSchoolCodeValid
-                            ? "border-red-500 bg-red-50/20 text-red-950 focus:ring-red-500"
-                            : "border-[#E3E1D9] bg-[#F4F3EE] focus:ring-[#FF6B2C]"
-                        )}
-                      />
-                      {schoolCode.length > 0 && !isTabletSchoolCodeValid && (
-                        <p className="mt-1 text-[11px] font-medium text-red-600">
-                          Enter the school code provided by your school.
-                        </p>
-                      )}
-                    </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-[#0B0C0F]">
+                      Child's full name
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      placeholder="As on school records"
+                      value={childName}
+                      onChange={(e) => setChildName(e.target.value)}
+                      className="mt-1.5 w-full rounded-[8px] border border-[#E3E1D9] bg-[#F4F3EE] px-3.5 py-2.5 text-sm text-[#0B0C0F] placeholder:text-[#9ca3af] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#FF6B2C]"
+                    />
                   </div>
 
                   <div className="grid grid-cols-2 gap-4">
@@ -2347,7 +2307,7 @@ export function TabletView() {
                   Ready for level 1?
                 </h2>
                 <p className="mt-2.5 text-[16px] text-[#0B0C0F]/90 leading-relaxed">
-                  Enrol with your school code, or ask us to bring ThinkOva to your school.
+                  Enrol in a course, or ask us to bring ThinkOva to your school.
                 </p>
               </div>
               <button

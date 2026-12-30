@@ -192,7 +192,7 @@ export class PreSchemaValidator {
     if (!data.id) throw new PreSchemaValidationError("Enrollment", "Missing required id", "id");
     const studentId = this.toNonEmptyString(data.studentId, "Enrollment", "studentId");
     const cohortBatchId = this.toNonEmptyString(data.cohortBatchId, "Enrollment", "cohortBatchId");
-    const schoolUid = this.toNonEmptyString(data.schoolUid, "Enrollment", "schoolUid").toUpperCase();
+    const schoolUid = data.schoolUid?.trim().toUpperCase() ?? "";
 
     return {
       id: String(data.id),

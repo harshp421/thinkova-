@@ -22,7 +22,6 @@ export function EnrolSection() {
 
   const [childName, setChildName] = useState("");
   const [grade, setGrade] = useState("");
-  const [schoolCode, setSchoolCode] = useState("");
   const { courseId, setCourseId, pricing, unavailable, refresh, plan: payPlan, setPlan: setPayPlan } = useEnrollmentSelection();
   const [parentName, setParentName] = useState("");
   const [relationship, setRelationship] = useState("Mother");
@@ -155,7 +154,6 @@ export function EnrolSection() {
           parentName: parentName.trim(),
           parentEmail: email.trim() || undefined,
           parentPhone: cleanPhone,
-          schoolUid: schoolCode.trim().toUpperCase(),
           grade: Number(grade.replace("Grade ", "")),
           courseId,
           subscriptionPlan: payPlan,
@@ -237,7 +235,7 @@ export function EnrolSection() {
                 three minutes
               </h2>
               <p className="mt-4 text-[16px] leading-[25px] text-[#5A5F6B]">
-                You’ll need your school code. It’s in the school’s circular or WhatsApp message.
+                Choose a course and tell us which learner is joining.
               </p>
 
               <div className="mt-10 space-y-8">
@@ -281,7 +279,7 @@ export function EnrolSection() {
               </div>
 
               <div className="mt-8 text-sm font-medium text-[#FF6B2C]">
-                No school code? Ask your class teacher or{" "}
+                Need help choosing a course?{" "}
                 <a
                   href={siteConfig.whatsappUrl}
                   target="_blank"
@@ -302,7 +300,7 @@ export function EnrolSection() {
                   <div>
                     <h3 className="text-2xl font-semibold text-[#0B0C0F]">Parent enrolment</h3>
                     <p className="mt-1 text-xs text-[#5A5F6B]">
-                      Enter your details to reserve a place in the next in-school batch.
+                      Enter your details to reserve a place in an eligible batch.
                     </p>
                   </div>
 
@@ -353,40 +351,24 @@ export function EnrolSection() {
                       />
                     </div>
 
-                    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                      <div>
-                        <label className="block text-xs font-semibold text-[#5A5F6B]">
-                          Grade
-                        </label>
-                        <div className="relative mt-1.5">
-                          <select
-                            value={grade}
-                            onChange={(e) => setGrade(e.target.value)}
-                            className="w-full appearance-none rounded-xl border border-[#E3E1D9] bg-[#FBF9F5] px-4 py-3 text-sm text-[#0B0C0F] outline-none transition focus:border-[#FF6B2C] focus:bg-white"
-                          >
-                            <option value="" disabled>Select grade</option>
-                            {[5, 6, 7, 8, 9, 10, 11].map((g) => (
-                              <option key={g} value={`Grade ${g}`}>
-                                Grade {g}
-                              </option>
-                            ))}
-                          </select>
-                          <ChevronDown className="pointer-events-none absolute right-3.5 top-3.5 size-4 text-[#5A5F6B]" />
-                        </div>
-                      </div>
-
-                      <div>
-                        <label className="block text-xs font-semibold text-[#5A5F6B]">
-                          School code
-                        </label>
-                        <input
-                          type="text"
-                          required maxLength={64}
-                          value={schoolCode}
-                          onChange={(e) => setSchoolCode(e.target.value.toUpperCase())}
-                          placeholder="e.g. BGS01"
-                          className="mt-1.5 w-full rounded-xl border border-[#E3E1D9] bg-[#FBF9F5] px-4 py-3 text-sm uppercase text-[#0B0C0F] outline-none transition focus:border-[#FF6B2C] focus:bg-white"
-                        />
+                    <div>
+                      <label className="block text-xs font-semibold text-[#5A5F6B]">
+                        Grade
+                      </label>
+                      <div className="relative mt-1.5">
+                        <select
+                          value={grade}
+                          onChange={(e) => setGrade(e.target.value)}
+                          className="w-full appearance-none rounded-xl border border-[#E3E1D9] bg-[#FBF9F5] px-4 py-3 text-sm text-[#0B0C0F] outline-none transition focus:border-[#FF6B2C] focus:bg-white"
+                        >
+                          <option value="" disabled>Select grade</option>
+                          {[5, 6, 7, 8, 9, 10, 11].map((g) => (
+                            <option key={g} value={`Grade ${g}`}>
+                              Grade {g}
+                            </option>
+                          ))}
+                        </select>
+                        <ChevronDown className="pointer-events-none absolute right-3.5 top-3.5 size-4 text-[#5A5F6B]" />
                       </div>
                     </div>
 
