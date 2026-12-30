@@ -477,10 +477,7 @@ export function JoinThinkovaModal({
               </div>
             </div>
             <p>The plan opens every course and doesn’t renew by itself.</p>
-            <div className="note">
-              Prototype: no money moves here. Choose which result you want to see.
-            </div>
-            <div className="acts">
+            <div className="acts" style={{ marginTop: 22 }}>
               <button
                 type="button"
                 className="b"
