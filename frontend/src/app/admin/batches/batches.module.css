@@ -33,13 +33,15 @@
 .searchLine select {
   width: 100%;
   min-width: 0;
-  max-width: none;
+  max-width: 100%;
   min-height: 40px;
   border: 1px solid #e5ded3;
   border-radius: 12px;
   padding: 8px 12px;
   color: #121315;
   background: white;
+  text-overflow: ellipsis;
+  overflow: hidden;
 }
 .fields :is(input[type="checkbox"], input[type="radio"]) {
   accent-color: #ff672b;
@@ -156,6 +158,13 @@
   border: 0;
   padding-left: 2px;
 }
+.fields .searchLine label input:focus-visible { outline: none; }
+.fields .searchLine label:has(input:focus-visible) {
+  outline: 2px solid #667085;
+  outline-offset: 2px;
+}
+.searchLine select { border-radius: 999px; }
+
 .people {
   max-height: 390px;
   overflow: auto;
@@ -175,8 +184,10 @@
 .fields label.person:last-child {
   border-bottom: 0;
 }
-.person span {
+.learnerInfo {
   flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .person small {
   display: block;
@@ -485,6 +496,13 @@
   }
 }
 @media (max-width: 590px) {
+  .fields label.person {
+    flex-wrap: wrap;
+  }
+  .person > small {
+    flex-basis: 100%;
+    padding-inline-start: 71px;
+  }
   .two {
     grid-template-columns: minmax(0, 1fr);
   }

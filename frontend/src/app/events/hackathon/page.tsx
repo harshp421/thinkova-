@@ -15,12 +15,13 @@ import {
   Sparkles,
   ArrowRight,
 } from "lucide-react";
-import { AVAILABLE_CLASSMATES } from "@shared/data/events-data";
+import { AVAILABLE_CLASSMATES, FEATURED_HACKATHON, hackathonRegistrationOpen } from "@shared/data/events-data";
 import { LoadingSessionOverlay } from "@/components/ui/LoadingSessionOverlay";
 
 export default function HackathonRegistrationPage() {
   const { activeStudent } = useAuth();
   const studentName = activeStudent?.fullName || "Aarav Sharma";
+  const registrationOpen = hackathonRegistrationOpen();
 
   const [teamMembers, setTeamMembers] = useState([
     {
@@ -72,6 +73,7 @@ export default function HackathonRegistrationPage() {
   };
 
   const handleRegisterTeam = async () => {
+    if (!hackathonRegistrationOpen()) return;
     setIsRegistering(true);
     setFeedbackMessage("");
 
@@ -89,10 +91,12 @@ export default function HackathonRegistrationPage() {
       if (res.ok) {
         setIsRegistered(true);
         setFeedbackMessage("✓ Team registered successfully! Tutor Ms Ananya will review your project scope.");
+      } else {
+        const data = await res.json();
+        setFeedbackMessage(data.error || "Could not register the team.");
       }
     } catch {
-      setIsRegistered(true);
-      setFeedbackMessage("✓ Team registered successfully! Tutor Ms Ananya will review your project scope.");
+      setFeedbackMessage("Could not register the team. Try again.");
     } finally {
       setIsRegistering(false);
     }
@@ -124,7 +128,7 @@ export default function HackathonRegistrationPage() {
               Hackathon
             </span>
             <span className="rounded-full bg-[#F4F3EE] border border-[#E3E0D9] px-3.5 py-1 text-xs font-semibold text-[#5A5F6B]">
-              22–29 Nov
+              22–29 Nov 2026
             </span>
             <span className="rounded-full bg-[#F4F3EE] border border-[#E3E0D9] px-3.5 py-1 text-xs font-semibold text-[#5A5F6B]">
               Online
@@ -303,7 +307,7 @@ export default function HackathonRegistrationPage() {
                 </div>
 
                 {/* Invite Classmate Trigger */}
-                {teamMembers.length < 4 && (
+                {registrationOpen && teamMembers.length < 4 && (
                   <button
                     type="button"
                     onClick={() => setIsInviteModalOpen(true)}
@@ -318,7 +322,7 @@ export default function HackathonRegistrationPage() {
                 <button
                   type="button"
                   onClick={handleRegisterTeam}
-                  disabled={isRegistering || isRegistered}
+                  disabled={!registrationOpen || isRegistering || isRegistered}
                   className={cn(
                     "w-full rounded-full py-3.5 text-xs sm:text-sm font-semibold text-white shadow-sm transition active:scale-95 cursor-pointer flex items-center justify-center gap-2",
                     isRegistered
@@ -338,7 +342,7 @@ export default function HackathonRegistrationPage() {
                     </>
                   ) : (
                     <>
-                      <span>Register team</span>
+                      <span>{registrationOpen ? "Register team" : "Registration closed"}</span>
                       <span>→</span>
                     </>
                   )}
@@ -352,10 +356,10 @@ export default function HackathonRegistrationPage() {
               {/* Card 2: Registration closes */}
               <div className="rounded-[24px] bg-[#FFF8F5] border border-[#FF6026]/20 p-6 space-y-1">
                 <span className="text-[10px] font-bold uppercase tracking-wider text-[#FF6026]">
-                  REGISTRATION CLOSES
+                  REGISTRATION DEADLINE
                 </span>
                 <p className="text-xl sm:text-2xl font-bold text-[#0B0C0F]">
-                  Fri 20 Nov
+                  {FEATURED_HACKATHON.closesText}
                 </p>
                 <p className="text-xs text-[#5A5F6B]">
                   12 teams registered so far

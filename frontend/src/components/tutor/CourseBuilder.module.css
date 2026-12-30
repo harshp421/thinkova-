@@ -393,6 +393,10 @@
 .tests label:first-child {
   margin-top: 0;
 }
+.tests .taskFields { display: grid; gap: 14px; margin-top: 16px; }
+.tests .taskFields > label { display: grid; gap: 6px; margin: 0; min-width: 0; }
+.tests .taskFields > label > :is(input, select, textarea) { margin: 0; }
+.tests .taskFields > button { justify-self: start; }
 .tests .pair label {
   margin-top: 20px;
 }

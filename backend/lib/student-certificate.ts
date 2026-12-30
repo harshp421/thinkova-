@@ -213,7 +213,7 @@ export async function studentCertificate(studentId: string, requestedCourse?: st
       title: def.title,
       levelNumber: def.levelNumber,
       levelDisplay: `Level ${def.levelNumber}`,
-      badgeLabel: "In progress",
+      badgeLabel: "Available",
       badgeType: "due",
       actionLabel: "Open",
       taskId: activeTaskId,

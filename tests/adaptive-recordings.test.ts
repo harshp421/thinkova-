@@ -81,7 +81,7 @@ it.skipIf(!uri)(
   async () => {
     if (!uri || !/^mongodb:\/\/127\.0\.0\.1:\d+\/thinkova_class_test\?directConnection=true$/.test(uri))
       throw Error("Disposable Mongo only");
-    const driver = new MongoDatabaseDriver(uri.replace("class_test", "adaptive_test"));
+    const driver = new MongoDatabaseDriver(uri.replace("class_test", "adaptive_test_" + randomUUID().slice(0, 8)));
     dbRouter.registerDriver("adaptive", driver);
     dbRouter.setDomainRoute("schools", "adaptive");
     dbRouter.setDomainRoute("commerce", "memory");
@@ -217,11 +217,11 @@ it.skipIf(!uri)(
       });
       const row = () =>
         driver.withDatabase((db) => db.collection<VideoUploadEntity>("video_uploads").findOne({ id }));
-      await runNextRecording("encode");
+      await runNextRecording("encode", undefined, id);
       const staged = await row();
       expect(staged?.status, staged?.job?.error).toBe("STAGED");
       expect(staged?.renditions?.map((t) => t.height)).toEqual([240, 360, 720]);
-      await runNextRecording("publish");
+      await runNextRecording("publish", undefined, id);
       const ready = await row();
       expect(ready?.status, ready?.job?.error).toBe("READY");
       expect(blobs.size).toBe(4);

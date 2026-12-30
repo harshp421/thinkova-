@@ -186,14 +186,14 @@ export default function PublishedRecordings() {
     {deleteNotice && <p role="status" className={s.notice}>{deleteNotice}</p>}
     {stage === "list" && <section className={s.card}>
       <div className={s.filters}><input aria-label="Search recordings" placeholder="Search by recording, course, batch or tutor" value={search} onChange={e => setSearch(e.target.value)} />
-        <select aria-label="Recording status" value={status} onChange={e => setStatus(e.target.value)}>{["All","To review","Changes requested","Published","Uploading","Processing","Processing failed","Unpublished","Deleting"].map(value => <option key={value}>{value}</option>)}</select></div>
+        <select aria-label="Recording status" value={status} onChange={e => setStatus(e.target.value)}>{["All", "To review", "Changes requested", "Published", "Uploading", "Processing", "Processing failed", "Unpublished", "Deleting"].map(value => <option key={value}>{value}</option>)}</select></div>
       {!rows && !error && <p role="status">Loading recordings…</p>}{rows && !filtered?.length && <p>No recordings match your search.</p>}
       {filtered?.map(row => <article className={s.record} key={row.id}><span className={s.icon}><CirclePlay /></span>
         <div><strong>{titleOf(row)}</strong><p>{row.courseTitle || row.courseId} · {row.batchId || "Course-wide"} · Week {row.weekNumber} · {date(row.completedAt || row.createdAt)}</p></div>
         <span className={s.badge} data-ready={row.status === "READY"}>{stateOf(row)}{row.status !== "DELETING" && row.job?.state === "running" ? " · " + row.job.progress + "%" : ""}</span>
         {row.status === "READY" && <><button className={s.link} onClick={() => select(row)}>View recording →</button><button onClick={() => confirmUnpublish(row)}>Unpublish</button></>}
         {row.status === "READY" && row.approvalRequired && <button onClick={() => setReviewId(row.id)}>Review details</button>}
-        {["PENDING_REVIEW","REJECTED"].includes(row.status) && <button className={s.link} onClick={() => setReviewId(row.id)}>{row.status === "PENDING_REVIEW" ? "Review →" : "View review →"}</button>}
+        {["PENDING_REVIEW", "REJECTED"].includes(row.status) && <button className={s.link} onClick={() => setReviewId(row.id)}>{row.status === "PENDING_REVIEW" ? "Review →" : "View review →"}</button>}
         {row.status !== "DELETING" && row.job?.state === "failed" && <><span className={s.muted}>{row.job.failure}</span><button onClick={() => void retry(row.id)} disabled={busy}>Retry processing</button></>}
         {row.status === "DELETING" ? <><span className={s.muted}>{row.deletion?.error || "Waiting for storage deletion"}</span>
           {row.deletion?.error && <button className={s.danger} onClick={() => confirmDelete(row)} disabled={busy}>Retry deletion</button>}</> :
@@ -202,8 +202,8 @@ export default function PublishedRecordings() {
     </section>}
     {stage === "details" && <div className={s.columns}><section className={s.card}><h2>Video and details</h2>
       <div className={s.drop} onDragOver={e => e.preventDefault()} onDrop={e => { e.preventDefault(); chooseFile(e.dataTransfer.files[0]); }}>
-        <Upload size={28}/><strong>{file?.name || "Drag and drop a recording"}</strong><p>{file ? Math.round(file.size / 1024 ** 2) + " MB" : "MP4 or MOV (up to 1 GB)"}</p>
-        <label className={s.primary}>Choose video<input type="file" className="sr-only" accept=".mp4,.mov,.webm,.m4v" onChange={e => chooseFile(e.target.files?.[0])}/></label></div>
+        <Upload size={28} /><strong>{file?.name || "Drag and drop a recording"}</strong><p>{file ? Math.round(file.size / 1024 ** 2) + " MB" : "MP4 or MOV (up to 1 GB)"}</p>
+        <label className={s.primary}>Choose video<input type="file" className="sr-only" accept=".mp4,.mov,.webm,.m4v" onChange={e => chooseFile(e.target.files?.[0])} /></label></div>
       <label>Recording title<input value={title} maxLength={200} onChange={e => setTitle(e.target.value)} /></label>
       <label>Description (optional)<textarea value={description} maxLength={1500} placeholder="Add a short summary for students" onChange={e => setDescription(e.target.value)} /></label>
       {localPreview && <video className={s.video} src={localPreview} controls preload="metadata" />}
@@ -214,7 +214,7 @@ export default function PublishedRecordings() {
       {catalogError && <p role="alert">{catalogError} <button onClick={() => setRefresh(value => value + 1)}>Retry</button></p>}
       {!catalogLoading && !catalogError && catalog && !choices.length && <p>No eligible completed classes. Check that the course and tutor assignment are active.</p>}
       {!catalogLoading && !catalogError && batchId && !catalog?.classes.length && <p>No eligible completed classes for this batch.</p>}
-      <label>Course<select value={courseId} disabled={busy} onChange={e => { setCourse(e.target.value); setBatch(""); setClass(""); }}><option value="">Choose course</option>{choices.map(([id,name]) => <option key={id} value={id}>{name}</option>)}</select></label>
+      <label>Course<select value={courseId} disabled={busy} onChange={e => { setCourse(e.target.value); setBatch(""); setClass(""); }}><option value="">Choose course</option>{choices.map(([id, name]) => <option key={id} value={id}>{name}</option>)}</select></label>
       <label>Batch<select value={batchId} disabled={busy || !courseId} onChange={e => { setBatch(e.target.value); setClass(""); }}><option value="">Choose batch</option>{batches.map(row => <option key={row.batchId} value={row.batchId}>{row.batchCode}</option>)}</select></label>
       <label>Class session<select value={classId} disabled={busy || !batchId} onChange={e => setClass(e.target.value)}><option value="">Choose completed class</option>{catalog?.classes.filter(row => row.batchId === batchId && row.courseId === courseId).map(row => <option key={row.id} value={row.id}>{date(row.startsAt)} · {row.title}</option>)}</select></label>
       {message && <p role="status">{message}</p>}

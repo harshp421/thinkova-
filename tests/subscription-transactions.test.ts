@@ -92,7 +92,7 @@ function deliverRefund(refund: RefundEntity, status: "PENDING" | "SUCCESS") {
 const payload = {
   subscriptionPlan: "monthly", studentName: "Subscription learner", parentName: "Fixture parent",
   parentPhone: "9876543210", parentEmail: "subscription@example.test", grade: 6,
-  schoolUid: "DPS-PUN-01", termsAccepted: true, courseId: "robotics-starter",
+  termsAccepted: true, courseId: "robotics-starter",
 };
 
 function request(body: object, headers?: Headers) {
@@ -114,7 +114,7 @@ describe("learner subscription checkout", () => {
     await authenticateParent(first, "usr_parent_01");
     const headers = first.headers;
     const initialOrderCount = await dbRouter.count("orders", {}, "commerce");
-    for (const fields of [{ parentName: " " }, { parentEmail: "invalid" }, { parentPhone: "123" }, { schoolUid: "" }]) {
+    for (const fields of [{ parentName: " " }, { parentEmail: "invalid" }, { parentPhone: "123" }]) {
       expect((await checkout(request({ ...payload, ...fields }, headers))).status).toBe(422);
     }
     expect(orders.size).toBe(0);

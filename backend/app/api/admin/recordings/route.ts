@@ -7,6 +7,7 @@ import { z } from "zod";
 import { latestPublications, publications } from "@backend/recordings/library";
 import { decideRecording, recordingDriver } from "@backend/recordings/review";
 import { videoUploadUrl } from "@backend/lib/video-uploads";
+import { invalidatePlaybackCache } from "@backend/lib/playback-cache";
 import { tutorDashboardDb } from "@backend/database/tutor-dashboard";
 import { published } from "@backend/admin/builder";
 import { recordingFailure } from "@backend/recordings/job-failure";
@@ -91,6 +92,7 @@ export async function POST(req: NextRequest) {
       return true;
     }));
     if (!result) throw new DashboardError(404, "Recording unavailable.");
+    await invalidatePlaybackCache(body.id);
     return { success: true };
   });
 }

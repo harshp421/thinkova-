@@ -191,14 +191,6 @@ export function DoubtInbox({ store }: { store: Doubts }) {
       {(error || failure) && <p role="alert">{failure || error}</p>}
       {!id ? (
         <>
-          <SearchBox
-            hint="Search questions or students"
-            value={search}
-            change={(v) => {
-              setSearch(v);
-              setPage(0);
-            }}
-          />
           <section className={s.panel}>
             <div className={s.tabs}>
               {(Object.keys(tabs) as Status[]).map((t) => (
@@ -217,13 +209,15 @@ export function DoubtInbox({ store }: { store: Doubts }) {
             <div className={s.filters}>
               <SearchBox
                 hint="Search by learner, batch or question"
-                value={filter}
+                value={filter || search}
                 change={(v) => {
                   setFilter(v);
+                  setSearch(v);
                   setPage(0);
                 }}
               />
               <select
+                className="dashboard-select"
                 aria-label="Batch"
                 value={batch}
                 onChange={(e) => {
@@ -239,6 +233,7 @@ export function DoubtInbox({ store }: { store: Doubts }) {
                 ))}
               </select>
               <select
+                className="dashboard-select"
                 aria-label="Date range"
                 value={days}
                 onChange={(e) => {

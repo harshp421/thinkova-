@@ -2,6 +2,38 @@
 @tailwind components;
 @tailwind utilities;
 
+.dashboard-select.dashboard-select {
+  appearance: none;
+  padding-inline-end: 36px;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'%3E%3Cpath d='m2.5 4.5 3.5 3.5 3.5-3.5' fill='none' stroke='%23595f6d' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E");
+  background-position: right 14px center;
+  background-repeat: no-repeat;
+  cursor: pointer;
+}
+.dashboard-select:focus-visible {
+  outline-color: #667085;
+}
+
+@supports (appearance: base-select) {
+  .dashboard-select.dashboard-select,
+  .dashboard-select::picker(select) {
+    appearance: base-select;
+  }
+  .dashboard-select::picker(select) {
+    margin-block-start: 5px;
+    padding: 4px;
+    border: 1px solid #e5e1d8;
+    border-radius: 12px;
+    background: white;
+    color: #15181d;
+    box-shadow: 0 8px 20px #211b1020;
+  }
+  .dashboard-select::picker-icon { display: none; }
+  .dashboard-select option { padding: 7px 9px; border-radius: 8px; }
+  .dashboard-select option:is(:checked, :hover, :focus-visible) { background: #fff0e7; }
+  .dashboard-select option::checkmark { order: 1; margin-inline-start: auto; }
+}
+
 @layer base {
   html {
     scroll-behavior: smooth;

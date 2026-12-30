@@ -1,6 +1,7 @@
 "use client";
 
 import { subscriptionPriceLabels, subscriptionGstLabel } from "@shared/lib/subscription-pricing";
+import { dateLabel } from "@shared/lib/admin-batches";
 
 import { useEffect, useState } from "react";
 import Image from "next/image";
@@ -118,7 +119,7 @@ export default function CourseDetailsPage() {
       <AppSidebar activeItem="explore" />
 
       {/* Main Content Area */}
-      <div className="flex-1 min-w-0 flex flex-col p-6 sm:p-10 lg:p-12 overflow-y-auto">
+      <div className="flex-1 min-w-0 flex flex-col p-6 pt-20 sm:p-10 sm:pt-20 lg:p-12 overflow-y-auto">
         {/* Breadcrumb matching Image 3 */}
         <nav className="flex items-center gap-2 text-xs text-[#8F94A0]">
           <Link href="/explore" className="hover:text-[#0B0C0F] transition">
@@ -136,9 +137,9 @@ export default function CourseDetailsPage() {
         </nav>
 
         {/* 2-Column Grid */}
-        <div className="mt-6 grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+        <div className="mt-6 grid grid-cols-1 xl:grid-cols-12 gap-8 items-start">
           {/* Left Column: Hero Showcase + Tabs + Weekly Plan (Cols 1-8) */}
-          <div className="lg:col-span-8 space-y-8">
+          <div className="xl:col-span-8 space-y-8 min-w-0">
             {/* Main Course Hero Card matching Image 3 */}
             <div className="overflow-hidden rounded-[28px] border border-[#EAE6DE] bg-white p-6 sm:p-8 shadow-sm">
               <div className="flex flex-col md:flex-row gap-7 items-stretch">
@@ -311,21 +312,21 @@ export default function CourseDetailsPage() {
           </div>
 
           {/* Right Sticky Column: Black Pricing Card + Demo Day Tests Card (Cols 9-12) */}
-          <div className="lg:col-span-4 space-y-6 sticky top-8">
+          <div className="xl:col-span-4 space-y-6 xl:sticky xl:top-8">
             {/* Black Pricing Card matching Image 3 */}
-            <div className="rounded-[28px] bg-[#0E1015] p-7 text-white shadow-xl">
+            <div className="rounded-[28px] bg-[#0E1015] p-5 text-white shadow-xl sm:p-7">
               <span className="text-[11px] font-bold uppercase tracking-wider text-white/50">
                 {course.duration} {course.kitIncluded ? "with kit" : ""}
               </span>
 
-              <div className="mt-3 flex items-baseline gap-2">
-                <span className="font-display text-[32px] sm:text-[36px] font-bold text-white leading-none">
+              <div className="mt-3 flex flex-wrap items-baseline gap-x-2 gap-y-1">
+                <span className="whitespace-nowrap font-display text-[clamp(1.5rem,3vw,2.25rem)] font-bold tabular-nums leading-tight">
                   {subscriptionPriceLabels.monthly}
                 </span>
                 <span className="text-xs text-white/60">per learner</span>
               </div>
 
-              <div className="mt-1 text-xs text-white/50">
+              <div className="mt-2 text-xs leading-5 text-white/70">
                 or {subscriptionPriceLabels.yearly} · {subscriptionGstLabel}
               </div>
 
@@ -340,28 +341,14 @@ export default function CourseDetailsPage() {
               </button>
 
               {/* Course Meta Info */}
-              <div className="mt-6 space-y-3 pt-6 border-t border-white/10 text-xs text-white/70">
-                <div className="flex items-center justify-between">
-                  <span className="text-white/40">Next batch</span>
-                  <span className="font-semibold text-white">
-                    {course.classSchedule?.includes("Saturdays")
-                      ? "Sat 6 Dec, 10:00 AM"
-                      : "Sun 7 Dec, 10:00 AM"}
-                  </span>
-                </div>
-                <div className="flex items-center justify-between">
-                  <span className="text-white/40">Where</span>
-                  <span className="font-semibold text-white">
-                    {course.location || "Assigned school"}
-                  </span>
-                </div>
-                <div className="flex items-center justify-between">
-                  <span className="text-white/40">Seats left</span>
-                  <span className="font-semibold text-[#FF8B4E]">
-                    {course.seatsLeft ?? "Check availability"}
-                  </span>
-                </div>
-              </div>
+              <dl className="mt-6 grid grid-cols-[minmax(0,1fr)_minmax(0,1.7fr)] items-start gap-x-3 gap-y-3 border-t border-white/10 pt-5 text-sm leading-5">
+                <dt className="text-white/65">Next batch</dt>
+                <dd className="text-right font-semibold tabular-nums">{course.nextBatchStartsAt ? dateLabel(course.nextBatchStartsAt) : "Schedule to be announced"}</dd>
+                <dt className="text-white/65">Where</dt>
+                <dd className="break-words text-right font-semibold">{course.location || "Assigned school"}</dd>
+                <dt className="text-white/65">Seats left</dt>
+                <dd className="text-right font-semibold tabular-nums text-[#FF8B4E]">{course.seatsLeft ?? "Check availability"}</dd>
+              </dl>
             </div>
 
             {/* White Demo Day Tests Card matching Image 3 */}

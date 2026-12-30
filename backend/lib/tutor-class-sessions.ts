@@ -210,6 +210,14 @@ export function listTutorClasses(req: NextRequest) {
       if (account.role !== "SUPER_ADMIN") throw new ClassError(403, "Administrator access required.");
       return recordingCatalog(db, courseId, batchId);
     }
+    if (account.role === "SUPER_ADMIN" && query.get("view") === "completed" && !batchId && !courseId) {
+      const rows = await dashboard(db).collection<StoredClass>("class_sessions")
+        .find({ status: "COMPLETED" })
+        .sort({ startsAt: -1, _id: -1 })
+        .limit(50)
+        .toArray();
+      return response({ success: true, classes: rows.map((row) => classView(row)), assignments: [], hasMore: false });
+    }
     const [tutor, hiddenSchoolIds] = await Promise.all([
       tutorForAccount(db, account),
       generatedSchoolIds(db),
@@ -477,6 +485,37 @@ export async function studentLiveClasses(req: NextRequest) {
       const replayScope=enrollments.filter(allowsReplay).map(item=>({batchId:item.cohortBatchId,courseId:item.courseId!}));
       const scope = enrollments.filter(allowsLive).map(item => ({ batchId: item.cohortBatchId, courseId: item.courseId! }));
       if (req.method === "GET") {
+        const month = req.nextUrl.searchParams.get("month");
+        if (month !== null) {
+          if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) throw new ClassError(400, "Choose a calendar month.");
+          if (!scope.length) return response({ success: true, classes: [] });
+          const first = month + "-01";
+          const next = addDays(first, 32).slice(0, 7) + "-01";
+          const rows = await classes.find({
+            startsAt: { $gte: indiaSlot(first), $lt: indiaSlot(next) },
+            status: { $in: ["SCHEDULED", "ONGOING", "COMPLETED"] },
+            $or: enrollments.filter(allowsLive).map(item => ({
+              batchId: item.cohortBatchId, courseId: item.courseId!,
+              ...(item.enrolledAt && { endsAt: { $gte: new Date(item.enrolledAt) } }),
+            })),
+          }).sort({ startsAt: 1, id: 1 }).limit(201).toArray();
+          const assignments = new Map<string, Promise<boolean>>();
+          const visible = await Promise.all(rows.slice(0, 200).map(async row => {
+            if (row.status !== "COMPLETED") {
+              if (row.googleMeetClosing || row.endsAt <= now) return null;
+              const key = JSON.stringify([row.batchId, row.courseId, row.tutorId, row.isSubstitution === true]);
+              let assigned = assignments.get(key);
+              if (!assigned) {
+                assigned = hasActiveClassAssignment(db, row);
+                assignments.set(key, assigned);
+              }
+              if (!await assigned) return null;
+            }
+            const { id, title, startsAt, endsAt, status } = row;
+            return { id, title, startsAt, endsAt, status };
+          }));
+          return response({ success: true, classes: visible.filter(Boolean), truncated: rows.length > 200 });
+        }
         const loadReplays = () => replayScope.length ? publications(db).find({ unpublishedAt: { $exists: false }, $or: replayScope.flatMap(e => [
           ...(e.batchId ? [{ courseId: e.courseId, batchId: e.batchId }] : []), { courseId: e.courseId, batchId: { $exists: false } },
         ]) }, { projection: { title: 1, videoUrl: 1, courseTitle: 1, weekNumber: 1 } }).sort({ publishedAt: -1 }).limit(50).toArray() : Promise.resolve([]);

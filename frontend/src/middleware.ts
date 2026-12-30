@@ -46,7 +46,7 @@ export async function middleware(req: NextRequest) {
       login.searchParams.set("error", "tutor_only");
       return NextResponse.redirect(login);
     }
-    if (/^\/(tell-us-child|who-is-learning)(\/|$)/.test(req.nextUrl.pathname)) {
+    if (/^\/(tell-us-child|who-is-learning|calendar)(\/|$)/.test(req.nextUrl.pathname)) {
       if (role === "SUPER_ADMIN") return NextResponse.redirect(new URL("/admin", req.url));
       if (role === "TUTOR") return NextResponse.redirect(new URL("/tutor", req.url));
     }
@@ -60,5 +60,5 @@ export async function middleware(req: NextRequest) {
 
 export const config = {
   runtime: "nodejs",
-  matcher: ["/admin/:path*", "/tutor/:path*", "/learning/:path*", "/profile/:path*", "/who-is-learning/:path*", "/tell-us-child/:path*"],
+  matcher: ["/admin/:path*", "/tutor/:path*", "/learning/:path*", "/profile/:path*", "/who-is-learning/:path*", "/tell-us-child/:path*", "/calendar/:path*"],
 };

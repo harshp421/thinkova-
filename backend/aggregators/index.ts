@@ -30,7 +30,7 @@ export const preAggregators: PreAggregatorCollection = {
     const records: AbandonedCartRecord[] = [];
 
     for (const item of rawOrders) {
-      const school = await dbManager.schools.findByUid(item.student.schoolUid);
+      const school = item.student.schoolUid ? await dbManager.schools.findByUid(item.student.schoolUid) : null;
       const batch = await dbManager.schools.getBatch(item.enrollment.cohortBatchId);
 
       const maxCap = batch?.maxCapacity ?? 25;
@@ -43,7 +43,7 @@ export const preAggregators: PreAggregatorCollection = {
         parentEmail: item.user.email,
         parentPhone: item.user.phone || "",
         studentName: item.student.fullName,
-        schoolName: school?.officialName || item.student.schoolUid,
+        schoolName: school && school.id === batch?.schoolId ? school.officialName : "",
         seatsRemaining,
         checkoutUrl: item.order.checkoutUrl || `${siteUrl}/confirmation?orderId=${encodeURIComponent(item.order.id)}`,
         holdExpiresAt: item.order.expiresAt.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" }),
@@ -68,7 +68,7 @@ export const preAggregators: PreAggregatorCollection = {
     for (const item of rawInstallments) {
       const balance = await dbManager.commerce.getInstallmentBalance(item.enrollment, item.user.id);
       if (balance === null) continue;
-      const school = await dbManager.schools.findByUid(item.student.schoolUid);
+      const school = item.student.schoolUid ? await dbManager.schools.findByUid(item.student.schoolUid) : null;
       const batch = await dbManager.schools.getBatch(item.batchId);
 
       const due = item.enrollment.installment2DueAt ?? batch?.level5Date;
@@ -116,7 +116,7 @@ export const preAggregators: PreAggregatorCollection = {
 
       const batchSchedule = batch
         ? `${batch.dayOfWeek}s ${batch.startTime} – ${batch.endTime}`
-        : "School Computer Lab Session";
+        : "See your learner dashboard for class details";
 
       records.push({
         parentName: item.user.username || item.user.email,
@@ -124,7 +124,7 @@ export const preAggregators: PreAggregatorCollection = {
         parentPhone: item.user.phone || "",
         studentName: item.student.fullName,
         currentGrade: item.student.currentGrade,
-        schoolName: school?.officialName || item.student.schoolUid,
+        schoolName: school && school.id === batch?.schoolId ? school.officialName : "",
         schoolUid: item.student.schoolUid,
         batchSchedule,
         tutorName: tutor?.fullName || "Assigned ThinkOva Tutor",

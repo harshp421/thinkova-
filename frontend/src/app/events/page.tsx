@@ -20,7 +20,9 @@ import {
 } from "lucide-react";
 import {
   FEATURED_HACKATHON,
-  EVENTS_LIST,
+  eventsForCategory,
+  eventHasEnded,
+  hackathonRegistrationOpen,
   EventItem,
 } from "@shared/data/events-data";
 
@@ -40,13 +42,11 @@ export default function EventsPage() {
     { id: "past", label: "Past" },
   ] as const;
 
-  const filteredEvents =
-    selectedCategory === "all"
-      ? EVENTS_LIST
-      : EVENTS_LIST.filter((e) => e.categoryKey === selectedCategory);
+  const filteredEvents = eventsForCategory(selectedCategory);
 
   const handleActionClick = async (e: React.MouseEvent, event: EventItem) => {
     e.preventDefault();
+    if (eventHasEnded(event)) return;
 
     // Task 4: Mandatory signup/login for setting reminders connected to Microsoft Email and OpenWA
     if (!user) {
@@ -74,7 +74,7 @@ export default function EventsPage() {
       if (res.ok) {
         setNotifiedEvents((prev) => ({
           ...prev,
-          [event.id]: "✓ Reminder sent to WhatsApp & Email!",
+          [event.id]: data.message || "Reminder requested.",
         }));
       } else {
         setNotifiedEvents((prev) => ({
@@ -85,7 +85,7 @@ export default function EventsPage() {
     } catch {
       setNotifiedEvents((prev) => ({
         ...prev,
-        [event.id]: "✓ Reminder set! Scheduled via OpenWA & Email.",
+        [event.id]: "Could not request a reminder. Try again.",
       }));
     }
   };
@@ -96,7 +96,7 @@ export default function EventsPage() {
       <AppSidebar activeItem="events" />
 
       {/* Main Events Area */}
-      <main className="flex-1 min-w-0 p-6 sm:p-10 lg:p-12 overflow-y-auto">
+      <main className="flex-1 min-w-0 p-6 pt-20 sm:p-10 sm:pt-20 lg:p-12 overflow-y-auto">
         <div className="mx-auto max-w-[1140px] space-y-8 animate-fade-in">
           
           {/* Header Title & Subtitle */}
@@ -125,7 +125,7 @@ export default function EventsPage() {
                     {FEATURED_HACKATHON.badgeCategory}
                   </span>
                   <span className="rounded-full bg-[#E3F5E8] border border-[#1F9D55]/30 px-3.5 py-1 text-xs font-semibold text-[#1F9D55]">
-                    {FEATURED_HACKATHON.statusBadge}
+                    {hackathonRegistrationOpen() ? "Registration open" : eventHasEnded(FEATURED_HACKATHON) ? "Event ended" : "Registration closed"}
                   </span>
                 </div>
 
@@ -189,21 +189,20 @@ export default function EventsPage() {
 
           {/* Grid of Events (3 Cards - Exact match to Image 1) */}
           <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
+            {!filteredEvents.length && <p role="status">{selectedCategory === "past" ? "No past events yet." : "No upcoming events in this category."}</p>}
             {filteredEvents.map((event) => (
               <div
                 key={event.id}
                 className="group rounded-[24px] bg-white border border-[#E3E0D9] shadow-xs hover:shadow-md transition overflow-hidden flex flex-col justify-between"
               >
                 {/* Top Image Container - Black & White when not hovered, full color on hover */}
-                <div className="relative h-48 w-full bg-[#FAF9F5] overflow-hidden">
+                <div className="relative aspect-video w-full overflow-hidden bg-[#FAF9F5]">
                   <Image
                     src={event.image}
                     alt={event.title}
                     fill
-                    className={cn(
-                      "transition-all duration-500 ease-out grayscale group-hover:grayscale-0 group-hover:scale-105",
-                      event.image.includes("rover") ? "object-contain p-6" : "object-cover"
-                    )}
+                    sizes="(min-width: 768px) 33vw, 100vw"
+                    className="object-cover object-center"
                   />
                 </div>
 
@@ -237,7 +236,7 @@ export default function EventsPage() {
 
                   {/* Bottom Action Link & Feedback */}
                   <div className="pt-2 border-t border-[#E3E0D9]/60 flex items-center justify-between text-xs">
-                    {notifiedEvents[event.id] ? (
+                    {eventHasEnded(event) ? <span>Event ended</span> : notifiedEvents[event.id] ? (
                       <span className="inline-flex items-center gap-1.5 text-[#1F9D55] font-semibold">
                         <CheckCircle2 className="size-3.5" />
                         <span>{notifiedEvents[event.id]}</span>

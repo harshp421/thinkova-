@@ -25,6 +25,8 @@ export async function POST(req: NextRequest) {
     const phone = String(body.phone || "").trim();
     const password = String(body.password || "").trim();
     const whatsappUpdates = Boolean(body.whatsappUpdates ?? true);
+    const studentName = typeof body.studentName === "string" ? body.studentName.trim() : "";
+    const courseName = typeof body.courseName === "string" ? body.courseName.trim() : "";
 
     if (!fullName || fullName.length < 2) {
       return NextResponse.json({ error: "Please enter your full name." }, { status: 400 });
@@ -81,26 +83,55 @@ export async function POST(req: NextRequest) {
     // Dispatch after the HTTP response via the server lifecycle.
     const welcome = async () => {
       const baseUrl = (process.env.NEXT_PUBLIC_SITE_URL || "https://www.thinkova.ai").replace(/\/$/, "");
+      const hasStudentProfile = studentName.length >= 2;
+      const escapeHtml = (value: string) =>
+        value.replace(/[&<>"']/g, (ch: string) => {
+          switch (ch) {
+            case "&": return "&amp;";
+            case "<": return "&lt;";
+            case ">": return "&gt;";
+            case '"': return "&quot;";
+            case "'": return "&#39;";
+            default: return ch;
+          }
+        });
+      const safeFullName = escapeHtml(fullName);
+      const safeStudent = escapeHtml(studentName);
+      const safeCourse = escapeHtml(courseName);
+      const nextUrl = hasStudentProfile ? `${baseUrl}/who-is-learning` : `${baseUrl}/tell-us-child`;
+      const emailSubject = hasStudentProfile
+        ? `Welcome to ThinkOva, ${studentName}! Your account is ready`
+        : `Welcome to ThinkOva, ${fullName}! Set up your child's profile`;
+      const emailText = hasStudentProfile
+        ? `Hello ${fullName},\n\nWelcome to ThinkOva! Your parent account for ${studentName}${courseName ? ` (${courseName})` : ""} has been created successfully.\n\nVisit your learner hub or complete your enrolment at: ${nextUrl}\n\nWarm regards,\nThe ThinkOva Team`
+        : `Hello ${fullName},\n\nThank you for creating your parent account at ThinkOva. The next step is to tell us about your child so we can tailor their learning track.\n\nVisit: ${nextUrl}\n\nWarm regards,\nThe ThinkOva Team`;
+      const emailBodyHtml = hasStudentProfile
+        ? `Your parent account for <strong>${safeStudent}</strong>${safeCourse ? ` (${safeCourse})` : ""} has been created successfully. You can complete your enrolment or open your learner hub anytime below.`
+        : `Your parent account has been created successfully. Now, let's set up your child's learning profile to customize course tracks and tutor support.`;
+      const emailCtaLabel = hasStudentProfile ? "Open learner hub &rarr;" : "Tell us about your child &rarr;";
+      const waText = hasStudentProfile
+        ? `Hi ${fullName}, welcome to ThinkOva! Your account for ${studentName}${courseName ? ` (${courseName})` : ""} is ready. We'll send weekly milestone reports and batch timings here. Open your learner hub at ${nextUrl}`
+        : `Hi ${fullName}, welcome to ThinkOva! We'll send your child's weekly milestone reports and batch timings here. Add your child's details at ${nextUrl} to begin.`;
 
       const deliveries: Promise<unknown>[] = [notificationDispatcher.sendEmail({
         to: email,
-        subject: `Welcome to ThinkOva, ${fullName}! Set up your child's profile`,
-        text: `Hello ${fullName},\n\nThank you for creating your parent account at ThinkOva. The next step is to tell us about your child so we can tailor their learning track.\n\nVisit: ${baseUrl}/tell-us-child\n\nWarm regards,\nThe ThinkOva Team`,
+        subject: emailSubject,
+        text: emailText,
         html: `
           <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; max-width: 600px; margin: 0 auto; padding: 24px; color: #0B0C0F; background: #F4F3EE; border-radius: 16px;">
             <div style="background: #0B0C0F; padding: 20px 24px; border-radius: 12px; margin-bottom: 24px; text-align: left;">
               <span style="font-size: 22px; font-weight: bold; color: #FFFFFF; letter-spacing: -0.5px;">Think<span style="color: #FF6B2C;">Ova</span></span>
             </div>
-            <h1 style="font-size: 24px; font-weight: bold; margin-bottom: 16px; color: #0B0C0F;">Welcome to ThinkOva, ${fullName}!</h1>
+            <h1 style="font-size: 24px; font-weight: bold; margin-bottom: 16px; color: #0B0C0F;">Welcome to ThinkOva, ${safeFullName}!</h1>
             <p style="font-size: 15px; line-height: 24px; color: #5A5F6B; margin-bottom: 20px;">
-              Your parent account has been created successfully. Now, let's set up your child's learning profile to customize course tracks and tutor support.
+              ${emailBodyHtml}
             </p>
             <div style="margin: 28px 0;">
-              <a href="${baseUrl}/tell-us-child" style="background: #FF6B2C; color: #ffffff; padding: 12px 28px; border-radius: 9999px; text-decoration: none; font-weight: 600; font-size: 14px; display: inline-block;">
-                Tell us about your child &rarr;
+              <a href="${nextUrl}" style="background: #FF6B2C; color: #ffffff; padding: 12px 28px; border-radius: 9999px; text-decoration: none; font-weight: 600; font-size: 14px; display: inline-block;">
+                ${emailCtaLabel}
               </a>
             </div>
-            <p style="font-size: 12px; color: #8F94A0; margin-top: 32px; border-top: 1px solid #E3E1D9; pt: 16px;">
+            <p style="font-size: 12px; color: #8F94A0; margin-top: 32px; border-top: 1px solid #E3E1D9; padding-top: 16px;">
               ThinkOva Education · Practical STEM, AI & Robotics for Grades 5–11.
             </p>
           </div>
@@ -112,7 +143,7 @@ export async function POST(req: NextRequest) {
         deliveries.push(notificationDispatcher.sendWhatsApp({
           to: phone,
           templateName: "welcome_parent_orientation",
-          fallbackText: `Hi ${fullName}, welcome to ThinkOva! We'll send your child's weekly milestone reports and batch timings here. Add your child's details at ${baseUrl}/tell-us-child to begin.`,
+          fallbackText: waText,
           metadata: { userId, event: "PARENT_SIGNUP" },
         }));
       }

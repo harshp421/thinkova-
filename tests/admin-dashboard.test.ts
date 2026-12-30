@@ -288,13 +288,14 @@ it.skipIf(!uri)("deduplicates concurrent callbacks, fails closed and prevents ch
     expect((await (await search("MISSING")).json()).items).toHaveLength(0);
     await driver.upsert("courses", { id: "ai-study-helper", price: 4499, status: "ACTIVE" });
     vi.spyOn(cashfreeClient, "isConfigured").mockReturnValue(true);
-    const order = (schoolUid: string) => checkout(request(parent, "POST", {
-      schoolUid, grade: 6, parentName: "Test Parent", parentEmail: "p@example.test", parentPhone: "9876543210", studentName: "Child",
+    const order = (schoolUid?: string) => checkout(request(parent, "POST", {
+      ...(schoolUid && { schoolUid }), grade: 6, parentName: "Test Parent", parentEmail: "p@example.test", parentPhone: "9876543210", studentName: "Child",
       termsAccepted: true, courseId: "ai-study-helper",
     }));
-    expect((await order("UNKNOWN")).status).toBe(422);
-    expect((await order("unknown")).status).toBe(422);
-    expect((await order(school.schoolUid)).status).toBe(409);
+    const noBatch = await order("UNKNOWN");
+    expect(noBatch.status).toBe(409);
+    expect(await noBatch.json()).toMatchObject({ code: "NO_MATCHING_BATCH" });
+    expect((await order()).status).toBe(409);
     const approve = (token: string) => PATCH(request(token, "PATCH", {
       id: school.id, status: "ACTIVE", expectedStatus: "PENDING",
     }), context("schools"));
@@ -303,7 +304,7 @@ it.skipIf(!uri)("deduplicates concurrent callbacks, fails closed and prevents ch
     expect(decisions.map(result => result.status).sort()).toEqual([200, 409]);
     expect(await driver.count("audit_events", { targetId: school.id, action: "SCHOOLS_ACTIVE" })).toBe(1);
     expect((await order(school.schoolUid)).status).toBe(409);
-    expect(await driver.count("school_code_reviews")).toBe(1);
+    expect(await driver.count("school_code_reviews")).toBe(0);
     expect(await driver.count("schools")).toBe(1);
     for (const name of ["batches", "students", "orders", "enrollments"]) expect(await driver.count(name)).toBe(0);
     expect(webhook).toHaveBeenCalledTimes(1);

@@ -43,7 +43,7 @@ interface AuthContextType {
   sessionError: boolean;
   retrySession: () => Promise<void>;
   login: (identifier: string, password?: string, portal?: "student" | "tutor" | "admin") => Promise<{ success: boolean; redirectTo: string; error?: string }>;
-  signup: (payload: { fullName: string; email: string; phone: string; role: "student" | "tutor"; password?: string; whatsappUpdates?: boolean }) => Promise<{ success: boolean; redirectTo: string; error?: string }>;
+  signup: (payload: { fullName: string; email: string; phone: string; role: "student" | "tutor"; password?: string; whatsappUpdates?: boolean; studentName?: string; courseName?: string }) => Promise<{ success: boolean; redirectTo: string; error?: string }>;
   logout: () => Promise<void>;
   addStudent: (studentData: { fullName: string; currentGrade: number; schoolName: string; preferredTrack?: string; priorExperience?: string }) => Promise<{ success: boolean; student?: StudentProfile; recommendedEnrollUrl?: string; error?: string }>;
   setActiveStudent: (student: StudentProfile | null) => void;
@@ -174,7 +174,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
     }
   };
 
-  const signup = async (payload: { fullName: string; email: string; phone: string; role: "student" | "tutor"; password?: string; whatsappUpdates?: boolean }) => {
+  const signup = async (payload: { fullName: string; email: string; phone: string; role: "student" | "tutor"; password?: string; whatsappUpdates?: boolean; studentName?: string; courseName?: string }) => {
     initialRequest.current?.abort();
     setIsLoading(true);
     try {

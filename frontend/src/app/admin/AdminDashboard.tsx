@@ -11,8 +11,8 @@ import {
   CalendarDays,
   CircleHelp,
   CirclePlay,
-  ClipboardList,
   House,
+  Menu,
   MessageSquare,
   MessageSquareText,
   RotateCcw,
@@ -84,7 +84,6 @@ const nav = [
   [MessageSquare, "Feedback", "/admin/feedback"],
   [Banknote, "Payments", "/admin/payments"],
   [Award, "Certification", "/admin/certification"],
-  [ClipboardList, "Portfolios", "/admin/portfolios"],
 ] as const;
 
 async function get(path: string, signal: AbortSignal) {
@@ -169,7 +168,14 @@ export function AdminDashboard({ learners = false, module, activePath }: { learn
   const [results, show] = useState<SearchItem[]>();
   const [searchError, setSearchError] = useState(false);
   const [all, expand] = useState(false);
+  const [mobileMenu, setMobileMenu] = useState(false);
   const lastFetched = useRef(0);
+  useEffect(() => {
+    if (!mobileMenu) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setMobileMenu(false); };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [mobileMenu]);
   useEffect(() => {
     if (isSubView) return;
     const abort = new AbortController();
@@ -301,22 +307,44 @@ export function AdminDashboard({ learners = false, module, activePath }: { learn
     [Video, home.todayCount, "Live classes today (IST)"],
   ] as const;
   return (
-    <div className={css.shell + (settingsPage ? " " + css.settingsShell : "")}>
-      <aside>
-        <Link className={css.logo} href="/admin">
-          <Image src="/images/tutor/27da8b4254d51627.svg" width={25} height={24} alt="" />
-          <Image src="/images/tutor/71fa3dd5240bb025.svg" width={67} height={13} alt="Thinkova" />
+    <div className={css.shell + (settingsPage ? " " + css.settingsShell : "")} data-menu-open={mobileMenu}>
+      <div className={css.mobileBar}>
+        <button
+          type="button"
+          className={css.mobileMenuBtn}
+          aria-label={mobileMenu ? "Close admin menu" : "Open admin menu"}
+          aria-expanded={mobileMenu}
+          onClick={() => setMobileMenu((v) => !v)}
+        >
+          {mobileMenu ? <X size={20} /> : <Menu size={20} />}
+          <span>Admin</span>
+        </button>
+        <Link className={css.mobileLogo} href="/admin" onClick={() => setMobileMenu(false)}>
+          <Image src="/images/tutor/27da8b4254d51627.svg" width={22} height={21} alt="" />
+          <Image src="/images/tutor/71fa3dd5240bb025.svg" width={60} height={12} alt="Thinkova" />
         </Link>
+      </div>
+      {mobileMenu && <div className={css.mobileBackdrop} onClick={() => setMobileMenu(false)} />}
+      <aside data-open={mobileMenu}>
+        <div className={css.mobileAsideHead}>
+          <Link className={css.logo} href="/admin" onClick={() => setMobileMenu(false)}>
+            <Image src="/images/tutor/27da8b4254d51627.svg" width={25} height={24} alt="" />
+            <Image src="/images/tutor/71fa3dd5240bb025.svg" width={67} height={13} alt="Thinkova" />
+          </Link>
+          <button type="button" className={css.mobileCloseBtn} aria-label="Close admin menu" onClick={() => setMobileMenu(false)}>
+            <X size={18} />
+          </button>
+        </div>
         <nav>
           {nav.map(([Icon, title, target]) =>
             target.startsWith("/") ? (
-              <Link key={title} href={target} aria-current={(target === activePath || target === "/admin/batches" && activePath === "/admin/calendar" || !activePath && target === (learners ? "/admin/learners" : "/admin")) ? "page" : undefined}>
+              <Link key={title} href={target} onClick={() => setMobileMenu(false)} aria-current={(target === activePath || target === "/admin/batches" && activePath === "/admin/calendar" || !activePath && target === (learners ? "/admin/learners" : "/admin")) ? "page" : undefined}>
                 <Icon />
                 {title}
                 {target === "/admin/payments" && refundsDue > 0 && <b>{refundsDue}</b>}
               </Link>
             ) : (
-              <button key={title} onClick={() => open({ title, resource: target })}>
+              <button key={title} onClick={() => { setMobileMenu(false); open({ title, resource: target }); }}>
                 <Icon />
                 {title}
               </button>
@@ -324,23 +352,23 @@ export function AdminDashboard({ learners = false, module, activePath }: { learn
           )}
         </nav>
         <footer>
-          <Link href="/admin/settings" aria-current={activePath === "/admin/settings" ? "page" : undefined}>
+          <Link href="/admin/settings" onClick={() => setMobileMenu(false)} aria-current={activePath === "/admin/settings" ? "page" : undefined}>
             <Settings />
             Settings and access
           </Link>
-          <Link href="/admin/support" aria-current={activePath === "/admin/support" ? "page" : undefined}>
+          <Link href="/admin/support" onClick={() => setMobileMenu(false)} aria-current={activePath === "/admin/support" ? "page" : undefined}>
             <CircleHelp />
             Help &amp; Support
             {(support.student.needReply + support.tutor.needReply) > 0 && (
               <b>{support.student.needReply + support.tutor.needReply}</b>
             )}
           </Link>
-          {hasTodaySummary && <Link className={css.today} href="/admin/calendar">
+          {hasTodaySummary && <Link className={css.today} href="/admin/calendar" onClick={() => setMobileMenu(false)}>
             <small>{settingsPage ? "TODAY" : "TODAY · IST"}</small>
             <strong>{home.todayCount} classes today</strong>
             {home.live} live now · {home.upcoming} upcoming{!settingsPage && " · " + home.completed + " completed"}
           </Link>}
-          <Link href="/admin/settings" className={css.account}>
+          <Link href="/admin/settings" onClick={() => setMobileMenu(false)} className={css.account}>
             <i>{preferences.details?.photo ? <Image src={preferences.details.photo} alt="" width={36} height={36} unoptimized /> : name[0]}</i>
             <span>
               {name}
@@ -518,7 +546,12 @@ export function AdminDashboard({ learners = false, module, activePath }: { learn
               <h2>Live classes this week</h2>
               <Link href="/admin/calendar">View calendar →</Link>
             </header>
-            {!home.classes.length && <p>No upcoming classes in the next seven days.</p>}
+            {!home.classes.length && <div className={css.emptyCard}>
+              <CalendarDays size={22} aria-hidden="true" />
+              <strong>No live classes scheduled this week</strong>
+              <p>Open the calendar to schedule a class or see later dates.</p>
+              <Link href="/admin/calendar?view=host">Schedule a class →</Link>
+            </div>}
             {home.classes.map((c) => {
               const today = time(c.startsAt, { dateStyle: "short" }) === time(now, { dateStyle: "short" });
               return (
@@ -561,9 +594,14 @@ export function AdminDashboard({ learners = false, module, activePath }: { learn
           <section className={css.alerts}>
             <header>
               <h2>Alerts</h2>
-              <button onClick={() => expand(!all)}>{all ? "Summary" : "View all →"}</button>
+              {!!alerts.length && <button onClick={() => expand(!all)}>{all ? "Summary" : "View all →"}</button>}
             </header>
-            {!alerts.length && <p>No dashboard alerts to show.</p>}
+            {!alerts.length && <div className={css.emptyCard}>
+              <CircleHelp size={22} aria-hidden="true" />
+              <strong>No alerts to review</strong>
+              <p>Items that need attention appear here based on your notification preferences.</p>
+              <Link href="/admin/settings?view=notifications">Notification preferences →</Link>
+            </div>}
             {alerts.map((a) => (
               <article key={a.label}>
                 <i>{a.icon}</i>

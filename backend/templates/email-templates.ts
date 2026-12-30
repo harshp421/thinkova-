@@ -143,23 +143,25 @@ export const emailTemplates = {
    * 1. Enrolment Success Email
    */
   enrolmentSuccess: (d: EnrolmentSuccessData) => ({
-    subject: `Enrolment Confirmed: ${d.studentName} is registered for ThinkOva AI Course at ${d.schoolName}`,
-    text: `Hi ${d.parentName},\n\n${d.studentName}'s enrolment for Grade ${d.currentGrade} at ${d.schoolName} is confirmed!\n\nSchedule: ${d.batchSchedule}\nTutor: ${d.tutorName}\nPayment: ${d.amountPaid} (Ref: ${d.orderId})\n\nWe look forward to welcoming ${d.studentName}!\n\nTeam ThinkOva`,
+    subject: d.schoolName
+      ? `Enrolment Confirmed: ${d.studentName} is registered for ThinkOva AI Course at ${d.schoolName}`
+      : `Enrolment Confirmed: ${d.studentName} is registered for a ThinkOva course`,
+    text: `Hi ${d.parentName},\n\n${d.studentName}'s enrolment for Grade ${d.currentGrade}${d.schoolName ? ` at ${d.schoolName}` : " with ThinkOva"} is confirmed!\n\nSchedule: ${d.batchSchedule}\nTutor: ${d.tutorName}\nPayment: ${d.amountPaid} (Ref: ${d.orderId})\n\nWe look forward to welcoming ${d.studentName}!\n\nTeam ThinkOva`,
     html: `
       <div style="${baseStyles}">
         <div style="${cardStyles}">
           <h2 style="color: #0E0F12; margin-top: 0;">🎉 Enrolment Confirmed!</h2>
           <p>Hi <strong>${d.parentName}</strong>,</p>
-          <p>We are excited to confirm that <strong>${d.studentName}</strong> (Grade ${d.currentGrade}) is officially enrolled in the 8-week ThinkOva AI program at <strong>${d.schoolName}</strong>.</p>
+          <p>We are excited to confirm that <strong>${d.studentName}</strong> (Grade ${d.currentGrade}) is officially enrolled ${d.schoolName ? `in the 8-week ThinkOva AI program at <strong>${d.schoolName}</strong>` : "in a ThinkOva course"}.</p>
           
           <div style="background: #F4F3EE; border-radius: 10px; padding: 18px; margin: 20px 0;">
-            <p style="margin: 4px 0;"><strong>School Lab Session:</strong> ${d.batchSchedule}</p>
+            <p style="margin: 4px 0;"><strong>${d.schoolName ? "School Lab Session" : "Class schedule"}:</strong> ${d.batchSchedule}</p>
             <p style="margin: 4px 0;"><strong>Lead Tutor:</strong> ${d.tutorName}</p>
             <p style="margin: 4px 0;"><strong>Fee Received:</strong> ${d.amountPaid}</p>
             <p style="margin: 4px 0;"><strong>Order ID:</strong> ${d.orderId}</p>
           </div>
 
-          <p>Classes take place directly in your school's computer lab. Prior to Level 1, you will also receive an invitation to our 30-minute online parent orientation.</p>
+          <p>${d.schoolName ? "Classes take place directly in your school's computer lab. Prior to Level 1, you will also receive an invitation to our 30-minute online parent orientation." : "Open your learner dashboard for class details."}</p>
           <p style="margin-top: 28px; color: #5F6068; font-size: 13px;">Need assistance? Reply directly to this email or WhatsApp us at +91 96066 26152.</p>
         </div>
       </div>
@@ -170,17 +172,17 @@ export const emailTemplates = {
    * 2. Abandoned Cart Recovery (1 Hour Pending)
    */
   abandonedCart: (d: AbandonedCartData) => ({
-    subject: `Complete ${d.studentName}'s ThinkOva registration at ${d.schoolName}`,
-    text: `Hi ${d.parentName},\n\nYou started enrolling ${d.studentName} for ThinkOva at ${d.schoolName}. There are only ${d.seatsRemaining} seats remaining in this batch.\n\nComplete checkout here: ${d.checkoutUrl}`,
+    subject: `Complete ${d.studentName}'s ThinkOva registration${d.schoolName ? ` at ${d.schoolName}` : ""}`,
+    text: `Hi ${d.parentName},\n\nYou started enrolling ${d.studentName} for ThinkOva${d.schoolName ? ` at ${d.schoolName}` : ""}. There are only ${d.seatsRemaining} seats remaining in this batch.\n\nComplete checkout here: ${d.checkoutUrl}`,
     html: `
       <div style="${baseStyles}">
         <div style="${cardStyles}">
           <h2 style="color: #0E0F12; margin-top: 0;">Your child's seat is reserved</h2>
           <p>Hi <strong>${d.parentName}</strong>,</p>
-          <p>We noticed you started enrolling <strong>${d.studentName}</strong> for the upcoming batch at <strong>${d.schoolName}</strong>, but payment was not finalized.</p>
+          <p>We noticed you started enrolling <strong>${d.studentName}</strong> for the upcoming batch${d.schoolName ? ` at <strong>${d.schoolName}</strong>` : ""}, but payment was not finalized.</p>
           
           <div style="border-left: 4px solid #FF6B2C; padding-left: 14px; margin: 20px 0;">
-            <p style="margin: 0; color: #5F6068;">Seats are capped at <strong>25 students per lab</strong>. Only <strong>${d.seatsRemaining} seats</strong> currently remain in this batch.</p>
+            <p style="margin: 0; color: #5F6068;">${d.schoolName ? "Seats are capped at <strong>25 students per lab</strong>. " : ""}Only <strong>${d.seatsRemaining} seats</strong> currently remain in this batch.</p>
           </div>
 
           <a href="${d.checkoutUrl}" style="${buttonStyles}">Resume & Complete Enrolment &rarr;</a>

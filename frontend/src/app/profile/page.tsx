@@ -21,7 +21,6 @@ import {
   Check,
 } from "lucide-react";
 import { StudentPersona } from "@shared/types/student-persona";
-import type { DeviceSpecimenTelemetry } from "@shared/types/device-specimen";
 import { LoadingSessionOverlay } from "@/components/ui/LoadingSessionOverlay";
 
 export default function ProfilePage() {
@@ -67,7 +66,6 @@ export default function ProfilePage() {
   });
 
   // Device Specimen Handshake State
-  const [specimenData, setSpecimenData] = useState<DeviceSpecimenTelemetry | null>(null);
   const [isRunningSpecimenCheck, setIsRunningSpecimenCheck] = useState(false);
   const [specimenFeedback, setSpecimenFeedback] = useState<string | null>(null);
 
@@ -80,46 +78,55 @@ export default function ProfilePage() {
   const [saveSuccessMessage, setSaveSuccessMessage] = useState("");
   const [saveErrorMessage, setSaveErrorMessage] = useState("");
 
-  // Certificates list matching Image
-  const certificatesList = [
-    {
-      id: "cert-agent-blueprint",
-      title: "Agent blueprint",
-      subtitle: "Level 5 · 29 Oct 2026",
-    },
-    {
-      id: "cert-canteen-helper",
-      title: "Canteen Helper Challenge",
-      subtitle: "Hackathon · 3 Oct 2026",
-    },
-    {
-      id: "cert-five-prompts",
-      title: "Five tested prompts",
-      subtitle: "Level 2 · 8 Oct 2026",
-    },
-  ];
+  // Certificates list from live API
+  const [certificatesList, setCertificatesList] = useState<Array<{ id: string; title: string; subtitle: string }>>([]);
 
-  // Fetch device specimen analysis on mount
   useEffect(() => {
-    async function loadSpecimen() {
-      try {
-        const studentQuery = activeStudent?.id || "aarav";
-        const res = await fetch(`/api/profile/device-specimen?studentId=${studentQuery}`);
-        if (res.ok) {
-          const data = await res.json();
-          if (data.specimen) {
-            setSpecimenData(data.specimen);
-            if (data.specimen.learningPersona?.current) {
-              setPersona(data.specimen.learningPersona.current);
-            }
-          }
-        }
-      } catch {
-        // Safe fallback
-      }
+    if (!activeStudent?.id) {
+      setCertificatesList([]);
+      return;
     }
-    loadSpecimen();
-  }, [activeStudent]);
+    const controller = new AbortController();
+    fetch(`/api/learning/certificates?studentId=${encodeURIComponent(activeStudent.id)}`, {
+      cache: "no-store",
+      signal: controller.signal,
+    })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (controller.signal.aborted || !data) return;
+        const items = Array.isArray(data.certificates) ? data.certificates : [];
+        setCertificatesList(
+          items.map((c: { id?: string; title?: string; courseTitle?: string; issuedAt?: string }) => ({
+            id: c.id || String(Math.random()),
+            title: c.title || c.courseTitle || "Certificate",
+            subtitle: c.issuedAt ? new Date(c.issuedAt).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric" }) : "Issued",
+          }))
+        );
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setCertificatesList([]);
+      });
+    return () => controller.abort();
+  }, [activeStudent?.id]);
+
+  useEffect(() => {
+    setSpecimenFeedback(null);
+    const studentId = activeStudent?.id;
+    const saved = activeStudent?.preferredTrack;
+    const validPersona = (value: unknown): value is StudentPersona =>
+      typeof value === "string" && ["LOGICIAN", "BUILDER", "CREATOR", "EXPLORER", "PERFECTIONIST"].includes(value);
+    setPersona(validPersona(saved) ? saved : "LOGICIAN");
+    if (!studentId || validPersona(saved)) return;
+    const controller = new AbortController();
+    void fetch(`/api/profile/device-specimen?studentId=${encodeURIComponent(studentId)}`, {
+      cache: "no-store", signal: controller.signal,
+    }).then(async res => {
+      if (!res.ok) return;
+      const current = (await res.json()).specimen?.learningPersona?.current;
+      if (!controller.signal.aborted && validPersona(current)) setPersona(current);
+    }).catch(() => { /* Keep the default when device information is unavailable. */ });
+    return () => controller.abort();
+  }, [activeStudent?.id, activeStudent?.preferredTrack]);
 
   // Handle reminder toggle
   const toggleReminder = (key: keyof typeof reminders) => {
@@ -134,17 +141,16 @@ export default function ProfilePage() {
     setIsRunningSpecimenCheck(true);
     setSpecimenFeedback(null);
     try {
-      const studentQuery = activeStudent?.id || "aarav";
       const res = await fetch("/api/profile/device-specimen", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "run_diagnostics", studentId: studentQuery }),
+        body: JSON.stringify({ action: "run_diagnostics", studentId: activeStudent?.id }),
+        signal: AbortSignal.timeout(10_000),
       });
-      if (res.ok) {
-        setSpecimenFeedback("✓ Handshake verified: WebSerial & WebUSB connected to school rover kit station.");
-      }
+      const data = await res.json();
+      setSpecimenFeedback(res.ok ? data.message : data.error || "Device status is unavailable.");
     } catch {
-      setSpecimenFeedback("✓ Handshake verified: WebSerial & WebUSB connected to school rover kit station.");
+      setSpecimenFeedback("Device status is unavailable. Try again.");
     } finally {
       setIsRunningSpecimenCheck(false);
     }
@@ -185,23 +191,6 @@ export default function ProfilePage() {
         fullName: parentName.trim(),
       });
 
-      // 2. Also sync specimen tuning
-      try {
-        await fetch("/api/profile/device-specimen", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            action: "tune_persona",
-            studentId: activeStudent?.id || "aarav",
-            persona,
-            reminders,
-            schoolName,
-            fullName,
-          }),
-        });
-      } catch {
-        // Non-critical
-      }
 
       setSaveSuccessMessage("✓ Mobile number and profile settings saved successfully!");
       setTimeout(() => setSaveSuccessMessage(""), 4000);
@@ -296,7 +285,7 @@ export default function ProfilePage() {
       <AppSidebar activeItem="profile" />
 
       {/* Main Profile Area */}
-      <main className="flex-1 min-w-0 p-6 sm:p-10 lg:p-12 overflow-y-auto">
+      <main className="flex-1 min-w-0 p-6 pt-20 sm:p-10 sm:pt-20 lg:p-12 overflow-y-auto">
         <div className="mx-auto max-w-[1140px] space-y-6 animate-fade-in">
           
           {/* Page Title */}
@@ -309,7 +298,7 @@ export default function ProfilePage() {
             <div className="flex items-center gap-4 sm:gap-5">
               {/* Avatar circle matching Figma illustration */}
               <div className="size-16 sm:size-20 rounded-full bg-[#FFF1EC] text-[#FF6026] border-2 border-[#FF6026]/30 flex items-center justify-center font-bold text-2xl shadow-xs shrink-0 select-none">
-                AS
+                {(fullName || activeStudent?.fullName || "L").split(/\s+/).filter(Boolean).slice(0, 2).map((p) => p[0]?.toUpperCase()).join("") || "L"}
               </div>
 
               <div>
@@ -391,6 +380,7 @@ export default function ProfilePage() {
                       <option value="Grade 8">Grade 8</option>
                       <option value="Grade 9">Grade 9</option>
                       <option value="Grade 10">Grade 10</option>
+                      <option value="Grade 11">Grade 11</option>
                     </select>
                   </div>
 
@@ -500,7 +490,7 @@ export default function ProfilePage() {
                     </h3>
                   </div>
                   <span className="rounded-full bg-[#E3F5E8] text-[#1F9D55] text-[10px] font-bold px-2.5 py-0.5 border border-[#1F9D55]/30">
-                    ● Specimen Online
+                    Status unavailable
                   </span>
                 </div>
 
@@ -508,14 +498,13 @@ export default function ProfilePage() {
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div className="p-3 rounded-xl bg-[#FAF9F5] border border-[#E3E0D9] space-y-1">
                       <p className="font-bold text-[#0B0C0F]">Hardware Kit Specimen</p>
-                      <p className="text-[11px]">ThinkOva Alpha Kit v2.1 · Battery: 94%</p>
-                      <p className="text-[10px] text-[#A7ACB8]">Serial: SPEC-TK-9021-PUN</p>
+                      <p className="text-[11px]">No kit telemetry is available.</p>
                     </div>
 
                     <div className="p-3 rounded-xl bg-[#FAF9F5] border border-[#E3E0D9] space-y-1">
                       <p className="font-bold text-[#0B0C0F]">School Station Assignment</p>
-                      <p className="text-[11px]">Computer Lab 2 · Banyan Grove School</p>
-                      <p className="text-[10px] text-[#1F9D55] font-semibold">WebSerial &amp; WebUSB Handshake OK</p>
+                      <p className="text-[11px]">{activeStudent?.schoolName || "School unavailable"}</p>
+                      <p className="text-[10px]">Lab station unverified</p>
                     </div>
                   </div>
 
@@ -529,7 +518,7 @@ export default function ProfilePage() {
                     <button
                       type="button"
                       onClick={handleRunSpecimenCheck}
-                      disabled={isRunningSpecimenCheck}
+                      disabled={!activeStudent || isRunningSpecimenCheck}
                       className="rounded-full border border-[#E3E0D9] bg-white hover:bg-[#FAF9F5] px-4 py-2 text-xs font-semibold text-[#0B0C0F] transition cursor-pointer flex items-center gap-1.5"
                     >
                       {isRunningSpecimenCheck ? (
@@ -685,7 +674,9 @@ export default function ProfilePage() {
                 </div>
 
                 <div className="space-y-3 pt-1 text-xs">
-                  {certificatesList.map((c) => (
+                  {certificatesList.length === 0 ? (
+                    <p className="text-xs text-[#5A5F6B] py-2">No certificates issued yet. Complete your course and final portfolio to earn one.</p>
+                  ) : certificatesList.map((c) => (
                     <div
                       key={c.id}
                       className="flex items-center justify-between py-2 border-t border-[#E3E0D9]/60"
@@ -713,25 +704,35 @@ export default function ProfilePage() {
                 </div>
               </div>
 
-              {/* Card 3: Switch learner card (Exact match to Figma) */}
-              <div
-                onClick={handleSwitchLearner}
-                className="rounded-[24px] bg-white p-4 sm:p-5 border border-[#E3E0D9] shadow-xs hover:border-[#FF6026] transition cursor-pointer flex items-center justify-between group"
-              >
-                <div className="flex items-center gap-3.5">
-                  <div className="size-10 rounded-full bg-[#FAF9F5] border border-[#E3E0D9] text-[#0B0C0F] font-bold text-xs flex items-center justify-center shrink-0 group-hover:border-[#FF6026] transition">
-                    MS
-                  </div>
-                  <div>
-                    <h4 className="text-xs sm:text-sm font-bold text-[#0B0C0F] group-hover:text-[#FF6026] transition">
-                      Switch to Meera
-                    </h4>
-                    <p className="text-[11px] text-[#5A5F6B]">Grade 9</p>
-                  </div>
-                </div>
+              {/* Card 3: Switch learner card */}
+              {(() => {
+                const otherLearner = students.find((s) => s.id !== activeStudent?.id);
+                const otherInitials = otherLearner
+                  ? otherLearner.fullName.split(/\s+/).filter(Boolean).slice(0, 2).map((p) => p[0]?.toUpperCase()).join("")
+                  : "+";
+                return (
+                  <div
+                    onClick={handleSwitchLearner}
+                    className="rounded-[24px] bg-white p-4 sm:p-5 border border-[#E3E0D9] shadow-xs hover:border-[#FF6026] transition cursor-pointer flex items-center justify-between group"
+                  >
+                    <div className="flex items-center gap-3.5">
+                      <div className="size-10 rounded-full bg-[#FAF9F5] border border-[#E3E0D9] text-[#0B0C0F] font-bold text-xs flex items-center justify-center shrink-0 group-hover:border-[#FF6026] transition">
+                        {otherInitials}
+                      </div>
+                      <div>
+                        <h4 className="text-xs sm:text-sm font-bold text-[#0B0C0F] group-hover:text-[#FF6026] transition">
+                          {otherLearner ? `Switch to ${otherLearner.fullName}` : "Switch or add learner"}
+                        </h4>
+                        <p className="text-[11px] text-[#5A5F6B]">
+                          {otherLearner ? `Grade ${otherLearner.currentGrade}` : "Manage child profiles"}
+                        </p>
+                      </div>
+                    </div>
 
-                <ChevronRight className="size-4 text-[#5A5F6B] group-hover:text-[#FF6026] group-hover:translate-x-0.5 transition" />
-              </div>
+                    <ChevronRight className="size-4 text-[#5A5F6B] group-hover:text-[#FF6026] group-hover:translate-x-0.5 transition" />
+                  </div>
+                );
+              })()}
 
             </div>
 

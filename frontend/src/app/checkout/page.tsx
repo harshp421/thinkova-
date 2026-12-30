@@ -70,9 +70,6 @@ export default function CheckoutPage() {
   const [parentName, setParentName] = useState(user?.fullName || "");
   const parentEmail = user?.email || "";
   const [parentPhone, setParentPhone] = useState(user?.phone || "");
-  const [schoolCode, setSchoolCode] = useState(
-    targetStudent?.schoolUid || ""
-  );
 
   useEffect(() => {
     if (user) {
@@ -80,10 +77,6 @@ export default function CheckoutPage() {
       setParentPhone(user.phone || "");
     }
   }, [user]);
-
-  useEffect(() => {
-    setSchoolCode(targetStudent?.schoolUid || "");
-  }, [targetStudent]);
 
   // Payment method state (matching Image 4)
   const [isProcessing, setIsProcessing] = useState(false);
@@ -111,10 +104,6 @@ export default function CheckoutPage() {
       setErrorMessage(parent.error.issues[0]?.message || "Check the required parent details.");
       return;
     }
-    if (!renewOnly && !/^[A-Z0-9_-]{1,64}$/.test(schoolCode.trim().toUpperCase())) {
-      setErrorMessage("Enter the school code provided by your school.");
-      return;
-    }
     if (!subscription.status || !termsAccepted || (!renewOnly && !live)) return;
     setIsProcessing(true);
     setErrorMessage("");
@@ -127,7 +116,6 @@ export default function CheckoutPage() {
           studentId: targetStudent?.id,
           studentName,
           ...parent.data,
-          schoolUid: schoolCode.trim().toUpperCase(),
           grade: studentGrade,
           subscriptionPlan: paymentPlan,
           joinOnly: alreadyCovered && !renewOnly,
@@ -403,18 +391,6 @@ export default function CheckoutPage() {
                       className="mt-1.5 w-full rounded-xl border border-[#E3E0D9] bg-[#FBFBFA] px-3.5 py-2.5 text-sm font-medium text-[#0B0C0F] outline-none focus:border-[#FF6026] focus:bg-white transition"
                     />
                   </div>
-
-                  {!renewOnly && <div>
-                    <label htmlFor="schoolCode" className="text-xs font-semibold text-[#0B0C0F]">
-                      School code
-                    </label>
-                    <input
-                      id="schoolCode" type="text"
-                      required maxLength={64} placeholder="e.g. TH-1234ABCD" value={schoolCode}
-                      onChange={(e) => setSchoolCode(e.target.value)}
-                      className="mt-1.5 w-full rounded-xl border border-[#E3E0D9] bg-[#FBFBFA] px-3.5 py-2.5 text-sm font-medium text-[#0B0C0F] outline-none focus:border-[#FF6026] focus:bg-white transition"
-                    />
-                  </div>}
                 </div>
               </form>
 
@@ -460,7 +436,7 @@ export default function CheckoutPage() {
                     {course.title}
                   </h3>
                   <p className="mt-1.5 text-xs text-[#5A5F6B] leading-relaxed">
-                    {course.parts !== undefined ? course.duration : "6 weekly live classes, 90 min each · Saturdays 10:00 AM · starts 6 Dec"}
+                    {[course.duration, course.classSchedule].filter(Boolean).join(" · ")}
                   </p>
                 </div>
 

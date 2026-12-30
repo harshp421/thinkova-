@@ -16,12 +16,14 @@ import {
   Gamepad2,
   Box,
   Check,
+  LayoutGrid,
 } from "lucide-react";
 import { AppSidebar } from "@/components/layout/AppSidebar";
 import { useAuth } from "@/lib/auth-context";
 import { tracksData, allCourses as initial, Course } from "@shared/data/tracks";
 import { cn } from "@/lib/utils";
 import { LoadingSessionOverlay } from "@/components/ui/LoadingSessionOverlay";
+import { indiaDay } from "@shared/lib/admin-learners";
 
 export default function ExplorePage() {
   const router = useRouter();
@@ -35,23 +37,41 @@ export default function ExplorePage() {
     }
   }, [authLoading, user, router]);
 
-  const [allCourses,setCourses]=useState<Course[]>(initial);
-  useEffect(()=>{const c=new AbortController();fetch("/api/courses",{signal:c.signal,cache:"no-store"}).then(r=>r.json()).then(d=>{if(d.courses?.length)setCourses(d.courses)}).catch(()=>{});return()=>c.abort()},[]);
+  const [catalog, setCourses] = useState<Course[]>();
+  const allCourses = catalog ?? initial;
+  useEffect(() => {
+    const controller = new AbortController();
+    void fetch("/api/courses", { signal: AbortSignal.any([controller.signal, AbortSignal.timeout(12_000)]), cache: "no-store" })
+      .then(async (response) => {
+        const data = await response.json();
+        if (!response.ok || !Array.isArray(data.courses)) throw Error("Course catalog unavailable.");
+        if (!controller.signal.aborted) setCourses(data.courses);
+      })
+      .catch(() => { if (!controller.signal.aborted) setCourses(initial); });
+    return () => controller.abort();
+  }, []);
   const initialTrack = searchParams.get("track") || "all";
+  const initialQuery = searchParams.get("q") || "";
   const [selectedTrack, setSelectedTrack] = useState<string>(initialTrack);
-  const [selectedGrade, setSelectedGrade] = useState<number>(activeStudent?.currentGrade || 6);
+  const requestedGrade = Number(searchParams.get("grade"));
+  const defaultGrade = Number.isInteger(requestedGrade) && requestedGrade >= 5 && requestedGrade <= 11
+    ? requestedGrade : activeStudent?.currentGrade || 6;
+  const [selectedGrade, setSelectedGrade] = useState(defaultGrade);
+  useEffect(() => setSelectedGrade(defaultGrade), [defaultGrade]);
   const [isGradeDropdownOpen, setIsGradeDropdownOpen] = useState(false);
-  const [searchQuery, setSearchQuery] = useState("");
+  const [searchQuery, setSearchQuery] = useState(initialQuery);
   const [filterKitOnly, setFilterKitOnly] = useState(false);
   const [filterStartsThisMonth, setFilterStartsThisMonth] = useState(false);
+  const [sortBy, setSortBy] = useState<"starting_soon" | "az" | "shortest">("starting_soon");
 
   const studentName = activeStudent?.fullName || user?.fullName || "Learner";
+  const today = indiaDay();
 
   // Filter courses based on track, grade, search and pills in real-time
   const filteredCourses = useMemo(() => {
     const list = allCourses.filter((course) => {
       // Real-time Class / Grade filter
-      if (selectedGrade && (course.targetGrades?.length&&!course.targetGrades.includes(selectedGrade)||selectedGrade < course.minGrade || selectedGrade > course.maxGrade)) {
+      if (selectedGrade && (course.targetGrades?.length ? !course.targetGrades.includes(selectedGrade) : selectedGrade < course.minGrade || selectedGrade > course.maxGrade)) {
         return false;
       }
       // Track filter
@@ -71,9 +91,21 @@ export default function ExplorePage() {
       if (filterKitOnly && !course.kitIncluded) {
         return false;
       }
+      if (filterStartsThisMonth) {
+        const start = new Date(course.nextBatchStartsAt ?? "");
+        if (!Number.isFinite(+start)) return false;
+        const startDay = indiaDay(start);
+        if (startDay < today || startDay.slice(0, 7) !== today.slice(0, 7)) return false;
+      }
       return true;
     });
 
+    if (sortBy === "az") {
+      return [...list].sort((a, b) => a.title.localeCompare(b.title));
+    }
+    if (sortBy === "shortest") {
+      return [...list].sort((a, b) => parseInt(a.duration || "8", 10) - parseInt(b.duration || "8", 10));
+    }
     if (selectedTrack === "all" && !searchQuery.trim()) {
       const order = [
         "robotics-starter",
@@ -83,7 +115,7 @@ export default function ExplorePage() {
         "design-starter",
         "electronics-iot",
       ];
-      return list.sort((a, b) => {
+      return [...list].sort((a, b) => {
         const idxA = order.indexOf(a.id);
         const idxB = order.indexOf(b.id);
         return (idxA === -1 ? 99 : idxA) - (idxB === -1 ? 99 : idxB);
@@ -91,18 +123,17 @@ export default function ExplorePage() {
     }
 
     return list;
-  }, [allCourses,selectedTrack, selectedGrade, searchQuery, filterKitOnly]);
+  }, [allCourses, selectedTrack, selectedGrade, searchQuery, filterKitOnly, filterStartsThisMonth, today, sortBy]);
 
   const fitGradeCount = filteredCourses.length;
-  const olderGradeCount = allCourses.length - fitGradeCount;
 
   const trackTabs = [
-    { id: "all", label: "All tracks", count: "10 courses", icon: null },
-    { id: "robotics", label: "Robotics", count: "2 courses", icon: Bot },
-    { id: "electronics", label: "Electronics & IoT", count: "2 courses", icon: Cpu },
-    { id: "ai", label: "AI & Agents", count: "2 courses", icon: Sparkles },
-    { id: "games", label: "Game Design", count: "2 courses", icon: Gamepad2 },
-    { id: "design", label: "Product & 3D", count: "2 courses", icon: Box },
+    { id: "all", label: "All tracks", icon: LayoutGrid },
+    { id: "robotics", label: "Robotics", icon: Bot },
+    { id: "electronics", label: "Electronics & IoT", icon: Cpu },
+    { id: "ai", label: "AI & Agents", icon: Sparkles },
+    { id: "games", label: "Game Design", icon: Gamepad2 },
+    { id: "design", label: "Product & 3D", icon: Box },
   ];
 
   if (authLoading && !user) {
@@ -123,7 +154,7 @@ export default function ExplorePage() {
       <AppSidebar activeItem="explore" />
 
       {/* Main Explore Content */}
-      <div className="flex-1 min-w-0 flex flex-col p-6 sm:p-10 lg:p-12 overflow-y-auto">
+      <div className="flex-1 min-w-0 flex flex-col p-6 pt-20 sm:p-10 sm:pt-20 lg:p-12 overflow-y-auto">
         {/* Header Strip: Explore + Search + Grade Selector */}
         <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
           <div>
@@ -195,6 +226,7 @@ export default function ExplorePage() {
               <button
                 key={tab.id}
                 type="button"
+                aria-pressed={isSelected}
                 onClick={() => setSelectedTrack(tab.id)}
                 className={cn(
                   "flex flex-col justify-between rounded-2xl p-4 text-left transition-all duration-200 cursor-pointer",
@@ -212,11 +244,7 @@ export default function ExplorePage() {
                         : "bg-[#FFF2EB] text-[#FF6026]"
                     )}
                   >
-                    {Icon ? (
-                      <Icon className="size-4" />
-                    ) : (
-                      <div className="size-2 rounded-xs bg-white" />
-                    )}
+                    <Icon className="size-4" aria-hidden="true" />
                   </div>
                 </div>
 
@@ -247,7 +275,7 @@ export default function ExplorePage() {
         <div className="mt-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 text-xs text-[#5A5F6B] pb-2">
           <div>
             <span>
-              {fitGradeCount} courses fit Grade {selectedGrade}, plus {olderGradeCount} for older grades
+              {catalog ? `${fitGradeCount} ${fitGradeCount === 1 ? "course matches" : "courses match"} your filters for Grade ${selectedGrade}` : "Checking your course matches…"}
             </span>
           </div>
 
@@ -278,21 +306,33 @@ export default function ExplorePage() {
               Kit included
             </button>
 
-            <div className="rounded-full border border-[#E3DFD5] bg-white px-3 py-1.5 font-medium text-[#0B0C0F]">
-              Sort: Starting soon ▾
-            </div>
+            <select
+              aria-label="Sort courses"
+              value={sortBy}
+              onChange={(e) => setSortBy(e.target.value as "starting_soon" | "az" | "shortest")}
+              className="rounded-full border border-[#E3DFD5] bg-white px-3 py-1.5 font-medium text-[#0B0C0F] outline-none cursor-pointer focus:border-[#FF6026]"
+            >
+              <option value="starting_soon">Sort: Starting soon</option>
+              <option value="az">Sort: A–Z</option>
+              <option value="shortest">Sort: Shortest first</option>
+            </select>
           </div>
         </div>
 
         {/* Grid of Course Cards (matching Image 2) */}
         <div className="mt-6 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-          {filteredCourses.map((course, idx) => {
+          {!catalog && <p role="status">Loading courses…</p>}
+          {catalog && !filteredCourses.length && <p role="status">No courses match these filters.</p>}
+          {catalog && filteredCourses.map((course) => {
             const isEnrolled = activeStudent?.activeCourseIds?.includes(course.id) ??
               (activeStudent?.activeEnrollment?.status === "ENROLLED" && activeStudent.activeEnrollment.courseId === course.id);
             const courseHref = isEnrolled && activeStudent
               ? `/learning/${encodeURIComponent(activeStudent.id)}?${new URLSearchParams({ courseId: course.id })}`
               : `/courses/${encodeURIComponent(course.id)}`;
             const isPopular = course.id === "robotics-starter";
+            const productImage = course.id === "robotics-starter" ? "/images/rover-color.png" : undefined;
+            const photo = course.id === "ai-vision" ? "/images/course-smart-camera.webp" : course.image;
+            const courseImage = productImage || photo || tracksData.find((track) => track.id === course.trackId)?.image || "/images/tracks-ai.png";
 
             return (
               <div
@@ -314,16 +354,16 @@ export default function ExplorePage() {
                 )}
 
                 {/* Course Image Preview - Filled flush to borders, grayscale by default, vibrant color + zoom on hover */}
-                <div className="relative h-[220px] w-full overflow-hidden bg-[#F4F3EE] flex items-center justify-center">
+                <div className="relative aspect-[16/9] w-full overflow-hidden bg-[#F4F3EE]">
                   <Image
-                    src={course.image}
+                    src={courseImage}
                     alt={course.title}
                     fill
+                    sizes="(min-width: 1024px) 33vw, (min-width: 768px) 50vw, 100vw"
                     className={cn(
-                      "grayscale transition-all duration-500 ease-out group-hover:grayscale-0 group-hover:scale-105",
-                      course.id === "electronics-iot"
-                        ? "object-cover"
-                        : "object-contain p-2 group-hover:p-1"
+                      "object-center",
+                      productImage ? "object-contain p-3" :
+                        course.id === "ai-vision" || course.id === "electronics-iot" ? "object-cover" : "object-contain p-2"
                     )}
                   />
                 </div>
@@ -361,20 +401,21 @@ export default function ExplorePage() {
                   </div>
 
                   {/* Bottom Price & Link */}
-                  <div className="mt-6 flex items-center justify-between border-t border-[#F0ECE1] pt-4">
-                    <div className="flex items-baseline gap-1.5">
-                      <span className="text-base font-bold text-[#0B0C0F]">
-                        {subscriptionPriceLabels.monthly} <small className="block">or {subscriptionPriceLabels.yearly} · {subscriptionGstLabel}</small>
-                      </span>
-                      <span className="text-xs text-[#8F94A0]">
-                        {course.nextBatch}
-                      </span>
+                  <div className="mt-6 grid grid-cols-[minmax(0,1fr)_auto] items-end gap-x-3 border-t border-[#F0ECE1] pt-4">
+                    <div className="min-w-0 space-y-1">
+                      <p className="text-base font-bold tabular-nums text-[#0B0C0F]">{subscriptionPriceLabels.monthly}</p>
+                      <p className="text-xs leading-4 text-stone-600">or {subscriptionPriceLabels.yearly} · {subscriptionGstLabel}</p>
+                      <p className="pt-1 text-xs font-medium text-stone-600">
+                        {isEnrolled ? "Enrolled" : course.nextBatchStartsAt
+                          ? "Starts " + new Date(course.nextBatchStartsAt).toLocaleDateString("en-IN", { day: "numeric", month: "short", year: "numeric", timeZone: "Asia/Kolkata" })
+                          : "Schedule to be announced"}
+                      </p>
                     </div>
 
                     <button
                       type="button"
                       onClick={event => { event.stopPropagation(); router.push(courseHref); }}
-                      className="flex items-center gap-1 text-xs font-bold text-[#FF6026] hover:underline"
+                      className="inline-flex min-h-10 min-w-[5rem] items-center justify-center gap-1 rounded-full border border-orange-200 px-3 text-sm font-semibold text-orange-800 hover:bg-orange-50"
                     >
                       <span>{isEnrolled ? "Open" : "View"}</span>
                       <ArrowRight className="size-3.5" />

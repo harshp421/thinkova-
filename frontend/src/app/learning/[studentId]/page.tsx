@@ -293,6 +293,10 @@ export default function MyLearningPage() {
   const [courseSubTab, setCourseSubTab] = useState<CourseSubTab>(
     initialTabParam === "doubts" || initialTabParam === "live" || initialTabParam === "progress" ? initialTabParam : "courses"
   );
+  useEffect(() => {
+    setCourseSubTab(initialTabParam === "doubts" || initialTabParam === "live" || initialTabParam === "progress" ? initialTabParam : "courses");
+    if (!initialViewParam) setActiveView("course");
+  }, [initialTabParam, initialViewParam]);
   const [activeTaskId, setActiveTaskId] = useState<string>(initialTaskId);
   const [isLessonCompleted, setIsLessonCompleted] = useState(false);
 
@@ -424,7 +428,7 @@ export default function MyLearningPage() {
       <AppSidebar activeItem="my-learning" />
 
       {/* Main Content Area */}
-      <main className="flex-1 min-w-0 p-6 sm:p-10 lg:p-12 overflow-y-auto">
+      <main className="flex-1 min-w-0 p-6 pt-20 sm:p-10 sm:pt-20 lg:p-12 overflow-y-auto">
         <div className="mx-auto max-w-[1140px]">
 
           {/* ========================================================================= */}

@@ -2,6 +2,7 @@ import crypto from "node:crypto";
 import { dbManager, dbRouter } from "@backend/database/client";
 import type { VideoUploadEntity } from "@backend/database/types";
 import { generateBlobSas, getAzureBlobConfig, getAzureVideoProperties, sanitizeUploadSegment } from "./video-storage";
+import { invalidatePlaybackCache } from "./playback-cache";
 
 export function videoUploadUrl(id: string) {
   return `/api/learning/videos/blob/${id}`;
@@ -110,5 +111,6 @@ export async function verifyVideoUpload(upload: VideoUploadEntity): Promise<Vide
     completedAt: new Date(),
   };
   await dbManager.schools.upsertVideoUpload(ready);
+  await invalidatePlaybackCache(upload.id);
   return ready;
 }

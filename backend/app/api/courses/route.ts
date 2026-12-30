@@ -1,8 +1,26 @@
 import { NextRequest, NextResponse } from "next/server";
 import { dbManager } from "@backend/database/client";
+import { database } from "@backend/admin/access";
 import { allCourses, tracksData } from "@shared/data/tracks";
 
 export const runtime = "nodejs";
+
+async function upcomingCourseStarts(courseIds: string[]) {
+  try {
+    return await database("schools").withDatabase(async (db) => {
+      const matches = await db.collection("batch_course_assignments").aggregate<{ _id: string; startsAt: Date }>([
+        { $match: { courseId: { $in: courseIds }, status: "ACTIVE" } },
+        { $lookup: { from: "batches", localField: "batchId", foreignField: "id", as: "batch" } },
+        { $unwind: "$batch" },
+        { $match: { "batch.status": "UPCOMING", "batch.parentVisible": { $ne: false }, "batch.startDate": { $gte: new Date() } } },
+        { $group: { _id: "$courseId", startsAt: { $min: "$batch.startDate" } } },
+      ], { maxTimeMS: 2_000 }).toArray();
+      return new Map(matches.map(({ _id, startsAt }) => [_id, startsAt.toISOString()]));
+    });
+  } catch {
+    return new Map<string, string>();
+  }
+}
 
 /**
  * GET /api/courses
@@ -32,9 +50,10 @@ export async function GET(req: NextRequest) {
         return NextResponse.json({ error: `Course "${courseId}" not found.` }, { status: 404 });
       }
 
+      const upcomingStarts = await upcomingCourseStarts([course.id]);
       return NextResponse.json({
         success: true,
-        course,
+        course: { ...course, nextBatchStartsAt: upcomingStarts.get(course.id) },
       });
     }
 
@@ -94,12 +113,13 @@ export async function GET(req: NextRequest) {
       });
     }
 
+    const upcomingStarts = await upcomingCourseStarts(courses.map(course => course.id));
     return NextResponse.json({
       success: true,
       grade: gradeParam ? Number(gradeParam) : undefined,
       trackId: trackId || undefined,
       count: courses.length,
-      courses,
+      courses: courses.map((course) => ({ ...course, nextBatchStartsAt: upcomingStarts.get(course.id) })),
       tracks,
     });
   } catch (err: unknown) {

@@ -147,6 +147,7 @@ export function BatchExplorer({
   const [filter, setFilter] = useState("");
   const [name, setName] = useState("");
   const [page, setPage] = useState(0);
+  const [retry, setRetry] = useState(0);
   const [response, setResponse] = useState<{
     path: string;
     students?: Learner[];
@@ -177,7 +178,7 @@ export function BatchExplorer({
     const p = new URLSearchParams(activePath);
     const single = !!p.get("studentId");
     p.set("view", single ? "student" : "students");
-    void fetch("/api/tutor/batches?" + p, { cache: "no-store", signal: controller.signal })
+    void fetch("/api/tutor/batches?" + p, { cache: "no-store", signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)]) })
       .then(async (r) => {
         const body = await r.json();
         if (!r.ok || !body.success) throw Error(body.error || "Student data unavailable.");
@@ -185,10 +186,11 @@ export function BatchExplorer({
           setResponse({ path: activePath, ...(single ? { detail: body } : { students: body.students }) });
       })
       .catch((e) => {
-        if (!controller.signal.aborted) setResponse({ path: activePath, error: e.message });
+        if (!controller.signal.aborted) setResponse({ path: activePath,
+          error: e.name === "TimeoutError" ? "Student data took too long to load." : e.message });
       });
     return () => controller.abort();
-  }, [activePath]);
+  }, [activePath, retry]);
   useEffect(() => {
     setPage(0);
     setName("");
@@ -213,7 +215,7 @@ export function BatchExplorer({
       {id ? (
         <>
           <a href="#batches">Batches</a> /{" "}
-          <strong>{sid ? "Student’s Detailing" : showList ? "View Students" : "Select Batch"}</strong>
+          <strong>{sid ? "Student details" : showList ? "View Students" : selected ? `${selected.c.title} · ${selected.b.batchCode}` : "Select Batch"}</strong>
         </>
       ) : (
         <strong>Batches</strong>
@@ -353,7 +355,7 @@ export function BatchExplorer({
         <p role="status">Loading student data…</p>
       ) : result.error ? (
         <p role="alert">
-          {result.error} <a href={href}>Back to overview</a>
+          {result.error} <button onClick={() => setRetry((value) => value + 1)}>Retry</button> <a href={href}>Back to overview</a>
         </p>
       ) : !sid ? (
         <>

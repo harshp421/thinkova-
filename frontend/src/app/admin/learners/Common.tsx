@@ -4,9 +4,10 @@ import type { Option } from "@shared/lib/admin-learners";
 import s from "./learners.module.css";
 export const api = "/api/admin/learners";
 export async function request<T>(url: string, signal?: AbortSignal, body?: object): Promise<T> {
+  const deadline = AbortSignal.timeout(15_000);
   const r = await fetch(api + url, {
     cache: "no-store",
-    signal,
+    signal: signal ? AbortSignal.any([signal, deadline]) : deadline,
     ...(body
       ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) }
       : {}),

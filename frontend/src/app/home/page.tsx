@@ -21,6 +21,12 @@ import { useLearnerSubscription } from "@/lib/use-learner-subscription";
 import { allCourses } from "@shared/data/tracks";
 import { LoadingSessionOverlay } from "@/components/ui/LoadingSessionOverlay";
 
+type HomeCourse = { id: string; title: string; trackName?: string; level: number; totalLevels: number; percentage: number };
+type HomeProgress = { studentId: string } & (
+  { status: "ready"; enrolled: boolean; completedLevels: number; courses: HomeCourse[] } |
+  { status: "failed" }
+);
+
 export default function HomePage() {
   const router = useRouter();
   const { user, activeStudent, isLoading: authLoading, sessionError, retrySession } = useAuth();
@@ -36,53 +42,65 @@ export default function HomePage() {
   const studentName = activeStudent?.fullName || user?.fullName || "Learner";
   const firstName = studentName.split(" ")[0];
   const studentGrade = activeStudent?.currentGrade || 6;
-  const [completedLevels, setCompletedLevels] = useState<number>(0);
-  const [progressAccess, setProgressAccess] = useState<{ studentId: string; enrolled: boolean } | null>(null);
-  const [activeEnrolledCourses, setActiveEnrolledCourses] = useState<{ id: string; title: string; trackName?: string; level: number; totalLevels: number; percentage: number }[]>([]);
-  const [progressError, setProgressError] = useState(false);
+  const [progress, setProgress] = useState<HomeProgress>();
+  const [progressAttempt, retryProgress] = useState(0);
   const studentId = activeStudent?.id;
   const subscription = useLearnerSubscription(user?.role === "PARENT" ? studentId : undefined);
 
   useEffect(() => {
     const controller = new AbortController();
-    setCompletedLevels(0);
-    setProgressAccess(null);
-    setActiveEnrolledCourses([]);
-    setProgressError(false);
     if (!studentId) return;
+    setProgress(undefined);
     void fetch(`/api/learning/progress?studentId=${encodeURIComponent(studentId)}`, {
       cache: "no-store", signal: AbortSignal.any([controller.signal, AbortSignal.timeout(12000)]),
     }).then(async (res) => {
       if (!res.ok) throw Error("Progress unavailable");
       const data = await res.json();
       if (controller.signal.aborted) return;
-      setProgressAccess({ studentId, enrolled: Boolean(data.isEnrolled) });
-      setCompletedLevels(data.progress?.milestones?.filter((m: { completed: boolean }) => m.completed).length || 0);
-      setActiveEnrolledCourses(data.courses || []);
-    }).catch(() => { if (!controller.signal.aborted) setProgressError(true); });
+      if (typeof data.isEnrolled !== "boolean") throw Error("Progress unavailable");
+      setProgress({ studentId, status: "ready", enrolled: data.isEnrolled,
+        completedLevels: data.progress?.milestones?.filter((m: { completed: boolean }) => m.completed).length || 0,
+        courses: Array.isArray(data.courses) ? data.courses : [] });
+    }).catch(() => { if (!controller.signal.aborted) setProgress({ studentId, status: "failed" }); });
     return () => controller.abort();
-  }, [studentId]);
+  }, [studentId, progressAttempt]);
 
-  const hasActiveEnrolment = progressAccess && progressAccess.studentId === studentId
-    ? progressAccess.enrolled
-    : Boolean(activeStudent?.isEnrolled);
-
-  const defaultCourse =
-    allCourses.find((c) => studentGrade >= c.minGrade && studentGrade <= c.maxGrade) ||
-    allCourses[0]!;
-
+  const currentProgress = progress?.studentId === studentId ? progress : undefined;
+  const ready = currentProgress?.status === "ready" ? currentProgress : undefined;
+  const progressError = currentProgress?.status === "failed";
+  const progressLoading = !!studentId && !currentProgress;
+  const hasActiveEnrolment = ready?.enrolled === true;
+  const activeEnrolledCourses = ready?.courses ?? [];
+  const completedLevels = ready?.completedLevels ?? 0;
   const activeLevel = activeEnrolledCourses[0]?.level ?? completedLevels + 1;
   const activeLessonNumber = completedLevels === 0 ? 1 : 3;
   const lessonTitle = completedLevels === 0 ? "From ideas to real outcomes" : "Connect the steps";
-  const courseTitle = activeEnrolledCourses[0]?.title || defaultCourse.title;
+  const courseTitle = activeEnrolledCourses[0]?.title;
   const progressPercent = activeEnrolledCourses[0]?.percentage ?? 0;
   const currentStudentId = activeStudent?.id || "student";
+
+  const greetingHour = new Date().getHours();
+  const greetingText = greetingHour < 12 ? "Good morning" : greetingHour < 17 ? "Good afternoon" : "Good evening";
+  const normalizedSearch = searchQuery.trim().toLowerCase();
+  const filteredEnrolledCourses = normalizedSearch
+    ? activeEnrolledCourses.filter((c) =>
+        [c.title, c.trackName].filter(Boolean).some((v) => v!.toLowerCase().includes(normalizedSearch))
+      )
+    : activeEnrolledCourses;
+  const filteredSuggestedCourses = allCourses.filter(
+    (c) =>
+      studentGrade >= c.minGrade &&
+      studentGrade <= c.maxGrade &&
+      (!hasActiveEnrolment || !activeEnrolledCourses.some((ac) => ac.id === c.id)) &&
+      (!normalizedSearch ||
+        [c.title, c.trackName, c.summary].filter(Boolean).some((v) => v!.toLowerCase().includes(normalizedSearch)))
+  );
 
   if (sessionError && !user) return <main className="grid min-h-screen place-content-center gap-4 text-center" role="alert">
     <p>Your learning session could not be checked.</p><button className="underline" type="button" onClick={() => void retrySession()}>Try again</button>
   </main>;
 
-  if (authLoading && !user) {
+  if (authLoading) {
     return (
       <div className="relative flex min-h-screen w-full items-center justify-center bg-[#F9F8F5]">
         <LoadingSessionOverlay
@@ -95,6 +113,10 @@ export default function HomePage() {
   }
 
   if (!user) return null;
+  if (!activeStudent) return <main className="grid min-h-screen place-content-center gap-4 text-center">
+    <h1 className="text-2xl font-semibold">Choose a learner</h1>
+    <Link href="/who-is-learning" className="font-semibold text-orange-700 underline">Manage learner profiles</Link>
+  </main>;
 
   return (
     <div className="flex min-h-screen w-full bg-[#F9F8F5] text-[#0B0C0F] selection:bg-[#FF6026] selection:text-white">
@@ -102,35 +124,49 @@ export default function HomePage() {
       <AppSidebar activeItem="home" />
 
       {/* Main Content Area */}
-      <div className="flex-1 min-w-0 flex flex-col p-6 sm:p-10 lg:p-12 overflow-y-auto">
+      <div className="flex-1 min-w-0 flex flex-col p-6 pt-20 sm:p-10 sm:pt-20 lg:p-12 overflow-y-auto">
         {/* Top Header: Greeting + Search */}
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
           <div>
             <h1 className="font-display text-[32px] sm:text-[40px] font-normal leading-[1.1] tracking-[-0.025em] text-[#0B0C0F]">
-              Good evening, {firstName}
+              {greetingText}, {firstName}
             </h1>
             <p className="mt-1.5 text-sm sm:text-base text-[#667085]">
-              {hasActiveEnrolment
+              {progressLoading ? "Checking your course progress…" : progressError ? "Course progress could not be loaded." : hasActiveEnrolment
                 ? "One thing is due this week. Let's get it done."
                 : `Enrol in a course for Grade ${studentGrade} to start learning.`}
             </p>
           </div>
 
           {/* Search bar */}
-          <div className="relative w-full sm:w-[320px]">
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (searchQuery.trim()) {
+                router.push(`/explore?q=${encodeURIComponent(searchQuery.trim())}`);
+              }
+            }}
+            className="relative w-full sm:w-[320px]"
+          >
             <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 size-4 text-[#8F94A0]" />
             <input
-              type="text"
+              type="search"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Search courses, tracks and lessons"
+              aria-label="Search courses, tracks and lessons"
               className="w-full rounded-full border border-[#E3DFD5] bg-white py-2.5 pl-10 pr-4 text-xs sm:text-sm text-[#0B0C0F] placeholder-[#8F94A0] shadow-sm outline-none transition focus:border-[#FF6026] focus:ring-2 focus:ring-[#FF6026]/15"
             />
-          </div>
+          </form>
         </div>
 
         {/* Top Grid: Hero Card + This Week (shown when enrolled) */}
-        {hasActiveEnrolment && (
+        {progressLoading ? (
+          <div className="mt-8 grid grid-cols-1 lg:grid-cols-12 gap-6 animate-pulse">
+            <div className="lg:col-span-8 rounded-[28px] bg-[#EAE6DE] min-h-[260px]" />
+            <div className="lg:col-span-4 rounded-[28px] bg-white border border-[#EAE6DE] min-h-[260px]" />
+          </div>
+        ) : hasActiveEnrolment && courseTitle && (
           <div className="mt-8 grid grid-cols-1 lg:grid-cols-12 gap-6">
             {/* Main Hero Card (Up Next · Active Course) */}
             <div className="lg:col-span-8 relative flex flex-col justify-between overflow-hidden rounded-[28px] bg-[#0E1015] p-7 sm:p-8 text-white shadow-xl min-h-[300px]">
@@ -246,18 +282,18 @@ export default function HomePage() {
               </div>
 
               <div className="pt-2 text-right">
-                <span
-                  onClick={() => router.push(`/learning/${currentStudentId}?tab=live`)}
-                  className="text-[11px] font-semibold text-[#FF6026] hover:underline cursor-pointer"
+                <Link
+                  href="/calendar"
+                  className="inline-flex min-h-10 items-center rounded-full px-4 text-sm font-semibold text-orange-700 hover:bg-orange-50"
                 >
-                  View calendar &rarr;
-                </span>
+                  View Calendar <span aria-hidden="true" className="ml-1">&rarr;</span>
+                </Link>
               </div>
             </div>
           </div>
         )}
 
-        {progressAccess?.studentId === studentId && progressAccess?.enrolled && activeStudent?.id &&
+        {hasActiveEnrolment && activeStudent.id &&
           <DoubtShortcut key={activeStudent.id} studentId={activeStudent.id}/>}
         {studentId && <Link href={"/learning/" + encodeURIComponent(studentId) + "?tab=live#class-feedback"}
           className="mt-4 inline-block text-sm font-semibold text-[#A53F16] hover:underline">Class feedback →</Link>}
@@ -285,7 +321,18 @@ export default function HomePage() {
             </button>}
           </div>
 
-          {progressError ? <p role="alert">Course progress is temporarily unavailable.</p> : !hasActiveEnrolment || activeEnrolledCourses.length === 0 ? (
+          {progressLoading ? (
+            <p role="status" className="mt-5 h-36 rounded-[24px] bg-[#EAE6DE]/60 animate-pulse p-8 text-sm text-stone-600">Loading your courses…</p>
+          ) : progressError ? (
+            <p role="alert" className="mt-5">Course progress is temporarily unavailable.{" "}
+              <button className="font-semibold text-orange-700 underline" onClick={() => {
+                setProgress(undefined);
+                retryProgress(value => value + 1);
+              }}>Retry</button>
+            </p>
+          ) : hasActiveEnrolment && !activeEnrolledCourses.length ? (
+            <p className="mt-5">Your enrolment is active. Course details are unavailable.</p>
+          ) : !hasActiveEnrolment ? (
             <div className="mt-5 rounded-[24px] border border-dashed border-[#DCD8CF] bg-white p-8 text-center sm:p-10">
               <div className="mx-auto flex size-12 items-center justify-center rounded-2xl bg-[#FFF2EB] text-[#FF6026]">
                 <BookOpen className="size-6" />
@@ -308,19 +355,21 @@ export default function HomePage() {
             </div>
           ) : (
             <div className="mt-5 grid grid-cols-1 md:grid-cols-2 gap-6">
-              {activeEnrolledCourses.map((enrolledCourse) => (
+              {filteredEnrolledCourses.length === 0 ? (
+                <p className="text-sm text-[#667085] col-span-full">No enrolled courses match &ldquo;{searchQuery}&rdquo;.</p>
+              ) : filteredEnrolledCourses.map((enrolledCourse) => (
                 <Link
                   key={enrolledCourse.id}
                   href={`/learning/${encodeURIComponent(currentStudentId)}?courseId=${encodeURIComponent(enrolledCourse.id)}`}
-                  className="group flex cursor-pointer overflow-hidden rounded-[24px] border border-[#EAE6DE] bg-white shadow-sm transition hover:border-[#FF6026]/40 hover:shadow-md"
+                  className="group flex flex-col sm:flex-row cursor-pointer overflow-hidden rounded-[24px] border border-[#EAE6DE] bg-white shadow-sm transition hover:border-[#FF6026]/40 hover:shadow-md"
                 >
                   {/* Left Image Section */}
-                  <div className="relative w-36 sm:w-44 shrink-0 bg-[#F4F3EE] flex items-center justify-center overflow-hidden">
+                  <div className="relative h-36 sm:h-auto w-full sm:w-44 shrink-0 bg-[#F4F3EE] flex items-center justify-center overflow-hidden">
                     <Image
                       src={allCourses.find((course) => course.id === enrolledCourse.id)?.image || "/images/rover-color.png"}
                       alt={enrolledCourse.title}
                       fill
-                      className="object-contain p-1 grayscale transition-all duration-500 ease-out group-hover:grayscale-0 group-hover:scale-105"
+                      className="object-contain p-2 grayscale transition-all duration-500 ease-out group-hover:grayscale-0 group-hover:scale-105"
                     />
                   </div>
 
@@ -330,7 +379,7 @@ export default function HomePage() {
                       <span className="text-[10px] font-bold uppercase tracking-wider text-[#FF6026]">
                         {enrolledCourse.trackName || "STEM"}
                       </span>
-                      <h3 className="mt-0.5 text-base sm:text-[17px] font-bold text-[#0B0C0F] truncate">
+                      <h3 className="mt-0.5 text-base sm:text-[17px] font-bold text-[#0B0C0F] line-clamp-2">
                         {enrolledCourse.title}
                       </h3>
                       <p className="mt-0.5 text-xs text-[#8F94A0]">
@@ -370,13 +419,7 @@ export default function HomePage() {
           </div>
 
           <div className="mt-5 grid grid-cols-1 sm:grid-cols-3 gap-5">
-            {allCourses
-              .filter(
-                (c) =>
-                  studentGrade >= c.minGrade &&
-                  studentGrade <= c.maxGrade &&
-                  (!hasActiveEnrolment || !activeEnrolledCourses.some((ac) => ac.id === c.id))
-              )
+            {filteredSuggestedCourses
               .slice(0, 3)
               .map((suggestedCourse) => (
                 <div

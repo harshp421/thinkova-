@@ -336,8 +336,8 @@ export function CourseBuilder() {
                     <div>
                       <b>{r.data.title}</b>
                       <small>
-                        {name} · {gradeLabel(r.data.grades)} · {r.data.levels.length} levels · {counts(r)}{" "}
-                        lessons
+                        {name} · {gradeLabel(r.data.grades)} · {r.data.levels.length} {r.data.levels.length === 1 ? "level" : "levels"} · {counts(r)}{" "}
+                        {counts(r) === 1 ? "lesson" : "lessons"}
                       </small>
                       {r.note && <small>Admin feedback — {r.note}</small>}
                     </div>
@@ -348,6 +348,7 @@ export function CourseBuilder() {
                     {new Date(r.updatedAt).toLocaleDateString("en-GB", { day: "numeric", month: "short" })}
                   </p>
                   <a
+                    className="whitespace-nowrap inline-flex items-center gap-1"
                     onClick={() => {
                       pick(0);
                       fail("");
@@ -366,11 +367,11 @@ export function CourseBuilder() {
                 : list.length
                   ? "Showing " +
                     list.length +
-                    " courses · " +
+                    (list.length === 1 ? " course · " : " courses · ") +
                     matches("Published").length +
                     " published · " +
                     matches("Draft").length +
-                    " drafts"
+                    (matches("Draft").length === 1 ? " draft" : " drafts")
                   : review
                     ? "No reviews yet."
                     : "No courses found."}

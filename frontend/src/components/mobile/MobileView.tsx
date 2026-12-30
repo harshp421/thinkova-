@@ -187,7 +187,6 @@ export function MobileView() {
   const [enrolChildName, setEnrolChildName] = useState("");
   const [enrolGrade, setEnrolGrade] = useState("");
   const [enrolSection, setEnrolSection] = useState("B");
-  const [enrolSchoolCode, setEnrolSchoolCode] = useState("");
   const [enrolParentName, setEnrolParentName] = useState("");
   const [enrolRelationship, setEnrolRelationship] = useState("Mother");
   const [enrolMobile, setEnrolMobile] = useState("");
@@ -207,12 +206,10 @@ export function MobileView() {
   const totalFee = formatEnrollmentAmount(subscriptionPlans.yearly.amountInPaise / 100);
 
   // Field validation checks for mobile form
-  const isMobileSchoolCodeValid = /^[A-Z0-9_-]{1,64}$/.test(enrolSchoolCode.trim());
   const isMobilePhoneValid = /^\d{10}$/.test(enrolMobile.trim());
   const isMobileEmailValid = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(enrolEmail.trim());
   const isMobileFormValid =
     enrolChildName.trim().length >= 2 &&
-    isMobileSchoolCodeValid &&
     enrolParentName.trim().length >= 2 &&
     isMobilePhoneValid &&
     isMobileEmailValid &&
@@ -245,7 +242,6 @@ export function MobileView() {
           parentName: enrolParentName.trim(),
           parentEmail: enrolEmail.trim(),
           parentPhone: enrolMobile.trim(),
-          schoolUid: enrolSchoolCode.trim().toUpperCase(),
           grade: Number(enrolGrade.replace("Grade ", "")),
           subscriptionPlan: selectedPricingPlan,
           courseId,
@@ -1411,7 +1407,7 @@ className="font-medium underline underline-offset-2 hover:text-[#FF6B2C]"
 
             <ol className="space-y-6">
               {[
-                { num: 1, title: "Get your school code", sub: "In your school’s circular or WhatsApp." },
+                { num: 1, title: "Choose a course", sub: "Find a course for your learner’s grade." },
                 { num: 2, title: "Enrol online", sub: "Two minutes, on your phone." },
                 { num: 3, title: "Choose a subscription", sub: `${fullFee}/month or ${totalFee}/year. Includes 18% GST.` },
                 { num: 4, title: "Meet us online", sub: "A 30-minute parent session." },
@@ -1614,7 +1610,7 @@ className="font-medium underline underline-offset-2 hover:text-[#FF6B2C]"
               Enrol your child
             </h2>
             <p className="mt-2.5 text-[15.5px] font-normal leading-[24px] text-[#5A5F6B]">
-              About three minutes. Keep your school code handy.
+              Enrolment takes about three minutes.
             </p>
           </ScrollReveal>
 
@@ -1679,7 +1675,7 @@ className="font-medium underline underline-offset-2 hover:text-[#FF6B2C]"
               </button>
 
               <p className="mt-3.5 text-[13.5px] leading-[19px] text-[#15171C]">
-                No school code? Ask your class teacher or <a href={siteConfig.whatsappUrl} target="_blank"
+                Need help choosing a course? <a href={siteConfig.whatsappUrl} target="_blank"
                   rel="noopener noreferrer"
 className="underline underline-offset-2 hover:text-[#FF6B2C]">WhatsApp us</a>.
               </p>
@@ -1753,39 +1749,6 @@ className="underline underline-offset-2 hover:text-[#FF6B2C]">WhatsApp us</a>.
                         className="mt-1.5 w-full rounded-xl border border-black/10 bg-[#f4f5f7] px-4 py-3 text-sm text-[#0e0f12] placeholder:text-[#9ca3af] focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#ff5520]"
                       />
                     </div>
-                  </div>
-
-                  <div>
-                    <div className="flex items-center justify-between">
-                      <label className="block text-xs font-semibold text-[#0e0f12]">
-                        School code <span className="text-red-500">*</span>
-                      </label>
-                      <span className={cn("text-[11px] font-mono", enrolSchoolCode.length > 0 ? "text-green-600 font-semibold" : "text-[#8e9099]")}>
-                        {enrolSchoolCode.length}/64
-                      </span>
-                    </div>
-                    <input
-                      type="text"
-                      maxLength={64}
-                      required
-                      placeholder="e.g. TH-1234ABCD"
-                      value={enrolSchoolCode}
-                      onChange={(e) => {
-                        const val = e.target.value.toUpperCase();
-                        setEnrolSchoolCode(val);
-                      }}
-                      className={cn(
-                        "mt-1.5 w-full rounded-xl border px-4 py-3 text-sm font-mono uppercase text-[#0e0f12] placeholder:text-[#9ca3af] focus:bg-white focus:outline-none focus:ring-2 transition",
-                        enrolSchoolCode.length > 0 && !isMobileSchoolCodeValid
-                          ? "border-red-500 bg-red-50/20 text-red-950 focus:ring-red-500"
-                          : "border-black/10 bg-[#f4f5f7] focus:ring-[#ff5520]"
-                      )}
-                    />
-                    {enrolSchoolCode.length > 0 && !isMobileSchoolCodeValid && (
-                      <p className="mt-1 text-[11px] font-medium text-red-600">
-                        Enter the school code provided by your school.
-                      </p>
-                    )}
                   </div>
                 </div>
 

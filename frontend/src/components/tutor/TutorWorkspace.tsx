@@ -31,7 +31,7 @@ const sections = [
   ["batches", "Batches", Users],
   ["doubts", "Doubt Clarification", MessageSquare],
   ["live-classes", "Calendar", Calendar],
-  ["reviews", "Review Project", Clipboard],
+  ["reviews", "Projects", Clipboard],
   ["recordings", "Class Recordings", PlayCircle],
   ["builder", "Course Builder", BookOpen],
   ["feedback", "Class Feedback", MessageSquare],
@@ -44,7 +44,7 @@ const subpanels = {
     ["schedule", "Lab schedule"],
   ],
   reviews: [
-    ["reviews", "Review Project"],
+    ["reviews", "Projects"],
     ["assessments", "Assessments"],
 
   ],
@@ -252,7 +252,7 @@ export function TutorWorkspace({
       return { id:"doubt-"+q.id+"-"+date, kind:"doubts" as const, title:"Doubt from "+q.studentName,
         detail:incoming?.message ?? q.questionText, date, href:"#question-"+encodeURIComponent(q.id) };
     }),
-    ...reviews.filter(w=>w.submittedAt).map(w=>({id:"portfolio-"+w.id+"-"+w.submittedAt,kind:"portfolio" as const,title:"Portfolio submitted",detail:w.title,date:w.submittedAt!,href:"#review-project/details?"+new URLSearchParams({id:w.id})})),
+    ...reviews.filter(w=>w.submittedAt).map(w=>({id:"portfolio-"+w.id+"-"+w.submittedAt,kind:"portfolio" as const,title:"Project submitted",detail:w.title,date:w.submittedAt!,href:"#review-project/details?"+new URLSearchParams({id:w.id})})),
     ...classes.slice(0, 5).flatMap(c => c.scheduleUpdatedAt ? [{
       id: "class-" + c.id + "-" + c.scheduleUpdatedAt,
       kind: "classes" as const,
@@ -264,7 +264,7 @@ export function TutorWorkspace({
   ];
   const stats = [
     ["Total students", summary ? new Set(summary.students.map((s) => s.id)).size : "–", "batches"],
-    ["Pending portfolio reviews", summary ? reviews.length : "–", "reviews"],
+    ["Pending project reviews", summary ? reviews.length : "–", "reviews"],
     ["Pending doubts", doubtError ? "–" : pending.length, "doubts"],
     [
       "Upcoming live classes",
@@ -319,7 +319,7 @@ export function TutorWorkspace({
             );
           })}
         </nav>
-        <a className={css.help} href="#help" aria-current={section === "help" ? "page" : undefined}>
+        <a className={css.help} href="#help" onClick={() => setMenu(false)} aria-current={section === "help" ? "page" : undefined}>
           <LifeBuoy size={18} /> Help &amp; Support
           {supportAwaiting > 0 && <b>{supportAwaiting}</b>}
         </a>
@@ -409,7 +409,7 @@ export function TutorWorkspace({
             <h1>{sections.find((s) => s[0] === active)?.[1]}</h1>
           </header>
         )}
-        {panels && section !== "reviews" && section !== "builder" && section !== "recordings" && section !== "batches" && (
+        {panels && section !== "builder" && section !== "recordings" && (
           <div className="flex flex-wrap gap-2">
             {panels.map(([id, label]) => (
               <button
@@ -543,7 +543,7 @@ export function TutorWorkspace({
         )}
         {home && (
           <section className={css.card}>
-            {heading("Pending portfolio reviews", "View all submissions", "reviews")}
+            {heading("Pending project reviews", "View all submissions", "reviews")}
             {filtered.slice(0, home && !query ? 3 : undefined).map((w) => (
               <div className={css.row} key={w.id}>
                 <i>
@@ -566,7 +566,7 @@ export function TutorWorkspace({
                 </button>
               </div>
             ))}
-            {!filtered.length && empty(query ? "No matching submissions." : "No pending portfolio reviews.")}
+            {!filtered.length && empty(query ? "No matching submissions." : "No pending project reviews.")}
           </section>
         )}
         {section === "builder" && <CourseBuilder />}

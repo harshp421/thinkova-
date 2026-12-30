@@ -9,14 +9,14 @@ export function JoiningProcessSection() {
   const steps = [
     {
       step: "STEP 1",
-      title: "Get your school code",
-      desc: "In your school's circular or WhatsApp message.",
+      title: "Choose a course",
+      desc: "Find a course for your learner’s grade.",
       dark: false,
     },
     {
       step: "STEP 2",
-      title: "Choose a course",
-      desc: "See every course running at your school, by track and grade.",
+      title: "Add your learner",
+      desc: "Sign in as a parent and select your learner’s profile.",
       dark: false,
     },
     {

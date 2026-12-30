@@ -25,7 +25,7 @@
   cursor: pointer;
 }
 
-.shell aside {
+.shell > aside {
   position: sticky;
   top: 0;
   height: 100dvh;
@@ -45,13 +45,13 @@
   margin: 2px 25px 10px;
 }
 
-.shell nav,
-.shell footer {
+.shell > aside nav,
+.shell > aside footer {
   display: grid;
   gap: 4px;
 }
 
-.shell aside :is(nav, footer)> :is(a, button):not(.today) {
+.shell > aside :is(nav, footer)> :is(a, button):not(.today) {
   display: flex;
   align-items: center;
   gap: 10px;
@@ -64,24 +64,24 @@
   white-space: nowrap;
 }
 
-.shell aside :is(nav, footer)> :is(a, button):hover,
-.shell aside :is(nav, footer) [aria-current] {
+.shell > aside :is(nav, footer)> :is(a, button):hover,
+.shell > aside :is(nav, footer) [aria-current] {
   background: #1c1e23;
   color: #fffc;
 }
 
-.shell aside :is(nav, footer) [aria-current] svg {
+.shell > aside :is(nav, footer) [aria-current] svg {
   color: var(--accent);
 }
 
-.shell aside svg {
+.shell > aside svg {
   width: 20px;
   height: 20px;
   flex-shrink: 0;
   stroke-width: 1.65;
 }
 
-.shell aside :is(nav, footer) b {
+.shell > aside :is(nav, footer) b {
   margin-left: auto;
   background: var(--accent);
   color: white;
@@ -90,7 +90,7 @@
   font-size: 11px;
 }
 
-.shell footer {
+.shell > aside footer {
   margin-top: auto;
 }
 
@@ -116,17 +116,17 @@
   font-size: 15px;
 }
 
-.shell footer .account {
+.shell > aside footer .account {
   margin-top: 10px;
   color: white;
 }
 
-.shell footer span {
+.shell > aside footer span {
   font-size: 14px;
   overflow-wrap: anywhere;
 }
 
-.shell footer span small {
+.shell > aside footer span small {
   display: block;
   font-size: 12px;
   color: #fff8;
@@ -192,6 +192,13 @@
   min-width: 0;
 }
 
+.search input:focus-visible {
+  outline: none;
+}
+.search:has(input:focus-visible) {
+  outline: 2px solid #667085;
+  outline-offset: 2px;
+}
 .search input::placeholder {
   color: inherit;
 }
@@ -646,9 +653,23 @@
 .bottom {
   display: grid;
   grid-template-columns: minmax(0, 1fr) 34.67%;
+  align-items: start;
   gap: 20px;
-  min-height: 404px;
 }
+
+.emptyCard {
+  display: grid;
+  justify-items: start;
+  align-content: center;
+  gap: 8px;
+  margin-top: 14px;
+  padding: 18px;
+  border-radius: 14px;
+  background: #f7f5f0;
+  color: var(--muted);
+}
+.emptyCard strong { color: #15181d; }
+.emptyCard a { color: #a93a12; font-weight: 600; }
 
 .bottom article {
   gap: 8px;
@@ -755,9 +776,6 @@
     grid-template-columns: 1fr;
   }
 
-  .bottom section {
-    min-height: 200px;
-  }
 }
 
 @media (max-width: 1050px) {
@@ -765,7 +783,7 @@
     grid-template-columns: 244px minmax(0, 1fr);
   }
 
-  .shell aside :is(nav, footer)> :is(a, button):not(.today) {
+  .shell > aside :is(nav, footer)> :is(a, button):not(.today) {
     font-size: 13px;
   }
 
@@ -791,33 +809,120 @@
   }
 }
 
-@media (max-width: 780px) {
-  .shell {
+.mobileBar,
+.mobileBackdrop,
+.mobileCloseBtn {
+  display: none;
+}
+
+.mobileAsideHead {
+  display: contents;
+}
+
+@media (max-width: 900px) {
+  .shell,
+  .settingsShell {
     display: block;
+    width: 100%;
+    max-width: 100vw;
+    overflow-x: hidden;
   }
 
-  .shell aside {
-    position: static;
-    height: auto;
-    gap: 10px;
-    padding: 16px;
-  }
-
-  .shell nav,
-  .shell footer {
+  .mobileBar {
     display: flex;
-    overflow: auto;
-    white-space: nowrap;
+    align-items: center;
+    justify-content: space-between;
+    position: sticky;
+    top: 0;
+    z-index: 40;
+    height: 56px;
+    padding: 0 16px;
+    background: #0b0c0f;
+    color: #fff;
+    border-bottom: 1px solid #ffffff1a;
   }
 
-  .shell .today,
-  .shell footer .account {
-    display: none;
+  .mobileMenuBtn {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 12px;
+    border-radius: 10px;
+    border: 1px solid #ffffff26;
+    background: #1c1e23;
+    color: #fff;
+    font-size: 13px;
+    font-weight: 600;
+  }
+
+  .mobileLogo {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+  }
+
+  .mobileBackdrop {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 45;
+    background: rgba(11, 12, 15, 0.55);
+  }
+
+  .mobileAsideHead {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 8px;
+  }
+
+  .mobileCloseBtn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 32px;
+    height: 32px;
+    border-radius: 8px;
+    border: 1px solid #ffffff26;
+    background: #1c1e23;
+    color: #fff;
+  }
+
+  .shell > aside,
+  .settingsShell > aside {
+    position: fixed;
+    inset: 0 auto 0 0;
+    width: min(290px, 84vw);
+    height: 100dvh;
+    z-index: 50;
+    padding: 20px 12px;
+    gap: 16px;
+    transform: translateX(-105%);
+    transition: transform 0.2s ease;
+  }
+
+  .shell > aside[data-open="true"],
+  .settingsShell > aside[data-open="true"] {
+    transform: translateX(0);
+  }
+
+  .shell > aside nav,
+  .shell > aside footer {
+    display: grid;
+    overflow: visible;
+    white-space: normal;
+  }
+
+  .shell > aside .today,
+  .shell > aside footer .account {
+    display: grid;
   }
 
   .shell main {
-    padding: 20px 14px;
+    padding: 18px 14px;
     gap: 16px;
+    width: 100%;
+    min-width: 0;
   }
 
   .shell h1 {
@@ -855,15 +960,15 @@
 
 /* The settings workspace uses the narrower administration rail from the settings design. */
 .settingsShell { background: #f2f1eb; grid-template-columns: minmax(215px, 248px) minmax(0, 1fr); }
-.settingsShell aside { padding-top: 37px; gap: 27px; background-color: #0d0e11; }
-.settingsShell aside :is(nav, footer)> :is(a, button):not(.today) { height: 44px; padding-inline: 12px; }
-.settingsShell aside footer > [aria-current="page"] { background: #1c1e23; color: white; }
-.settingsShell aside footer > [aria-current="page"] svg { color: var(--accent); }
+.settingsShell > aside { padding-top: 37px; gap: 27px; background-color: #0d0e11; }
+.settingsShell > aside :is(nav, footer)> :is(a, button):not(.today) { height: 44px; padding-inline: 12px; }
+.settingsShell > aside footer > [aria-current="page"] { background: #1c1e23; color: white; }
+.settingsShell > aside footer > [aria-current="page"] svg { color: var(--accent); }
 .settingsShell .account i { width: 36px; height: 36px; overflow: hidden; }
 .account img { width: 100%; height: 100%; object-fit: cover; border-radius: 50%; }
-@media (max-width: 1050px) {
+@media (max-width: 1050px) and (min-width: 901px) {
   .settingsShell { grid-template-columns: 212px minmax(0, 1fr); }
 }
 @media (max-width: 780px) {
-  .settingsShell aside { padding-top: 16px; gap: 10px; }
+  .settingsShell > aside { padding-top: 16px; gap: 10px; }
 }

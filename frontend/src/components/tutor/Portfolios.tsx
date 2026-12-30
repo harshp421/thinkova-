@@ -152,16 +152,17 @@ export function PortfolioScreen({
         if (!r.ok || !Array.isArray(d.batches) || !Array.isArray(d.terms) || !Array.isArray(d.work)) throw Error();
         if (c.signal.aborted) return;
         if (!batch) {
-          setOptions(d.batches);
-          if (admin && d.batches[0]) {
-            setBatch(d.batches[0].id);
+          const validBatches = d.batches.filter((option) => typeof option.id === "string" && option.id.trim());
+          setOptions(validBatches);
+          if (admin && validBatches[0]) {
+            setBatch(validBatches[0].id);
             return;
           }
         }
         setData(d);
       })
       .catch(() => {
-        if (!c.signal.aborted) setLoadError("Could not load portfolios.");
+        if (!c.signal.aborted) setLoadError("Could not load projects.");
       });
     return () => c.abort();
   }, [batch, admin, initialData, retry]);
@@ -243,7 +244,7 @@ export function PortfolioScreen({
   const title = !w
     ? admin
       ? "Batch portfolios"
-      : "Review Project"
+      : "Projects"
     : page === "viewer"
       ? file?.name.replace(/\.[^.]+$/, "")
       : page === "history"
@@ -252,7 +253,7 @@ export function PortfolioScreen({
           ? "Feedback submitted"
           : page === "evaluate"
             ? "Evaluate & review"
-            : "Portfolio submission";
+            : "Project submission";
   const historyButton = (
     <button className={outline} disabled={busy} onClick={() => go("history")}>
       Version History
@@ -274,7 +275,7 @@ export function PortfolioScreen({
           <nav aria-label="Breadcrumb">
             {admin ? "Admin" : "Tutor Portal"} <span>/</span>
             <button disabled={busy} onClick={() => open()}>
-              {admin ? "Portfolios" : "Review Project"}
+              {admin ? "Portfolios" : "Projects"}
             </button>
             {w && (
               <>
@@ -286,7 +287,7 @@ export function PortfolioScreen({
                         navigate(reviewTarget, !admin && !reviewTarget?.review ? "evaluate" : "details")
                       }
                     >
-                      {!admin && !reviewTarget?.review ? "Evaluate & Review" : "Select Portfolio"}
+                      {!admin && !reviewTarget?.review ? "Evaluate & Review" : "Select project"}
                     </button>
                     <span>/</span>
                   </>
@@ -294,7 +295,7 @@ export function PortfolioScreen({
                 <strong>
                   {
                     {
-                      details: "Select Portfolio",
+                      details: "Select project",
                       evaluate: "Evaluate & Review",
                       history: "Version history",
                       viewer: "File viewer",
@@ -355,7 +356,7 @@ export function PortfolioScreen({
         </div>
       )}
       {loadError && <p role="alert">{loadError} <button onClick={() => setRetry(value => value + 1)}>Retry</button></p>}
-      {!data && !loadError && <p role="status">Loading portfolios…</p>}
+      {!data && !loadError && <p role="status">Loading projects…</p>}
       {data && !w && (
         <>
           {admin && (
@@ -453,7 +454,7 @@ export function PortfolioScreen({
                   {status(x)}
                 </span>
                 <button className={link} onClick={() => open(x)}>
-                  Open portfolio <ArrowRight size={17} />
+                  Open project <ArrowRight size={17} />
                 </button>
               </article>
             ))}
@@ -692,7 +693,7 @@ export function PortfolioScreen({
                 <div className={s.actions}>
                   {historyButton}
                   <button className={s.primary} onClick={() => open()}>
-                    Back to portfolios
+                    Back to projects
                   </button>
                 </div>
               </section>

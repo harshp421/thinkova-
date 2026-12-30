@@ -87,8 +87,8 @@ export function Header() {
 
   return (
     <header className="sticky top-0 z-40 h-20 w-full border-b border-white/[0.08] bg-[#0B0C0F]/90 backdrop-blur-xl">
-      <div className="mx-auto flex h-full max-w-[1360px] items-center justify-between px-6 sm:px-8">
-        <Logo />
+      <div className="mx-auto flex h-full max-w-[1360px] items-center justify-between gap-2 px-4 sm:px-8">
+        <Logo className="shrink-0" />
 
         <nav aria-label="Desktop Primary" className="hidden lg:block">
           <ul className="flex items-center gap-8 text-[15px] font-medium text-white/80">
@@ -106,11 +106,11 @@ export function Header() {
           </ul>
         </nav>
 
-        <div className="flex items-center gap-3 sm:gap-6">
+        <div className="flex items-center gap-2 sm:gap-6 shrink-0">
           {user ? (
             <Link
               href={user.role === "TUTOR" ? "/tutor" : user.role === "SUPER_ADMIN" ? "/admin" : "/who-is-learning"}
-              className="inline-flex items-center gap-2 rounded-full border border-white/20 bg-white/10 px-3.5 py-1.5 text-[14px] font-medium text-white transition hover:border-[#FF6B2C] hover:bg-white/15"
+              className="inline-flex items-center gap-2 rounded-full border border-white/20 bg-white/10 px-3 py-1.5 text-[13px] sm:text-[14px] font-medium text-white whitespace-nowrap transition hover:border-[#FF6B2C] hover:bg-white/15"
             >
               <span className="flex size-6 items-center justify-center rounded-full bg-[#FF6B2C] text-xs font-bold text-white">
                 {(user.fullName || user.email || "P")[0]?.toUpperCase() || "P"}
@@ -120,7 +120,7 @@ export function Header() {
           ) : (
             <Link
               href="/login"
-              className="inline-block text-[14px] font-medium text-white/80 transition hover:text-white"
+              className="inline-block whitespace-nowrap text-[13px] sm:text-[14px] font-medium text-white/80 transition hover:text-white"
             >
               Log in
             </Link>
@@ -128,7 +128,7 @@ export function Header() {
 
           <Link
             href="/explore"
-            className="rounded-full bg-gradient-to-r from-[#FF6B2C] to-[#E05316] px-4 sm:px-6 py-2.5 text-[14px] font-medium text-white shadow-[0_4px_16px_rgba(255,107,44,0.35)] transition-all hover:scale-[1.02] active:scale-[0.98]"
+            className="whitespace-nowrap rounded-full bg-gradient-to-r from-[#FF6B2C] to-[#E05316] px-3.5 sm:px-6 py-2 sm:py-2.5 text-[13px] sm:text-[14px] font-medium text-white shadow-[0_4px_16px_rgba(255,107,44,0.35)] transition-all hover:scale-[1.02] active:scale-[0.98]"
           >
             Explore courses
           </Link>

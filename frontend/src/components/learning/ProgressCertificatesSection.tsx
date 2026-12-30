@@ -130,7 +130,7 @@ export function ProgressCertificatesSection({
             {progressData.lessonsDone} / {progressData.totalLessons}
           </p>
           <p className="text-xs text-[#5A5F6B] mt-1 font-medium">
-            Lessons done
+            {progressData.totalLessons > progressData.totalLevels ? "Videos and game modules completed" : "Lessons done"}
           </p>
         </div>
 
