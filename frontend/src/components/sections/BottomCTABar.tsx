@@ -14,7 +14,6 @@ export function BottomCTABar() {
   if (!pathname) return null;
 
   const isPublicMarketingPage =
-    pathname === "/" ||
     pathname === "/curriculum" ||
     pathname === "/partner-terms";
 
