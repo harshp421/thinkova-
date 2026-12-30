@@ -182,7 +182,7 @@ export async function directory(
     unlinked: missing?.total ?? 0,
     available: catalog.filter((c) => c.status === "ACTIVE").map((c) => ({ id: c.id, name: c.title })),
     courses: catalog.map((c) => ({ id: c.id, name: c.title })),
-    batches: groups.map((b) => ({ id: b.id, name: b.batchCode })),
+    batches: [...new Map(groups.map((b) => [b.batchCode, { id: b.id, name: b.batchCode }])).values()],
   };
 }
 export function channels(user: Document | null) {

@@ -99,7 +99,7 @@ export default function HelpSupportPage() {
     <div className="flex min-h-screen w-full bg-[#F9F8F5] text-[#0B0C0F] selection:bg-[#FF6026] selection:text-white">
       <AppSidebar activeItem="help" />
 
-      <main className="flex-1 min-w-0 px-5 py-8 sm:px-8 lg:px-12 lg:py-10">
+      <main className="flex-1 min-w-0 px-5 pt-20 pb-8 sm:px-8 sm:pt-20 lg:px-12 lg:py-10">
         <div className="mx-auto max-w-[1080px] space-y-6">
           {/* Header */}
           <header className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">

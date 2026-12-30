@@ -70,13 +70,13 @@ export function ClassFeedback({ studentId }: { studentId: string }) {
       <h2 className="text-2xl font-semibold">How was your class?</h2>
       <p className="text-stone-600">{selected.title}</p>
       <form className="mt-4 grid gap-4" onSubmit={event => { event.preventDefault(); void submit(); }}>
-        <fieldset><legend>Rating</legend><div className="flex gap-2">{[1,2,3,4,5].map(value =>
+        <fieldset><legend>Rating <span className="text-orange-600">*</span></legend><div className="flex gap-2">{[1,2,3,4,5].map(value =>
           <button type="button" key={value} aria-label={value + " out of 5"} aria-pressed={rating === value}
             className={"text-3xl " + (rating >= value ? "text-orange-600" : "text-stone-300")} onClick={() => setRating(value)}>★</button>)}</div></fieldset>
         <fieldset><legend className="mb-2">What went well?</legend>{options(positiveFeedback, positive, setPositive)}</fieldset>
         <fieldset><legend className="mb-2">What could be better?</legend>{options(improvementFeedback, improvements, setImprovements)}</fieldset>
         <label>Comment (optional)<textarea className="mt-1 block w-full rounded-xl border border-stone-300 p-3" maxLength={1500} value={comment} onChange={event => setComment(event.target.value)} /></label>
-        <fieldset><legend>Would you recommend this class?</legend><div className="flex gap-4">{[true,false].map(value =>
+        <fieldset><legend>Would you recommend this class? <span className="text-orange-600">*</span></legend><div className="flex gap-4">{[true,false].map(value =>
           <label key={String(value)}><input type="radio" name="recommend" checked={recommend === value} onChange={() => setRecommend(value)} /> {value ? "Yes" : "No"}</label>)}</div></fieldset>
         <label><input type="checkbox" checked={shareName} onChange={event => setShareName(event.target.checked)} /> Share my name with the tutor</label>
         <p className="text-xs text-stone-600">The admin team can see your identity. Your tutor sees anonymous feedback unless you share your name.</p>

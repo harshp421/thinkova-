@@ -66,6 +66,23 @@ export default function HomePage() {
   const hasActiveEnrolment = progressAccess && progressAccess.studentId === studentId
     ? progressAccess.enrolled
     : Boolean(activeStudent?.isEnrolled);
+  const progressPending = Boolean(studentId) && progressAccess === null && !progressError;
+  const greetingHour = new Date().getHours();
+  const greetingText = greetingHour < 12 ? "Good morning" : greetingHour < 17 ? "Good afternoon" : "Good evening";
+  const normalizedSearch = searchQuery.trim().toLowerCase();
+  const filteredEnrolledCourses = normalizedSearch
+    ? activeEnrolledCourses.filter((c) =>
+        [c.title, c.trackName].filter(Boolean).some((v) => v!.toLowerCase().includes(normalizedSearch))
+      )
+    : activeEnrolledCourses;
+  const filteredSuggestedCourses = allCourses.filter(
+    (c) =>
+      studentGrade >= c.minGrade &&
+      studentGrade <= c.maxGrade &&
+      (!hasActiveEnrolment || !activeEnrolledCourses.some((ac) => ac.id === c.id)) &&
+      (!normalizedSearch ||
+        [c.title, c.trackName, c.summary].filter(Boolean).some((v) => v!.toLowerCase().includes(normalizedSearch)))
+  );
 
   const defaultCourse =
     allCourses.find((c) => studentGrade >= c.minGrade && studentGrade <= c.maxGrade) ||
@@ -102,35 +119,51 @@ export default function HomePage() {
       <AppSidebar activeItem="home" />
 
       {/* Main Content Area */}
-      <div className="flex-1 min-w-0 flex flex-col p-6 sm:p-10 lg:p-12 overflow-y-auto">
+      <div className="flex-1 min-w-0 flex flex-col p-6 pt-20 sm:p-10 sm:pt-20 lg:p-12 overflow-y-auto">
         {/* Top Header: Greeting + Search */}
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
           <div>
             <h1 className="font-display text-[32px] sm:text-[40px] font-normal leading-[1.1] tracking-[-0.025em] text-[#0B0C0F]">
-              Good evening, {firstName}
+              {greetingText}, {firstName}
             </h1>
             <p className="mt-1.5 text-sm sm:text-base text-[#667085]">
-              {hasActiveEnrolment
+              {progressPending
+                ? "Loading your learning dashboard..."
+                : hasActiveEnrolment
                 ? "One thing is due this week. Let's get it done."
                 : `Enrol in a course for Grade ${studentGrade} to start learning.`}
             </p>
           </div>
 
           {/* Search bar */}
-          <div className="relative w-full sm:w-[320px]">
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              if (searchQuery.trim()) {
+                router.push(`/explore?q=${encodeURIComponent(searchQuery.trim())}`);
+              }
+            }}
+            className="relative w-full sm:w-[320px]"
+          >
             <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 size-4 text-[#8F94A0]" />
             <input
-              type="text"
+              type="search"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Search courses, tracks and lessons"
+              aria-label="Search courses, tracks and lessons"
               className="w-full rounded-full border border-[#E3DFD5] bg-white py-2.5 pl-10 pr-4 text-xs sm:text-sm text-[#0B0C0F] placeholder-[#8F94A0] shadow-sm outline-none transition focus:border-[#FF6026] focus:ring-2 focus:ring-[#FF6026]/15"
             />
-          </div>
+          </form>
         </div>
 
         {/* Top Grid: Hero Card + This Week (shown when enrolled) */}
-        {hasActiveEnrolment && (
+        {progressPending ? (
+          <div className="mt-8 grid grid-cols-1 lg:grid-cols-12 gap-6 animate-pulse">
+            <div className="lg:col-span-8 rounded-[28px] bg-[#EAE6DE] min-h-[260px]" />
+            <div className="lg:col-span-4 rounded-[28px] bg-white border border-[#EAE6DE] min-h-[260px]" />
+          </div>
+        ) : hasActiveEnrolment && (
           <div className="mt-8 grid grid-cols-1 lg:grid-cols-12 gap-6">
             {/* Main Hero Card (Up Next · Active Course) */}
             <div className="lg:col-span-8 relative flex flex-col justify-between overflow-hidden rounded-[28px] bg-[#0E1015] p-7 sm:p-8 text-white shadow-xl min-h-[300px]">
@@ -285,7 +318,9 @@ export default function HomePage() {
             </button>}
           </div>
 
-          {progressError ? <p role="alert">Course progress is temporarily unavailable.</p> : !hasActiveEnrolment || activeEnrolledCourses.length === 0 ? (
+          {progressPending ? (
+            <div className="mt-5 h-36 rounded-[24px] bg-[#EAE6DE]/60 animate-pulse" />
+          ) : progressError ? <p role="alert">Course progress is temporarily unavailable.</p> : !hasActiveEnrolment || activeEnrolledCourses.length === 0 ? (
             <div className="mt-5 rounded-[24px] border border-dashed border-[#DCD8CF] bg-white p-8 text-center sm:p-10">
               <div className="mx-auto flex size-12 items-center justify-center rounded-2xl bg-[#FFF2EB] text-[#FF6026]">
                 <BookOpen className="size-6" />
@@ -308,19 +343,21 @@ export default function HomePage() {
             </div>
           ) : (
             <div className="mt-5 grid grid-cols-1 md:grid-cols-2 gap-6">
-              {activeEnrolledCourses.map((enrolledCourse) => (
+              {filteredEnrolledCourses.length === 0 ? (
+                <p className="text-sm text-[#667085] col-span-full">No enrolled courses match &ldquo;{searchQuery}&rdquo;.</p>
+              ) : filteredEnrolledCourses.map((enrolledCourse) => (
                 <Link
                   key={enrolledCourse.id}
                   href={`/learning/${encodeURIComponent(currentStudentId)}?courseId=${encodeURIComponent(enrolledCourse.id)}`}
-                  className="group flex cursor-pointer overflow-hidden rounded-[24px] border border-[#EAE6DE] bg-white shadow-sm transition hover:border-[#FF6026]/40 hover:shadow-md"
+                  className="group flex flex-col sm:flex-row cursor-pointer overflow-hidden rounded-[24px] border border-[#EAE6DE] bg-white shadow-sm transition hover:border-[#FF6026]/40 hover:shadow-md"
                 >
                   {/* Left Image Section */}
-                  <div className="relative w-36 sm:w-44 shrink-0 bg-[#F4F3EE] flex items-center justify-center overflow-hidden">
+                  <div className="relative h-36 sm:h-auto w-full sm:w-44 shrink-0 bg-[#F4F3EE] flex items-center justify-center overflow-hidden">
                     <Image
                       src={allCourses.find((course) => course.id === enrolledCourse.id)?.image || "/images/rover-color.png"}
                       alt={enrolledCourse.title}
                       fill
-                      className="object-contain p-1 grayscale transition-all duration-500 ease-out group-hover:grayscale-0 group-hover:scale-105"
+                      className="object-contain p-2 grayscale transition-all duration-500 ease-out group-hover:grayscale-0 group-hover:scale-105"
                     />
                   </div>
 
@@ -330,7 +367,7 @@ export default function HomePage() {
                       <span className="text-[10px] font-bold uppercase tracking-wider text-[#FF6026]">
                         {enrolledCourse.trackName || "STEM"}
                       </span>
-                      <h3 className="mt-0.5 text-base sm:text-[17px] font-bold text-[#0B0C0F] truncate">
+                      <h3 className="mt-0.5 text-base sm:text-[17px] font-bold text-[#0B0C0F] line-clamp-2">
                         {enrolledCourse.title}
                       </h3>
                       <p className="mt-0.5 text-xs text-[#8F94A0]">
@@ -370,13 +407,7 @@ export default function HomePage() {
           </div>
 
           <div className="mt-5 grid grid-cols-1 sm:grid-cols-3 gap-5">
-            {allCourses
-              .filter(
-                (c) =>
-                  studentGrade >= c.minGrade &&
-                  studentGrade <= c.maxGrade &&
-                  (!hasActiveEnrolment || !activeEnrolledCourses.some((ac) => ac.id === c.id))
-              )
+            {filteredSuggestedCourses
               .slice(0, 3)
               .map((suggestedCourse) => (
                 <div

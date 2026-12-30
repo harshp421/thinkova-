@@ -685,7 +685,7 @@ export function TutorHelpPanel({
           <h3>Contact operations</h3>
           <div className={s.infoRow}>
             <span>Email</span>
-            <a href="mailto:support@thinkova.in">support@thinkova.in</a>
+            <a href="mailto:support@thinkova.ai">support@thinkova.ai</a>
           </div>
           <div className={s.infoRow}>
             <span>Hours</span>

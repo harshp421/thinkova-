@@ -45,7 +45,7 @@ main.page { gap: 20px; min-width: 0; }
 .search input { width: 100%; min-width: 0; height: 38px; color: var(--ink); }
 .search input::placeholder { color: var(--muted); }
 .select { position: relative; border-radius: 999px; }
-.select select { height: 38px; max-width: 180px; min-width: 95px; appearance: none; border-radius: inherit; padding: 0 32px 0 18px; font-weight: 550; }
+.select select { height: 38px; max-width: 180px; min-width: 95px; -webkit-appearance: none !important; -moz-appearance: none !important; appearance: none !important; background: transparent !important; background-image: none !important; border-radius: inherit; padding: 0 32px 0 18px; font-weight: 550; }
 .select[data-filtered="false"] select { width: 98px; }
 .select svg { pointer-events: none; position: absolute; right: 15px; color: var(--muted); }
 .page .tabs { display: flex; flex-wrap: wrap; gap: 6px 22px; margin: 16px 0; }
@@ -56,14 +56,14 @@ main.page { gap: 20px; min-width: 0; }
 .tableWrap table { border-collapse: collapse; width: 100%; text-align: left; }
 .tableWrap th, .tableWrap td { border-bottom: 1px solid var(--rule); padding: 12px 10px 12px 0; }
 .tableWrap th { font-size: 11px; text-transform: uppercase; font-weight: 620; color: var(--muted); }
-.tableWrap tr > :last-child { text-align: right; padding-right: 0; }
-.tableWrap td a, .textButton, .requestLink { color: var(--action); font-weight: 600; text-underline-offset: 3px; }
+.tableWrap tr > :last-child { text-align: right; padding-right: 0; white-space: nowrap; position: sticky; right: 0; background: var(--paper); }
+.tableWrap td a, .textButton, .requestLink { color: var(--action); font-weight: 600; text-underline-offset: 3px; white-space: nowrap; }
 .tableWrap td a, .requestLink { text-decoration: underline; }
 .tableWrap td strong { display: block; }
 .tableWrap td strong + small { margin-top: 2px; }
-.directory { min-width: 765px; table-layout: fixed; }
-.directory th { border-top: 1px solid var(--rule); height: 58px; }
-.directory td { height: 91px; overflow-wrap: anywhere; }
+.directory { min-width: 640px; table-layout: auto; }
+.directory th { border-top: 1px solid var(--rule); height: 58px; white-space: nowrap; }
+.directory td { height: 91px; overflow-wrap: break-word; }
 .directory th:nth-child(1) { width: 35%; }
 .directory th:nth-child(2) { width: 11.5%; }
 .directory th:nth-child(3), .directory th:nth-child(5) { width: 9.5%; }

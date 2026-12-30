@@ -2,6 +2,15 @@
 
 import { useEffect, useState } from "react";
 import { learningCourseId, type LearningAttempt } from "@shared/lib/learning-checkpoint";
+import { ROADMAP_WEEKS } from "@shared/data/roadmap-modules";
+
+function moduleLabel(moduleId: string): string {
+  for (const wk of ROADMAP_WEEKS) {
+    const found = wk.modules.find((m) => m.id === moduleId);
+    if (found) return `Week ${wk.weekNumber} · ${found.title}`;
+  }
+  return moduleId === "w1-m1" ? "Module 1" : moduleId;
+}
 
 export function GameProgress({ studentId, courseId = learningCourseId }: { studentId: string; courseId?: string }) {
   const [data, setData] = useState<{ enabled: boolean; attempts?: LearningAttempt[] }>();
@@ -27,7 +36,7 @@ export function GameProgress({ studentId, courseId = learningCourseId }: { stude
     <p>{attempts.reduce((sum, row) => sum + row.xp, 0)} XP · {badgeCount} {badgeCount === 1 ? "badge" : "badges"}</p>
     {!attempts.length && <p>Module 1 not started</p>}
     {attempts.map(attempt => <div key={attempt.id} className="border-t border-stone-100 pt-2">
-      <p>{attempt.moduleId === "w1-m1" ? "Module 1" : attempt.moduleId} {attempt.completed ? "completed" : `· ${attempt.checkpoint.step} of 5 checkpoints`}</p>
+      <p>{moduleLabel(attempt.moduleId)} {attempt.completed ? "completed" : `· ${attempt.checkpoint.step} of 5 checkpoints`}</p>
       <p>Game {attempt.gameCorrect}/{attempt.gameTotal} · Quiz {attempt.quizCorrect}/{attempt.quizTotal}</p>
       {!!attempt.badges.length && <p>{attempt.moduleId === "w1-m1" ? "Rule or AI completion badge" : "Module completion badge"}</p>}
     </div>)}

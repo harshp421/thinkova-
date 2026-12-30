@@ -319,7 +319,7 @@ export function TutorWorkspace({
             );
           })}
         </nav>
-        <a className={css.help} href="#help" aria-current={section === "help" ? "page" : undefined}>
+        <a className={css.help} href="#help" onClick={() => setMenu(false)} aria-current={section === "help" ? "page" : undefined}>
           <LifeBuoy size={18} /> Help &amp; Support
           {supportAwaiting > 0 && <b>{supportAwaiting}</b>}
         </a>
@@ -409,7 +409,7 @@ export function TutorWorkspace({
             <h1>{sections.find((s) => s[0] === active)?.[1]}</h1>
           </header>
         )}
-        {panels && section !== "reviews" && section !== "builder" && section !== "recordings" && section !== "batches" && (
+        {panels && section !== "builder" && section !== "recordings" && (
           <div className="flex flex-wrap gap-2">
             {panels.map(([id, label]) => (
               <button

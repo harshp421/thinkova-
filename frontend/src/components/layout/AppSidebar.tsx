@@ -12,6 +12,8 @@ import {
   Radio,
   ChevronRight,
   CircleHelp,
+  Menu,
+  X,
 } from "lucide-react";
 import { Logo } from "@/components/ui/Logo";
 import { StudentAvatar } from "@/components/ui/StudentAvatar";
@@ -30,6 +32,11 @@ export function AppSidebar({ activeItem }: AppSidebarProps) {
 
   const [liveClass, setLiveClass] = useState<LiveClassSession | null>(null);
   const [supportAwaiting, setSupportAwaiting] = useState<number>(0);
+  const [mobileOpen, setMobileOpen] = useState(false);
+
+  useEffect(() => {
+    setMobileOpen(false);
+  }, [pathname]);
 
   const studentName = activeStudent?.fullName || user?.fullName || "Learner";
   const studentGrade = activeStudent?.currentGrade || 6;
@@ -133,7 +140,123 @@ export function AppSidebar({ activeItem }: AppSidebarProps) {
   ];
 
   return (
-    <aside className="hidden lg:flex w-[240px] shrink-0 flex-col justify-between border-r border-white/[0.08] bg-[#0B0C0F] p-5 text-white min-h-screen select-none sticky top-0 h-screen">
+    <>
+      {/* Mobile Top Bar & Slide-Over Drawer */}
+      <div className="lg:hidden fixed top-0 inset-x-0 z-40 flex h-14 items-center justify-between border-b border-white/[0.08] bg-[#0B0C0F] px-4 text-white">
+        <div className="flex items-center gap-3 min-w-0">
+          <button
+            type="button"
+            aria-label={mobileOpen ? "Close navigation menu" : "Open navigation menu"}
+            aria-expanded={mobileOpen}
+            onClick={() => setMobileOpen((v) => !v)}
+            className="inline-flex size-9 items-center justify-center rounded-lg border border-white/15 bg-white/5 text-white hover:bg-white/10"
+          >
+            {mobileOpen ? <X className="size-5" /> : <Menu className="size-5" />}
+          </button>
+          <Logo className="inline-block shrink-0" />
+        </div>
+        <button
+          type="button"
+          onClick={() => router.push("/who-is-learning")}
+          className="flex items-center gap-2 rounded-full border border-white/10 bg-white/[0.06] px-2.5 py-1 text-xs font-semibold text-white max-w-[160px]"
+        >
+          <StudentAvatar name={studentName} size={22} />
+          <span className="truncate">{studentName.split(" ")[0]}</span>
+        </button>
+      </div>
+
+      {mobileOpen && (
+        <div className="lg:hidden fixed inset-0 z-50 flex">
+          <div
+            className="fixed inset-0 bg-black/60 backdrop-blur-xs"
+            onClick={() => setMobileOpen(false)}
+          />
+          <div className="relative z-10 flex w-[260px] max-w-[82vw] flex-col justify-between bg-[#0B0C0F] p-5 text-white h-full overflow-y-auto shadow-2xl">
+            <div className="space-y-6">
+              <div className="flex items-center justify-between px-1">
+                <Logo className="inline-block" />
+                <button
+                  type="button"
+                  aria-label="Close navigation menu"
+                  onClick={() => setMobileOpen(false)}
+                  className="inline-flex size-8 items-center justify-center rounded-lg border border-white/15 text-white/80 hover:text-white"
+                >
+                  <X className="size-4" />
+                </button>
+              </div>
+              <nav className="space-y-1.5" aria-label="Mobile Portal Navigation">
+                {navItems.map((item) => {
+                  const Icon = item.icon;
+                  const isActive = currentNav === item.id;
+                  return (
+                    <Link
+                      key={item.id}
+                      href={item.href}
+                      onClick={() => setMobileOpen(false)}
+                      className={cn(
+                        "group flex items-center justify-between rounded-xl px-3.5 py-2.5 text-sm font-medium transition-all duration-150",
+                        isActive
+                          ? "bg-white/[0.12] text-white shadow-sm font-semibold"
+                          : "text-white/60 hover:bg-white/[0.06] hover:text-white"
+                      )}
+                    >
+                      <div className="flex items-center gap-3">
+                        <Icon className={cn("size-4", isActive ? "text-[#FF6026]" : "text-white/60")} />
+                        <span>{item.label}</span>
+                      </div>
+                      {item.badge !== undefined && (
+                        <span className="flex size-4 items-center justify-center rounded-full bg-[#FF6026] text-[10px] font-bold text-white">
+                          {item.badge}
+                        </span>
+                      )}
+                    </Link>
+                  );
+                })}
+              </nav>
+            </div>
+            <div className="space-y-3 pt-4 border-t border-white/[0.08]">
+              <Link
+                href="/help"
+                onClick={() => setMobileOpen(false)}
+                className={cn(
+                  "group flex items-center justify-between rounded-xl px-3.5 py-2.5 text-sm font-medium transition-all duration-150",
+                  currentNav === "help"
+                    ? "bg-white/[0.12] text-white font-semibold"
+                    : "text-white/60 hover:bg-white/[0.06] hover:text-white"
+                )}
+              >
+                <span className="flex items-center gap-3">
+                  <CircleHelp className={cn("size-4", currentNav === "help" ? "text-[#FF6026]" : "text-white/60")} />
+                  <span>Help &amp; Support</span>
+                </span>
+                {supportAwaiting > 0 && (
+                  <span className="flex size-4 items-center justify-center rounded-full bg-[#FF6026] text-[10px] font-bold text-white">
+                    {supportAwaiting}
+                  </span>
+                )}
+              </Link>
+              <div
+                onClick={() => {
+                  setMobileOpen(false);
+                  router.push("/who-is-learning");
+                }}
+                className="flex cursor-pointer items-center justify-between rounded-2xl border border-white/10 bg-white/[0.05] p-2.5"
+              >
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <StudentAvatar name={studentName} size={32} />
+                  <div className="min-w-0">
+                    <div className="truncate text-xs font-bold text-white">{studentName}</div>
+                    <div className="truncate text-[11px] text-white/50">Grade {studentGrade} · switch learner</div>
+                  </div>
+                </div>
+                <ChevronRight className="size-3.5 text-white/40 shrink-0 ml-1" />
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      <aside className="hidden lg:flex w-[240px] shrink-0 flex-col justify-between border-r border-white/[0.08] bg-[#0B0C0F] p-5 text-white min-h-screen select-none sticky top-0 h-screen">
       {/* Top ThinkOva Brand */}
       <div className="space-y-8">
         <div className="px-2 pt-2">
@@ -250,5 +373,6 @@ export function AppSidebar({ activeItem }: AppSidebarProps) {
         </div>
       </div>
     </aside>
+    </>
   );
 }

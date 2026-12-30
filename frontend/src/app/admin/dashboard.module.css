@@ -791,33 +791,120 @@
   }
 }
 
-@media (max-width: 780px) {
-  .shell {
+.mobileBar,
+.mobileBackdrop,
+.mobileCloseBtn {
+  display: none;
+}
+
+.mobileAsideHead {
+  display: contents;
+}
+
+@media (max-width: 900px) {
+  .shell,
+  .settingsShell {
     display: block;
+    width: 100%;
+    max-width: 100vw;
+    overflow-x: hidden;
   }
 
-  .shell aside {
-    position: static;
-    height: auto;
-    gap: 10px;
-    padding: 16px;
+  .mobileBar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    position: sticky;
+    top: 0;
+    z-index: 40;
+    height: 56px;
+    padding: 0 16px;
+    background: #0b0c0f;
+    color: #fff;
+    border-bottom: 1px solid #ffffff1a;
+  }
+
+  .mobileMenuBtn {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 6px 12px;
+    border-radius: 10px;
+    border: 1px solid #ffffff26;
+    background: #1c1e23;
+    color: #fff;
+    font-size: 13px;
+    font-weight: 600;
+  }
+
+  .mobileLogo {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+  }
+
+  .mobileBackdrop {
+    display: block;
+    position: fixed;
+    inset: 0;
+    z-index: 45;
+    background: rgba(11, 12, 15, 0.55);
+  }
+
+  .mobileAsideHead {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0 8px;
+  }
+
+  .mobileCloseBtn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 32px;
+    height: 32px;
+    border-radius: 8px;
+    border: 1px solid #ffffff26;
+    background: #1c1e23;
+    color: #fff;
+  }
+
+  .shell aside,
+  .settingsShell aside {
+    position: fixed;
+    inset: 0 auto 0 0;
+    width: min(290px, 84vw);
+    height: 100dvh;
+    z-index: 50;
+    padding: 20px 12px;
+    gap: 16px;
+    transform: translateX(-105%);
+    transition: transform 0.2s ease;
+  }
+
+  .shell aside[data-open="true"],
+  .settingsShell aside[data-open="true"] {
+    transform: translateX(0);
   }
 
   .shell nav,
   .shell footer {
-    display: flex;
-    overflow: auto;
-    white-space: nowrap;
+    display: grid;
+    overflow: visible;
+    white-space: normal;
   }
 
   .shell .today,
   .shell footer .account {
-    display: none;
+    display: grid;
   }
 
   .shell main {
-    padding: 20px 14px;
+    padding: 18px 14px;
     gap: 16px;
+    width: 100%;
+    min-width: 0;
   }
 
   .shell h1 {
@@ -861,9 +948,6 @@
 .settingsShell aside footer > [aria-current="page"] svg { color: var(--accent); }
 .settingsShell .account i { width: 36px; height: 36px; overflow: hidden; }
 .account img { width: 100%; height: 100%; object-fit: cover; border-radius: 50%; }
-@media (max-width: 1050px) {
+@media (max-width: 1050px) and (min-width: 901px) {
   .settingsShell { grid-template-columns: 212px minmax(0, 1fr); }
-}
-@media (max-width: 780px) {
-  .settingsShell aside { padding-top: 16px; gap: 10px; }
 }

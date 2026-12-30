@@ -213,7 +213,7 @@ export function BatchExplorer({
       {id ? (
         <>
           <a href="#batches">Batches</a> /{" "}
-          <strong>{sid ? "Student’s Detailing" : showList ? "View Students" : "Select Batch"}</strong>
+          <strong>{sid ? "Student details" : showList ? "View Students" : selected ? `${selected.c.title} · ${selected.b.batchCode}` : "Select Batch"}</strong>
         </>
       ) : (
         <strong>Batches</strong>
