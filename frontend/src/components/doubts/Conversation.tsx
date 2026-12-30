@@ -4,6 +4,9 @@ import { useEffect, useState } from "react";
 import { thread, type TutorQuestion } from "@shared/lib/doubts";
 import type { Doubts } from "./useDoubts";
 import s from "./Doubts.module.css";
+const learnerReply = (message: string) => message.replace(/\bintellgence\b/gi, (word, offset: number) =>
+  !offset || /[.!?]\s*$/.test(message.slice(0, offset)) ? "Intelligence" : "intelligence",
+);
 export const stamp = (iso: string) =>
   new Date(iso).toLocaleString("en-IN", {
     day: "numeric",
@@ -29,7 +32,7 @@ export function Messages({ q, student = false }: { q: TutorQuestion; student?: b
                 </small>
               </div>
             </div>
-            <p>{m.message}</p>
+            <p>{student && m.role === "tutor" ? learnerReply(m.message) : m.message}</p>
           </article>
         );
       })}
@@ -121,8 +124,8 @@ export function DoubtShortcut({ studentId }: { studentId: string }) {
           "/api/learning/tutor-question?summary=true&studentId=" + encodeURIComponent(studentId),
           { cache: "no-store", signal: controller.signal },
         );
-        if (response.ok) setLatest((await response.json()).latest);
-        else setLatest(undefined);
+        const data = response.ok ? await response.json() : undefined;
+        if (!controller.signal.aborted) setLatest(data?.latest);
       } catch {
         if (!controller.signal.aborted) setLatest(undefined);
       } finally {
@@ -162,11 +165,11 @@ export function DoubtShortcut({ studentId }: { studentId: string }) {
           {latest
             ? latest.status === "submitted"
               ? latest.subject || latest.questionText
-              : latest.tutorReply?.message
+              : latest.tutorReply ? learnerReply(latest.tutorReply.message) : latest.subject || latest.questionText
             : "Ask a question or review tutor replies"}
         </p>
       </div>
-      <span className="shrink-0 font-semibold text-[#e8531c]">View →</span>
+      <span className="inline-flex min-h-10 shrink-0 items-center justify-center rounded-full bg-[#FF6026] px-4 text-sm font-semibold text-white transition hover:bg-[#E8531C]">View <span aria-hidden="true" className="ml-1">→</span></span>
     </Link>
   );
 }

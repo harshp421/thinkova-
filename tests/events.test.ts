@@ -1,11 +1,12 @@
 import { defaultDispatcher } from "../backend/notifications/dispatcher";
 import { authenticateParent } from "./fixtures";
-import { describe, it, expect, vi, afterEach } from "vitest";
+import { describe, it, expect, vi, afterEach, beforeEach } from "vitest";
 import { FEATURED_HACKATHON, EVENTS_LIST, AVAILABLE_CLASSMATES } from "@shared/data/events-data";
 import { GET as getEvents, POST as postEvents } from "../backend/app/api/events/route";
 import { NextRequest } from "next/server";
 
 describe("Events & Hackathon Engine and API", () => {
+  beforeEach(() => vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-11-01T00:00:00Z")));
   afterEach(() => vi.restoreAllMocks());
 
   it.each(["calendar", "remind", "invite_family"])("%s sends only to the signed-in account", async action => {
@@ -30,9 +31,8 @@ describe("Events & Hackathon Engine and API", () => {
 
   it("1. Configures featured hackathon matching image 1 and image 3", () => {
     expect(FEATURED_HACKATHON.badgeCategory).toBe("HACKATHON");
-    expect(FEATURED_HACKATHON.statusBadge).toBe("Registration open");
     expect(FEATURED_HACKATHON.title).toBe("Build something for your school day");
-    expect(FEATURED_HACKATHON.meta).toBe("22–29 Nov · online · teams of 2 to 4 · judged by tutors");
+    expect(FEATURED_HACKATHON.meta).toBe("22–29 Nov 2026 · online · teams of 2 to 4 · judged by tutors");
     expect(FEATURED_HACKATHON.image).toBe("/images/events-hackathon-blueprint.jpg");
     expect(FEATURED_HACKATHON.href).toBe("/events/hackathon");
   });
@@ -46,7 +46,7 @@ describe("Events & Hackathon Engine and API", () => {
     expect(farmEvent.month).toBe("NOV");
     expect(farmEvent.category).toBe("GUEST SESSION");
     expect(farmEvent.title).toBe("How robots help on Indian farms");
-    expect(farmEvent.image).toBe("/images/tracks-rover.png");
+    expect(farmEvent.image).toBe("/images/event-farm-robot.webp");
 
     // Event 2: Hackathon results
     const resultsEvent = EVENTS_LIST[1]!;
@@ -118,6 +118,24 @@ describe("Events & Hackathon Engine and API", () => {
     expect(inviteRes.status).toBe(200);
     expect(inviteData.success).toBe(true);
     expect(inviteData.message).toContain("Invite dispatched to Diya Patel");
+  });
+
+  it("moves expired events to Past and rejects late registrations and reminders", async () => {
+    vi.mocked(Date.now).mockReturnValue(Date.parse("2026-12-29T00:00:00Z"));
+    const past = await getEvents(new NextRequest("http://localhost/api/events?category=past"));
+    expect(await past.json()).toMatchObject({ featured: { statusBadge: "Event ended" }, events: EVENTS_LIST });
+    const upcoming = await getEvents(new NextRequest("http://localhost/api/events"));
+    expect(await upcoming.json()).toMatchObject({ events: [] });
+    const email = vi.spyOn(defaultDispatcher, "sendEmail");
+    const whatsApp = vi.spyOn(defaultDispatcher, "sendWhatsApp");
+    for (const action of ["register_team", "remind"]) {
+      const response = await postEvents(new NextRequest("http://localhost/api/events", {
+        method: "POST", body: JSON.stringify({ action, eventId: EVENTS_LIST[0]!.id }),
+      }));
+      expect(response.status).toBe(409);
+    }
+    expect(email).not.toHaveBeenCalled();
+    expect(whatsApp).not.toHaveBeenCalled();
   });
 });
 

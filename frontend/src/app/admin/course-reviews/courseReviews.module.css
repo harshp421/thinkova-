@@ -43,6 +43,8 @@ main.page { gap: 20px; min-width: 0; }
 .search, .select { display: flex; align-items: center; gap: 9px; min-height: 40px; border: 1px solid var(--line); }
 .search { flex: 1; min-width: 0; padding-inline: 14px; border-radius: 12px; color: var(--muted); }
 .search input { width: 100%; min-width: 0; height: 38px; color: var(--ink); }
+.page .search input:focus-visible { outline: none; }
+.search:has(input:focus-visible) { outline: 2px solid #667085; outline-offset: 2px; }
 .search input::placeholder { color: var(--muted); }
 .select { position: relative; border-radius: 999px; }
 .select select { height: 38px; max-width: 180px; min-width: 95px; -webkit-appearance: none !important; -moz-appearance: none !important; appearance: none !important; background: transparent !important; background-image: none !important; border-radius: inherit; padding: 0 32px 0 18px; font-weight: 550; }
@@ -54,17 +56,18 @@ main.page { gap: 20px; min-width: 0; }
 .tabs span { font-size: 12px; font-weight: 400; margin-left: 4px; color: var(--muted); }
 .tableWrap { overflow-x: auto; }
 .tableWrap table { border-collapse: collapse; width: 100%; text-align: left; }
-.tableWrap th, .tableWrap td { border-bottom: 1px solid var(--rule); padding: 12px 10px 12px 0; }
+.tableWrap th, .tableWrap td { border-bottom: 1px solid var(--rule); padding: 14px 12px; vertical-align: middle; }
 .tableWrap th { font-size: 11px; text-transform: uppercase; font-weight: 620; color: var(--muted); }
+.tableWrap tr > :first-child { padding-left: 0; }
 .tableWrap tr > :last-child { text-align: right; padding-right: 0; white-space: nowrap; position: sticky; right: 0; background: var(--paper); }
 .tableWrap td a, .textButton, .requestLink { color: var(--action); font-weight: 600; text-underline-offset: 3px; white-space: nowrap; }
 .tableWrap td a, .requestLink { text-decoration: underline; }
 .tableWrap td strong { display: block; }
 .tableWrap td strong + small { margin-top: 2px; }
-.directory { min-width: 640px; table-layout: auto; }
+.directory { min-width: 850px; table-layout: fixed; }
 .directory th { border-top: 1px solid var(--rule); height: 58px; white-space: nowrap; }
-.directory td { height: 91px; overflow-wrap: break-word; }
-.directory th:nth-child(1) { width: 35%; }
+.directory td { height: 91px; overflow-wrap: anywhere; }
+.directory th:nth-child(1) { width: 29%; }
 .directory th:nth-child(2) { width: 11.5%; }
 .directory th:nth-child(3), .directory th:nth-child(5) { width: 9.5%; }
 .directory th:nth-child(4) { width: 12.5%; }
@@ -181,6 +184,9 @@ dialog.modal::backdrop { background: #090a0c87; }
 .modal textarea { min-height: 64px; }
 
 @media (max-width: 1180px) {
+  .directory { min-width: 640px; table-layout: auto; }
+  .directory td { overflow-wrap: break-word; }
+  .directory th:nth-child(1) { width: 35%; }
   .columns, .columns[data-step="play"] { grid-template-columns: minmax(245px,.6fr) minmax(0,1fr); }
   .levelButton { flex-wrap: wrap; }
   .levelButton strong { overflow-wrap: anywhere; }

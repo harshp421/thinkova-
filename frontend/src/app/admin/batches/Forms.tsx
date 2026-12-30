@@ -21,9 +21,10 @@ import { indiaDay } from "@shared/lib/admin-learners";
 
 type Result = { id: string; message: string; partial?: boolean };
 async function request<T>(query: string, signal?: AbortSignal, data?: object): Promise<T> {
+  const deadline = AbortSignal.timeout(15_000);
   const response = await fetch("/api/admin/batches" + query, {
     cache: "no-store",
-    signal,
+    signal: signal ? AbortSignal.any([signal, deadline]) : deadline,
     ...(data
       ? { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(data) }
       : {}),
@@ -409,7 +410,7 @@ export function Assignment({
               onChange={(e) => setSearch(e.target.value)}
             />
           </label>
-          <select aria-label="Grade" value={grade} onChange={(e) => setGrade(e.target.value)}>
+          <select className="dashboard-select" aria-label="Grade" value={grade} onChange={(e) => setGrade(e.target.value)}>
             <option value="">All grades</option>
             {b.grades.map((value) => (
               <option key={value} value={value}>
@@ -442,7 +443,7 @@ export function Assignment({
                   }
                 />
                 <Avatar name={row.name} />
-                <span>
+                <span className={css.learnerInfo}>
                   <b>{row.name}</b>
                   <small>
                     {row.id} · Grade {row.grade}

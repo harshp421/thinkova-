@@ -11,7 +11,6 @@ import {
   CalendarDays,
   CircleHelp,
   CirclePlay,
-  ClipboardList,
   House,
   Menu,
   MessageSquare,
@@ -85,7 +84,6 @@ const nav = [
   [MessageSquare, "Feedback", "/admin/feedback"],
   [Banknote, "Payments", "/admin/payments"],
   [Award, "Certification", "/admin/certification"],
-  [ClipboardList, "Portfolios", "/admin/portfolios"],
 ] as const;
 
 async function get(path: string, signal: AbortSignal) {
@@ -548,7 +546,12 @@ export function AdminDashboard({ learners = false, module, activePath }: { learn
               <h2>Live classes this week</h2>
               <Link href="/admin/calendar">View calendar →</Link>
             </header>
-            {!home.classes.length && <p>No upcoming classes in the next seven days.</p>}
+            {!home.classes.length && <div className={css.emptyCard}>
+              <CalendarDays size={22} aria-hidden="true" />
+              <strong>No live classes scheduled this week</strong>
+              <p>Open the calendar to schedule a class or see later dates.</p>
+              <Link href="/admin/calendar?view=host">Schedule a class →</Link>
+            </div>}
             {home.classes.map((c) => {
               const today = time(c.startsAt, { dateStyle: "short" }) === time(now, { dateStyle: "short" });
               return (
@@ -591,9 +594,14 @@ export function AdminDashboard({ learners = false, module, activePath }: { learn
           <section className={css.alerts}>
             <header>
               <h2>Alerts</h2>
-              <button onClick={() => expand(!all)}>{all ? "Summary" : "View all →"}</button>
+              {!!alerts.length && <button onClick={() => expand(!all)}>{all ? "Summary" : "View all →"}</button>}
             </header>
-            {!alerts.length && <p>No dashboard alerts to show.</p>}
+            {!alerts.length && <div className={css.emptyCard}>
+              <CircleHelp size={22} aria-hidden="true" />
+              <strong>No alerts to review</strong>
+              <p>Items that need attention appear here based on your notification preferences.</p>
+              <Link href="/admin/settings?view=notifications">Notification preferences →</Link>
+            </div>}
             {alerts.map((a) => (
               <article key={a.label}>
                 <i>{a.icon}</i>

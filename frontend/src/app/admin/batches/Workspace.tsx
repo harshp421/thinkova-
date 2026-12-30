@@ -86,6 +86,7 @@ function BatchList({ data }: { data: Directory }) {
     [tab, setTab] = useState("All"),
     [page, setPage] = useState(0);
   const items = data.batches;
+  const unlinkedActive = items.filter((batch) => active(batch) && !batch.courseId).length;
   const matches = items.filter(
     (b) =>
       [b.code, b.course, b.tutor].some((value) =>
@@ -128,6 +129,9 @@ function BatchList({ data }: { data: Directory }) {
           </div>
         ))}
       </div>
+      {unlinkedActive > 0 && (
+        <p role="status">{unlinkedActive} active {unlinkedActive === 1 ? "batch needs" : "batches need"} a course assignment. These batches and their seats are included in the totals above.</p>
+      )}
       <section className={s.card}>
         <div className={s.tools}>
           <label>

@@ -6,6 +6,7 @@ import { writeWorkflow } from "../database/admin-dashboard";
 import type { VideoUploadEntity } from "../database/types";
 import { generateBlobSas, getAzureVideoProperties } from "../lib/video-storage";
 import { azureRecordingUrl, recordingUuid, requireAzureVideoStorage, videoUploadUrl } from "../lib/video-uploads";
+import { invalidatePlaybackCache } from "../lib/playback-cache";
 import { trackBlob } from "./adaptive";
 import { publications } from "./library";
 import { recordingDriver, stagingPath } from "./review";
@@ -54,6 +55,7 @@ export async function deleteRecording(id: string, url: string, actor: string) {
       { session, arrayFilters: [{ "entry.videoUrl": videoUploadUrl(id) }] });
     await writeWorkflow(db, { id: randomUUID(), action: "RECORDING_DELETE_REQUESTED", actorUserId: actor, targetId: id, occurredAt: now }, { session });
   }));
+  await invalidatePlaybackCache(id);
   return finishRecordingDeletion(id);
 }
 
@@ -106,6 +108,7 @@ export async function finishRecordingDeletion(id: string) {
       await writeWorkflow(db, { id: randomUUID(), action: "RECORDING_DELETED", actorUserId: upload.deletion!.requestedBy,
         targetId: id, occurredAt: new Date() }, { session });
     }));
+    await invalidatePlaybackCache(id);
     return { id, status: "DELETED" };
   } catch {
     await rows.updateOne({ id, status: "DELETING", "deletion.token": token }, {

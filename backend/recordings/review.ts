@@ -9,8 +9,9 @@ import { pipeline } from "node:stream/promises";
 import { dbRouter } from "../database/client";
 import type { MongoDatabaseDriver } from "../database/drivers/mongo-driver";
 import type { CourseVideoEntity, VideoUploadEntity } from "../database/types";
-import { getAzureVideoProperties, getLocalVideoDir } from "../lib/video-storage";
+import { getAzureVideoProperties } from "../lib/video-storage";
 import { azureRecordingUrl, requireAzureVideoStorage, videoUploadUrl } from "../lib/video-uploads";
+import { invalidatePlaybackCache } from "../lib/playback-cache";
 import { limitedBody } from "./store-video";
 import { smallerMp4 } from "./compress";
 import { probeRecording } from "./probe";
@@ -19,16 +20,13 @@ import { publications } from "./library";
 import { writeWorkflow } from "../database/admin-dashboard";
 import { DashboardError } from "../admin/access";
 import { recordingChecklist, type RecordingReview } from "@shared/lib/recording-review";
+import { stagingPath } from "./staging-volume";
+export { stagingPath } from "./staging-volume";
 
 export function recordingDriver() {
   const db = dbRouter.getDriverForDomain("schools");
   if (db.dialect !== "mongodb" || !("withDatabase" in db)) throw new Error("Recording upload requires MongoDB.");
   return db as MongoDatabaseDriver;
-}
-
-export function stagingPath(id: string) {
-  if (!/^[a-f0-9-]{36}$/.test(id)) throw new Error("Invalid recording ID.");
-  return path.join(process.env.VIDEO_REVIEW_DIR || path.join(getLocalVideoDir(), "..", "review"), id);
 }
 
 async function stageRecording(upload: VideoUploadEntity, body: ReadableStream<Uint8Array>, signal: AbortSignal) {
@@ -206,6 +204,7 @@ async function finalizeRecording(upload: VideoUploadEntity, token?: string, revi
       ...(metadata ? { metadata } : {}), publishedAt: now,
     } }, { upsert: true, session });
   }));
+  await invalidatePlaybackCache(id);
 }
 
 export async function decideRecording(id: string, actor: string, action: "approve" | "changes", checks: RecordingReview["checks"], note: string) {
@@ -234,6 +233,7 @@ export async function decideRecording(id: string, actor: string, action: "approv
     await writeWorkflow(db, { id: randomUUID(), action: "RECORDING_CHANGES_REQUESTED", targetId: id,
       actorUserId: actor, occurredAt: now }, { session });
   }));
+  await invalidatePlaybackCache(id);
   return { success: true, status: "REJECTED" };
 }
 

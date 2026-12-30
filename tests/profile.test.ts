@@ -1,10 +1,11 @@
-import { describe, it, expect, beforeEach } from "vitest";
+import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
+import { dbManager } from "../backend/database/client";
 import { GET as getDeviceSpecimen, POST as postDeviceSpecimen } from "../backend/app/api/profile/device-specimen/route";
 import { NextRequest } from "next/server";
 import { createTestSession } from "./fixtures";
 import { SESSION_COOKIE_NAME } from "../backend/lib/auth-session";
 
-describe("Profile and Device Specimen Handshake API", () => {
+describe("Profile and device status API", () => {
   let sessionCookie = "";
 
   beforeEach(async () => {
@@ -16,7 +17,12 @@ describe("Profile and Device Specimen Handshake API", () => {
       role: "PARENT",
     });
     sessionCookie = `${SESSION_COOKIE_NAME}=${token}`;
+    vi.spyOn(dbManager.commerce, "getStudentById").mockImplementation(async (id) => ({
+      id, parentUserId: id === "aarav" ? "usr_parent_profile_1" : "other-parent",
+      fullName: "Fixture Learner", currentGrade: 6, schoolUid: "QA-01", schoolName: "Little Angel School", createdAt: new Date(),
+    }));
   });
+  afterEach(() => vi.restoreAllMocks());
 
   it("0. Rejects unauthenticated GET and POST requests to /api/profile/device-specimen with 401", async () => {
     const unauthGet = await getDeviceSpecimen(
@@ -34,7 +40,7 @@ describe("Profile and Device Specimen Handshake API", () => {
     expect(unauthPost.status).toBe(401);
   });
 
-  it("1. GET /api/profile/device-specimen returns hardware specimen telemetry", async () => {
+  it("returns the learner's school without fabricating device or station telemetry", async () => {
     const req = new NextRequest("http://localhost:3000/api/profile/device-specimen?studentId=aarav", {
       headers: { Cookie: sessionCookie },
     });
@@ -42,26 +48,14 @@ describe("Profile and Device Specimen Handshake API", () => {
     const data = await res.json();
 
     expect(res.status).toBe(200);
-    expect(data.success).toBe(true);
-    expect(data.specimen).toBeDefined();
-
-    // Hardware kit validation
-    expect(data.specimen.hardwareKit.model).toContain("ThinkOva Alpha Kit v2.1");
-    expect(data.specimen.hardwareKit.serialNumber).toBe("SPEC-TK-9021-PUN");
-    expect(data.specimen.hardwareKit.connectionStatus).toBe("ONLINE_PAIRED");
-    expect(data.specimen.hardwareKit.batteryLevelPercentage).toBe(94);
-
-    // Client specimen diagnostics
-    expect(data.specimen.clientSpecimen.webSerialSupported).toBe(true);
-    expect(data.specimen.clientSpecimen.webUsbSupported).toBe(true);
-    expect(data.specimen.clientSpecimen.diagnosticsPassed).toBe(true);
-
-    // Provisioned persona
-    expect(data.specimen.learningPersona.current).toBe("LOGICIAN");
-    expect(data.specimen.learningPersona.traits).toContain("Algorithmic reasoning & multi-step chaining");
+    expect(data).toMatchObject({ success: true, specimen: null, schoolName: "Little Angel School" });
+    const unrelated = await getDeviceSpecimen(new NextRequest("http://localhost/api/profile/device-specimen?studentId=another-learner", {
+      headers: { Cookie: sessionCookie },
+    }));
+    expect(unrelated.status).toBe(404);
   });
 
-  it("2. POST /api/profile/device-specimen runs diagnostics handshake", async () => {
+  it("reports that device diagnostics could not be verified", async () => {
     const req = new NextRequest("http://localhost:3000/api/profile/device-specimen", {
       method: "POST",
       headers: { "Content-Type": "application/json", Cookie: sessionCookie },
@@ -75,11 +69,11 @@ describe("Profile and Device Specimen Handshake API", () => {
 
     expect(res.status).toBe(200);
     expect(data.success).toBe(true);
-    expect(data.status).toBe("ONLINE_PAIRED");
-    expect(data.message).toContain("diagnostics completed");
+    expect(data.specimen).toBeNull();
+    expect(data.message).toContain("No verified kit or lab station telemetry");
   });
 
-  it("3. POST /api/profile/device-specimen tunes learner persona", async () => {
+  it("rejects persona writes through the device status endpoint", async () => {
     const req = new NextRequest("http://localhost:3000/api/profile/device-specimen", {
       method: "POST",
       headers: { "Content-Type": "application/json", Cookie: sessionCookie },
@@ -91,11 +85,7 @@ describe("Profile and Device Specimen Handshake API", () => {
       }),
     });
     const res = await postDeviceSpecimen(req);
-    const data = await res.json();
-
-    expect(res.status).toBe(200);
-    expect(data.success).toBe(true);
-    expect(data.message).toContain("Persona updated to BUILDER");
+    expect(res.status).toBe(400);
   });
 
   it("4. AppSidebar routes profile navigation directly to /profile instead of /who-is-learning", async () => {

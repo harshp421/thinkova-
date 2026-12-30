@@ -172,6 +172,14 @@ describe.skipIf(!disposableUri)("Tutor scheduling with a MongoDB replica set", (
     expect(learner.classes.map((row: { id: string }) => row.id)).toEqual([ids.live]);
     expect(learner.completedClasses).toEqual([expect.objectContaining({ id: ids.ended, status: "COMPLETED" })]);
     expect(learner.completedClasses[0]).not.toHaveProperty("meetingUrl");
+    const month = new Date(+startsAt + 19_800_000).toISOString().slice(0, 7);
+    const calendarPath = parentUrl + "&month=" + month;
+    const calendar = await (await studentClasses(authReq(calendarPath, parent))).json();
+    expect(calendar.classes).toEqual(expect.arrayContaining([expect.objectContaining({ id: ids.ended, status: "COMPLETED" })]));
+    expect(calendar.classes.every((row: { startsAt: string }) => new Date(+new Date(row.startsAt) + 19_800_000).toISOString().startsWith(month))).toBe(true);
+    expect(calendar.classes[0]).not.toHaveProperty("meetingUrl");
+    expect((await studentClasses(authReq(calendarPath, other))).status).toBe(404);
+    expect((await studentClasses(authReq(parentUrl + "&month=2026-13", parent))).status).toBe(400);
     const quickRefresh = await studentClasses(authReq(parentUrl + "&activeOnly=1", parent));
     expect(await quickRefresh.json()).toEqual({ success: true, classes: learner.classes });
     expect((await studentClasses(authReq(parentUrl + "&activeOnly=1", other))).status).toBe(404);

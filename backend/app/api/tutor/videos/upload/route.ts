@@ -4,6 +4,7 @@ import { getSessionFromRequest } from "@backend/lib/auth-session";
 import { verifyTutorVideoAccess } from "@backend/lib/tutor-access";
 import { createVideoUpload, videoUploadUrl } from "@backend/lib/video-uploads";
 import { publishRecording } from "@backend/recordings/review";
+import { checkSharedStagingVolume, usesSeparateRecordingWorker } from "@backend/recordings/staging-volume";
 import {database} from "@backend/admin/access";
 import {tutorDashboardDb} from "@backend/database/tutor-dashboard";
 import { z } from "zod";
@@ -83,10 +84,6 @@ export async function POST(req: NextRequest) {
     }
     const { courseId, weekNumber, batchId, fileName, contentType, sizeBytes } = parsed.data;
     const chunked = parsed.data.transfer === "chunks";
-    if (process.env.THINKOVA_MULTI_REPLICA === "true" && !process.env.VIDEO_REVIEW_DIR?.trim() &&
-      (chunked || session.role === "TUTOR")) {
-      return NextResponse.json({ error: "Recording staging is unavailable." }, { status: 503 });
-    }
     if (chunked && !parsed.data.sourceIdentity) {
       return NextResponse.json({ error: "Source identity is required for resumable uploads." }, { status: 400 });
     }
@@ -121,6 +118,14 @@ export async function POST(req: NextRequest) {
     });
     if (!validation.ok) {
       return NextResponse.json({ error: validation.error }, { status: 400 });
+    }
+
+    if ((chunked || session.role === "TUTOR") && usesSeparateRecordingWorker()) {
+      try {
+        await checkSharedStagingVolume();
+      } catch (error) {
+        return NextResponse.json({ error: (error as Error).message }, { status: 503 });
+      }
     }
 
     if (!getAzureBlobConfig() || getAzureBlobConfig()?.isPublicContainer) {

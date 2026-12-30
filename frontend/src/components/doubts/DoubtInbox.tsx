@@ -217,6 +217,7 @@ export function DoubtInbox({ store }: { store: Doubts }) {
                 }}
               />
               <select
+                className="dashboard-select"
                 aria-label="Batch"
                 value={batch}
                 onChange={(e) => {
@@ -232,6 +233,7 @@ export function DoubtInbox({ store }: { store: Doubts }) {
                 ))}
               </select>
               <select
+                className="dashboard-select"
                 aria-label="Date range"
                 value={days}
                 onChange={(e) => {

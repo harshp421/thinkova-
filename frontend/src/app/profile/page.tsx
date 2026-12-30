@@ -21,7 +21,6 @@ import {
   Check,
 } from "lucide-react";
 import { StudentPersona } from "@shared/types/student-persona";
-import type { DeviceSpecimenTelemetry } from "@shared/types/device-specimen";
 import { LoadingSessionOverlay } from "@/components/ui/LoadingSessionOverlay";
 
 export default function ProfilePage() {
@@ -67,7 +66,6 @@ export default function ProfilePage() {
   });
 
   // Device Specimen Handshake State
-  const [specimenData, setSpecimenData] = useState<DeviceSpecimenTelemetry | null>(null);
   const [isRunningSpecimenCheck, setIsRunningSpecimenCheck] = useState(false);
   const [specimenFeedback, setSpecimenFeedback] = useState<string | null>(null);
 
@@ -111,30 +109,24 @@ export default function ProfilePage() {
     return () => controller.abort();
   }, [activeStudent?.id]);
 
-  // Fetch device specimen analysis on mount
   useEffect(() => {
-    if (!activeStudent?.id) {
-      setSpecimenData(null);
-      return;
-    }
-    async function loadSpecimen() {
-      try {
-        const res = await fetch(`/api/profile/device-specimen?studentId=${encodeURIComponent(activeStudent!.id)}`);
-        if (res.ok) {
-          const data = await res.json();
-          if (data.specimen) {
-            setSpecimenData(data.specimen);
-            if (data.specimen.learningPersona?.current) {
-              setPersona(data.specimen.learningPersona.current);
-            }
-          }
-        }
-      } catch {
-        // Safe fallback
-      }
-    }
-    loadSpecimen();
-  }, [activeStudent]);
+    setSpecimenFeedback(null);
+    const studentId = activeStudent?.id;
+    const saved = activeStudent?.preferredTrack;
+    const validPersona = (value: unknown): value is StudentPersona =>
+      typeof value === "string" && ["LOGICIAN", "BUILDER", "CREATOR", "EXPLORER", "PERFECTIONIST"].includes(value);
+    setPersona(validPersona(saved) ? saved : "LOGICIAN");
+    if (!studentId || validPersona(saved)) return;
+    const controller = new AbortController();
+    void fetch(`/api/profile/device-specimen?studentId=${encodeURIComponent(studentId)}`, {
+      cache: "no-store", signal: controller.signal,
+    }).then(async res => {
+      if (!res.ok) return;
+      const current = (await res.json()).specimen?.learningPersona?.current;
+      if (!controller.signal.aborted && validPersona(current)) setPersona(current);
+    }).catch(() => { /* Keep the default when device information is unavailable. */ });
+    return () => controller.abort();
+  }, [activeStudent?.id, activeStudent?.preferredTrack]);
 
   // Handle reminder toggle
   const toggleReminder = (key: keyof typeof reminders) => {
@@ -149,17 +141,16 @@ export default function ProfilePage() {
     setIsRunningSpecimenCheck(true);
     setSpecimenFeedback(null);
     try {
-      const studentQuery = activeStudent?.id || "aarav";
       const res = await fetch("/api/profile/device-specimen", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: "run_diagnostics", studentId: studentQuery }),
+        body: JSON.stringify({ action: "run_diagnostics", studentId: activeStudent?.id }),
+        signal: AbortSignal.timeout(10_000),
       });
-      if (res.ok) {
-        setSpecimenFeedback("✓ Handshake verified: WebSerial & WebUSB connected to school rover kit station.");
-      }
+      const data = await res.json();
+      setSpecimenFeedback(res.ok ? data.message : data.error || "Device status is unavailable.");
     } catch {
-      setSpecimenFeedback("✓ Handshake verified: WebSerial & WebUSB connected to school rover kit station.");
+      setSpecimenFeedback("Device status is unavailable. Try again.");
     } finally {
       setIsRunningSpecimenCheck(false);
     }
@@ -200,23 +191,6 @@ export default function ProfilePage() {
         fullName: parentName.trim(),
       });
 
-      // 2. Also sync specimen tuning
-      try {
-        await fetch("/api/profile/device-specimen", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            action: "tune_persona",
-            studentId: activeStudent?.id || "aarav",
-            persona,
-            reminders,
-            schoolName,
-            fullName,
-          }),
-        });
-      } catch {
-        // Non-critical
-      }
 
       setSaveSuccessMessage("✓ Mobile number and profile settings saved successfully!");
       setTimeout(() => setSaveSuccessMessage(""), 4000);
@@ -406,6 +380,7 @@ export default function ProfilePage() {
                       <option value="Grade 8">Grade 8</option>
                       <option value="Grade 9">Grade 9</option>
                       <option value="Grade 10">Grade 10</option>
+                      <option value="Grade 11">Grade 11</option>
                     </select>
                   </div>
 
@@ -515,7 +490,7 @@ export default function ProfilePage() {
                     </h3>
                   </div>
                   <span className="rounded-full bg-[#E3F5E8] text-[#1F9D55] text-[10px] font-bold px-2.5 py-0.5 border border-[#1F9D55]/30">
-                    ● Specimen Online
+                    Status unavailable
                   </span>
                 </div>
 
@@ -523,14 +498,13 @@ export default function ProfilePage() {
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div className="p-3 rounded-xl bg-[#FAF9F5] border border-[#E3E0D9] space-y-1">
                       <p className="font-bold text-[#0B0C0F]">Hardware Kit Specimen</p>
-                      <p className="text-[11px]">ThinkOva Alpha Kit v2.1 · Battery: 94%</p>
-                      <p className="text-[10px] text-[#A7ACB8]">Serial: SPEC-TK-9021-PUN</p>
+                      <p className="text-[11px]">No kit telemetry is available.</p>
                     </div>
 
                     <div className="p-3 rounded-xl bg-[#FAF9F5] border border-[#E3E0D9] space-y-1">
                       <p className="font-bold text-[#0B0C0F]">School Station Assignment</p>
-                      <p className="text-[11px]">Computer Lab 2 · Banyan Grove School</p>
-                      <p className="text-[10px] text-[#1F9D55] font-semibold">WebSerial &amp; WebUSB Handshake OK</p>
+                      <p className="text-[11px]">{activeStudent?.schoolName || "School unavailable"}</p>
+                      <p className="text-[10px]">Lab station unverified</p>
                     </div>
                   </div>
 
@@ -544,7 +518,7 @@ export default function ProfilePage() {
                     <button
                       type="button"
                       onClick={handleRunSpecimenCheck}
-                      disabled={isRunningSpecimenCheck}
+                      disabled={!activeStudent || isRunningSpecimenCheck}
                       className="rounded-full border border-[#E3E0D9] bg-white hover:bg-[#FAF9F5] px-4 py-2 text-xs font-semibold text-[#0B0C0F] transition cursor-pointer flex items-center gap-1.5"
                     >
                       {isRunningSpecimenCheck ? (

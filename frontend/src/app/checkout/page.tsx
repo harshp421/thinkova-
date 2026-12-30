@@ -436,7 +436,7 @@ export default function CheckoutPage() {
                     {course.title}
                   </h3>
                   <p className="mt-1.5 text-xs text-[#5A5F6B] leading-relaxed">
-                    {course.parts !== undefined ? course.duration : "6 weekly live classes, 90 min each · Saturdays 10:00 AM · starts 6 Dec"}
+                    {[course.duration, course.classSchedule].filter(Boolean).join(" · ")}
                   </p>
                 </div>
 

@@ -1,14 +1,14 @@
 import { adaptiveDurationLimit, encodeTracks, type Track } from "./adaptive";
 import { spawn } from "node:child_process";
 import { createReadStream, createWriteStream } from "node:fs";
-import { link, readFile, readdir, rmdir, stat, unlink, writeFile } from "node:fs/promises";
+import { chmod, link, readdir, rmdir, stat, unlink, writeFile } from "node:fs/promises";
 import { createHash, randomUUID } from "node:crypto";
 import path from "node:path";
 import { pipeline } from "node:stream/promises";
 import type { VideoUploadEntity } from "../database/types";
 import { ensureFastStartMp4 } from "./compress";
 import { inspectPlaybackFormat, probeRecording } from "./probe";
-import { chunkCount, sourceDigest, sourceDirectory } from "./source-chunks";
+import { chunkCount, readVerifiedSourceChunk, sourceDirectory } from "./source-chunks";
 import { publishRecording, recordingDriver, stagingPath } from "./review";
 import { recordingFailure } from "./job-failure";
 import { cleanExpiredRecordingStaging } from "./staging-cleanup";
@@ -97,12 +97,7 @@ async function assembleSource(upload: VideoUploadEntity, directory: string, toke
   async function* verifiedChunks() {
     for (let index = 0; index < chunkCount(upload); index++) {
       signal.throwIfAborted();
-      const chunk = await readFile(path.join(directory, String(index)));
-      const expected = upload.chunks?.[index];
-      if (!expected || chunk.length !== expected.bytes || sourceDigest(chunk) !== expected.sha256) {
-        throw new Error("Saved source chunk failed verification.");
-      }
-      yield chunk;
+      yield await readVerifiedSourceChunk(upload, directory, index);
     }
   }
   try {
@@ -114,6 +109,11 @@ async function assembleSource(upload: VideoUploadEntity, directory: string, toke
 }
 
 async function createOnce(source: string, target: string) {
+  // Preserve group access when the encoder and publisher run as separate accounts.
+  if (process.platform !== "win32" && ((await stat(path.dirname(target))).mode & 0o2000) !== 0 &&
+    ((await stat(source)).mode & 0o777) !== 0o660) {
+    await chmod(source, 0o660);
+  }
   try { await link(source, target); }
   catch (error) { if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error; }
 }
