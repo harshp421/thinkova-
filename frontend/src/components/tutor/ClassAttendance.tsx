@@ -18,11 +18,13 @@ export function ClassAttendance({ session }: { session: TutorClassSession }) {
 
   useEffect(() => {
     const controller = new AbortController();
-    fetch(endpoint, { signal: controller.signal }).then(async res => {
+    setReport(undefined);
+    setError("");
+    fetch(endpoint, { cache: "no-store", signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)]) }).then(async res => {
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error);
-      setReport(data);
-    }).catch(err => { if (!controller.signal.aborted) setError(err.message); });
+      if (!res.ok) throw new Error(data.error || "Could not load attendance.");
+      if (!controller.signal.aborted) setReport(data);
+    }).catch(err => { if (!controller.signal.aborted) setError(err.name === "TimeoutError" ? "Attendance took too long to load." : err.message); });
     return () => controller.abort();
   }, [endpoint, revision]);
 
@@ -32,6 +34,7 @@ export function ClassAttendance({ session }: { session: TutorClassSession }) {
     try {
       const res = await fetch(endpoint, {
         method: "PATCH", headers: { "Content-Type": "application/json" },
+        signal: AbortSignal.timeout(15_000),
         body: JSON.stringify({ studentId, status }),
       });
       if (!res.ok) throw new Error((await res.json()).error);

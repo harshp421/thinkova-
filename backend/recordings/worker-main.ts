@@ -1,13 +1,10 @@
 import { loadEnvConfig } from "@next/env";
 import path from "node:path";
-import { stat } from "node:fs/promises";
+import { checkSharedStagingVolume } from "./staging-volume";
 
 async function main() {
   loadEnvConfig(path.resolve("backend"));
-  const staging = process.env.VIDEO_REVIEW_DIR?.trim();
-  if (!staging || !path.isAbsolute(staging) || !(await stat(staging)).isDirectory()) {
-    throw Error("VIDEO_REVIEW_DIR must be an existing absolute path on the private shared volume.");
-  }
+  await checkSharedStagingVolume();
   if (!["all", "encode", "publish"].includes(process.env.RECORDING_WORKER_STAGE ?? "all")) {
     throw Error("RECORDING_WORKER_STAGE must be all, encode, or publish.");
   }

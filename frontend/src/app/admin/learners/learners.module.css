@@ -19,14 +19,14 @@
 .page .identity,
 .tabs button,
 .page td:nth-child(4),
-.scroll + .row {
+.directoryFooter {
   color: var(--muted);
 }
 .crumb,
 .page small,
 .stats,
 .metrics,
-.scroll + .row {
+.directoryFooter {
   font-size: 12px;
 }
 .crumb strong,
@@ -168,8 +168,9 @@
 .tools input::placeholder {
   color: var(--muted);
 }
-.tools label:focus-within {
-  outline: 2px solid var(--accent);
+.tools label:has(input:focus-visible) {
+  outline: 2px solid #667085;
+  outline-offset: 2px;
 }
 .tools select {
   field-sizing: content;
@@ -202,7 +203,7 @@
 .scroll {
   overflow: auto;
 }
-.scroll + .row {
+.directoryFooter {
   margin-top: 14px;
 }
 .page table {
@@ -371,6 +372,17 @@
   margin: 14px 0;
   gap: 12px;
 }
+.directoryNote {
+  margin-top: 12px;
+  padding: 10px 12px;
+  background: #f3f1ec;
+  border-radius: 10px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.directoryFooter > .flex:last-child { margin-left: auto; }
+.directoryFooter :disabled { opacity: 1; background: #f3f1ec; color: #595f6f; border-color: #e5ded3; }
+
 .totals div,
 .note {
   padding: 12px 16px;

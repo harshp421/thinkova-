@@ -416,6 +416,7 @@ export function Tests({ revising, data: d, index, pick, update, save }: Props & 
         <label>
           Level
           <select
+            className="dashboard-select"
             value={index}
             onChange={(e) => {
               pick(+e.target.value);
@@ -434,7 +435,7 @@ export function Tests({ revising, data: d, index, pick, update, save }: Props & 
           const task = (p: Partial<typeof t>) =>
             patch({ tasks: l.tasks.map((v, n) => (n === i ? { ...v, ...p } : v)) });
           return (
-            <div key={i}>
+            <div key={i} className={s.taskFields}>
               <label>
                 Build task title
                 <input value={t.title} onChange={(e) => task({ title: e.target.value })} />
@@ -442,6 +443,7 @@ export function Tests({ revising, data: d, index, pick, update, save }: Props & 
               <label>
                 Submission format
                 <select
+                  className="dashboard-select"
                   value={t.format}
                   onChange={(e) => task({ format: e.target.value as typeof t.format })}
                 >
@@ -485,7 +487,7 @@ export function Tests({ revising, data: d, index, pick, update, save }: Props & 
         <div className={s.pair}>
           <label>
             Retries
-            <select value={l.retries} onChange={(e) => patch({ retries: +e.target.value })}>
+            <select className="dashboard-select" value={l.retries} onChange={(e) => patch({ retries: +e.target.value })}>
               {[0, 1, 2, 3, 4, 5, 10].map((n) => (
                 <option key={n} value={n}>
                   {n || "Unlimited"}
@@ -495,7 +497,7 @@ export function Tests({ revising, data: d, index, pick, update, save }: Props & 
           </label>
           <label>
             Opens
-            <select value={l.opens} onChange={(e) => patch({ opens: +e.target.value })}>
+            <select className="dashboard-select" value={l.opens} onChange={(e) => patch({ opens: +e.target.value })}>
               <option value={0}>Immediately</option>
               {l.lessons.map((_, i) => (
                 <option key={i} value={i + 1}>

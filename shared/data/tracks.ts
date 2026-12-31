@@ -22,6 +22,7 @@ export interface Course {
   firstPartFormatted: string;
   secondPartFormatted: string;
   nextBatch: string;
+  nextBatchStartsAt?: string;
   summary: string;
   whatTheyBuild: string;
   image: string;
@@ -71,27 +72,26 @@ export const tracksData: Track[] = [
     courses: [
       {
         id: "robotics-starter",
-        title: "Robotics Starter: Build a Rover",
+        title: "Autonomous Obstacle-Navigating Rover",
         trackId: "robotics",
         trackName: "Robotics",
-        grades: "Grades 5–7",
+        grades: "Grades 5–6",
         minGrade: 5,
-        maxGrade: 7,
-        duration: "6 weeks",
+        maxGrade: 6,
+        duration: "8 weeks",
         price: 4999,
         priceFormatted: "₹5,499",
         twoPartsPriceFormatted: "₹5,999",
         firstPartFormatted: "₹3,000",
         secondPartFormatted: "₹2,999",
-        nextBatch: "Starts 6 Dec",
+        nextBatch: "Schedule to be announced",
         summary: "A rover that drives on its own, sees a wall 20 cm away and steers around it.",
         whatTheyBuild: "A rover that sees a wall and steers around it",
         image: "/images/rover-color.png",
         heroImage: "/images/course-rover-girl.jpg",
         popularTag: "Popular in Grade 6",
         kitIncluded: true,
-        classSchedule: "90-min class, Saturdays",
-        location: "Banyan Grove School lab",
+        location: "School lab",
         seatsLeft: 7,
         demoDayPromise: "A rover that drives on its own, sees a wall 20 cm away and steers around it.",
         demoDayTests: [
@@ -143,10 +143,11 @@ export const tracksData: Track[] = [
           },
           {
             week: 6,
-            title: "Rover challenge for parents",
-            subtitle: "You'll have: Demo day: two tests, live",
-            tags: ["Straight-line sprint", "20 cm wall emergency stop", "Parent live defense"],
+            title: "Maze solving and edge cases",
+            subtitle: "Test how the rover navigates a maze and handles dead ends.",
           },
+          { week: 7, title: "Chassis and demo rehearsal", subtitle: "Stress-test the sensor mounts and practise the presentation." },
+          { week: 8, title: "Parent demo day", subtitle: "Demonstrate the rover’s obstacle navigation." },
         ],
       },
       {
@@ -273,7 +274,7 @@ export const tracksData: Track[] = [
         twoPartsPriceFormatted: "₹4,999",
         firstPartFormatted: "₹2,500",
         secondPartFormatted: "₹2,499",
-        nextBatch: "Enrolled",
+        nextBatch: "Schedule to be announced",
         summary: "A study helper that quizzes you and explains mistakes.",
         whatTheyBuild: "A study helper that quizzes you",
         image: "/images/tracks-ai.png",
@@ -293,7 +294,9 @@ export const tracksData: Track[] = [
           { week: 3, title: "Interactive Quiz Branching", subtitle: "You'll have: Multi-option questions with real-time scoring", tags: ["Decision trees", "Score trackers", "Adaptive hints"] },
           { week: 4, title: "Connecting Notes & Syllabus Knowledge", subtitle: "You'll have: Custom chapter Q&A retrieval", tags: ["Syllabus indexing", "Factual grounding", "No hallucination checks"] },
           { week: 5, title: "Stress Testing & Safety Guardrails", subtitle: "You'll have: Robust error recovery when inputs fail", tags: ["Edge cases", "Input sanity filters", "Polite redirects"] },
-          { week: 6, title: "School Demo Day Showcase", subtitle: "You'll have: Live classmate study buddy trial", tags: ["Peer trial", "Parent review", "Graduation certificate"] },
+          { week: 6, title: "Chaining and testing two tasks", subtitle: "Connect the study buddy’s steps and test the full interaction." },
+          { week: 7, title: "Improve and polish", subtitle: "Review a peer’s build, fix bugs, and stress-test the guardrails." },
+          { week: 8, title: "Demo for parents", subtitle: "Rehearse the pitch and demonstrate the finished study buddy." },
         ],
       },
       {

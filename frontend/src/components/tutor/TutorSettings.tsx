@@ -7,7 +7,7 @@ const endpoint = "/api/tutor/settings";
 const days = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
 const focusChoices = ["AI & machine learning", "Robotics & electronics", "Game design", "Product design"];
 const preferences = [
-  ["portfolio", "Portfolio submissions", "New and resubmitted work"],
+  ["portfolio", "Project submissions", "New and resubmitted work"],
   ["doubts", "Doubt clarification", "Learner questions and replies"],
   ["classes", "Calendar changes", "Class reminders and schedule updates"],
 ] as const;
@@ -254,8 +254,8 @@ const faqs = [
     "Operations reviews recordings before publishing them. Check Class Recordings for published videos or contact operations for an update.",
   ],
   [
-    "How do I review a resubmitted portfolio?",
-    "Open Review Portfolio, select the submission and open Version history to see the latest work and previous feedback.",
+    "How do I review a resubmitted project?",
+    "Open Projects, select the submission and open Version history to see the latest work and previous feedback.",
   ],
   [
     "Can I change my teaching availability?",
@@ -486,7 +486,7 @@ export function TutorSettings({
       <div className={s.root}>
         <Heading
           title="Notifications"
-          detail="Important updates about your classes, learners and portfolio reviews."
+          detail="Important updates about your classes, learners and project reviews."
         />
         {messages}
         {(feedError || extraError) && <p role="status">Some activity sources are temporarily unavailable. <button onClick={() => {

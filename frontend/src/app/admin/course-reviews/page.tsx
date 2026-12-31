@@ -54,7 +54,8 @@ function CourseVideo({ src, name }: { src: string; name: string }) {
 }
 
 async function request<T>(url: string, signal?: AbortSignal, body?: object, method = "POST"): Promise<T> {
-  const response = await fetch(url, { signal, cache: "no-store", ...(body ? {
+  const deadline = AbortSignal.timeout(15_000);
+  const response = await fetch(url, { signal: signal ? AbortSignal.any([signal, deadline]) : deadline, cache: "no-store", ...(body ? {
     method, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
   } : {}) });
   if (response.status === 401) location.assign("/login-admin?redirect=" + encodeURIComponent(location.pathname + location.search));

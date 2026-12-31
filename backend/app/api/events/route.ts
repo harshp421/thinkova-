@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { FEATURED_HACKATHON, EVENTS_LIST, AVAILABLE_CLASSMATES } from "@shared/data/events-data";
+import { FEATURED_HACKATHON, EVENTS_LIST, AVAILABLE_CLASSMATES, eventsForCategory, eventHasEnded, hackathonRegistrationOpen } from "@shared/data/events-data";
 import { getSessionFromRequest } from "@backend/lib/auth-session";
 import { dbManager } from "@backend/database/client";
 import { defaultDispatcher } from "@backend/notifications/dispatcher";
@@ -8,14 +8,11 @@ export async function GET(req: NextRequest) {
   try {
     const category = req.nextUrl.searchParams.get("category") || "all";
 
-    let filteredEvents = EVENTS_LIST;
-    if (category !== "all") {
-      filteredEvents = EVENTS_LIST.filter((e) => e.categoryKey === category);
-    }
+    const filteredEvents = eventsForCategory(category);
 
     return NextResponse.json({
       success: true,
-      featured: FEATURED_HACKATHON,
+      featured: { ...FEATURED_HACKATHON, statusBadge: hackathonRegistrationOpen() ? "Registration open" : eventHasEnded(FEATURED_HACKATHON) ? "Event ended" : "Registration closed" },
       events: filteredEvents,
       classmates: AVAILABLE_CLASSMATES,
     });
@@ -29,6 +26,9 @@ export async function POST(req: NextRequest) {
   try {
     const body = await req.json();
     const action = String(body.action || "").trim();
+    if ((action === "register_team" || action === "invite_classmate") && !hackathonRegistrationOpen()) {
+      return NextResponse.json({ error: "Registration for this event is closed." }, { status: 409 });
+    }
 
     if (action === "register_team") {
       const teamName = String(body.teamName || "School Innovation Squad").trim();
@@ -51,6 +51,9 @@ export async function POST(req: NextRequest) {
 
     if (action === "calendar" || action === "remind" || action === "invite_family") {
       const eventId = String(body.eventId || "");
+      const event = EVENTS_LIST.find((item) => item.id === eventId) ?? (FEATURED_HACKATHON.id === eventId ? FEATURED_HACKATHON : undefined);
+      if (!event) return NextResponse.json({ error: "Event not found." }, { status: 404 });
+      if (eventHasEnded(event)) return NextResponse.json({ error: "This event has ended." }, { status: 409 });
       const session = await getSessionFromRequest(req);
 
       const user = session && await dbManager.commerce.getUserById(session.userId);
@@ -67,16 +70,8 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ error: "Add a contact method to your account." }, { status: 422 });
       }
 
-      const event =
-        EVENTS_LIST.find((e) => e.id === eventId) ||
-        (FEATURED_HACKATHON.id === eventId ? FEATURED_HACKATHON : null) || {
-          id: eventId,
-          title: "ThinkOva Live Learning Session",
-          date: "Upcoming session",
-        };
-
-      const eventTitle = "title" in event ? event.title : "ThinkOva Event";
-      const eventDate = "date" in event ? event.date : "the upcoming scheduled day";
+      const eventTitle = event.title;
+      const eventDate = "dayNumber" in event ? event.dayNumber + " " + event.month + " 2026" : "22–29 November 2026";
       const baseUrl = (process.env.NEXT_PUBLIC_SITE_URL || "https://www.thinkova.ai").replace(/\/$/, "");
 
       // 1. Dispatch Microsoft Email (Graph / SMTP)
@@ -123,7 +118,7 @@ export async function POST(req: NextRequest) {
 
       return NextResponse.json({
         success: true,
-        message: "Reminder set! Confirmation sent to your WhatsApp and Email.",
+        message: "Reminder request received. Check your contact channels for delivery.",
         eventId,
       });
     }

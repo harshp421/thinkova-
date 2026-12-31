@@ -10,12 +10,15 @@
 .stats,.columns,.fields{display:grid;gap:16px}
 .stats{grid-template-columns:repeat(3,minmax(0,1fr))}
 .stats strong{font-size:34px;line-height:1.2}
-.columns{grid-template-columns:minmax(0,1.8fr) minmax(0,1fr)}
+.columns{grid-template-columns:minmax(0,1.8fr) minmax(0,1fr);align-items:start}
+.columns>aside{min-width:0}
 .card{background:white;border-radius:22px;padding:24px;margin-bottom:16px;box-shadow:0 10px 30px rgb(42 34 22 / 5%)}
 .page button,.button,.primary,.page select{border:1px solid #dedbd1;border-radius:999px;padding:9px 15px;background:white;font:inherit;color:#101216;text-align:center;cursor:pointer;display:inline-flex;align-items:center;justify-content:center;gap:8px}
 .page .primary{color:white;background:#be4215;border-color:#be4215;font-weight:600}
 .page button:disabled{background:#eeece7;color:#595d68;border-color:#eeece7;cursor:default}
 .filters label{display:flex;align-items:center;flex:1;border:1px solid #dedbd1;border-radius:12px;padding:0 12px;gap:8px}
+.filters input:focus-visible{outline:none}
+.filters label:has(input:focus-visible){outline:2px solid #667085;outline-offset:2px}
 .filters input{padding:10px 0;width:100%;border:0;background:none;font:inherit}
 .tabs{display:flex;flex-wrap:wrap;gap:12px;margin-top:12px;border-bottom:1px solid #e9e6df}
 .tabs button{border:0;border-radius:0;padding:12px 2px;background:none}

@@ -293,6 +293,10 @@ export default function MyLearningPage() {
   const [courseSubTab, setCourseSubTab] = useState<CourseSubTab>(
     initialTabParam === "doubts" || initialTabParam === "live" || initialTabParam === "progress" ? initialTabParam : "courses"
   );
+  useEffect(() => {
+    setCourseSubTab(initialTabParam === "doubts" || initialTabParam === "live" || initialTabParam === "progress" ? initialTabParam : "courses");
+    if (!initialViewParam) setActiveView("course");
+  }, [initialTabParam, initialViewParam]);
   const [activeTaskId, setActiveTaskId] = useState<string>(initialTaskId);
   const [isLessonCompleted, setIsLessonCompleted] = useState(false);
 

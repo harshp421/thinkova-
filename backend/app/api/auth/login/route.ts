@@ -1,4 +1,5 @@
 import { authFailure } from "@backend/lib/auth-failure";
+import { parentLearnerRoster } from "@backend/lib/student-enrollment";
 import {
   isTestAdmin,
   testAdminEnabled,
@@ -197,7 +198,7 @@ export async function POST(req: NextRequest) {
     if (!["SUPER_ADMIN", "TUTOR", "PARENT"].includes(user.role)) {
       return NextResponse.json({ error: "No dashboard is assigned to this account." }, { status: 403 });
     }
-    const students = user.role === "PARENT" ? await dbManager.commerce.getStudentsByParentId(user.id) : [];
+    const students = user.role === "PARENT" ? await parentLearnerRoster(user.id) : [];
     const redirectTo = user.role !== "PARENT" ? "/tutor" : students.length ? "/who-is-learning" : "/tell-us-child";
 
     const token = await createSessionToken({

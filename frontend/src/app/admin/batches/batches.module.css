@@ -158,6 +158,13 @@
   border: 0;
   padding-left: 2px;
 }
+.fields .searchLine label input:focus-visible { outline: none; }
+.fields .searchLine label:has(input:focus-visible) {
+  outline: 2px solid #667085;
+  outline-offset: 2px;
+}
+.searchLine select { border-radius: 999px; }
+
 .people {
   max-height: 390px;
   overflow: auto;
@@ -177,8 +184,10 @@
 .fields label.person:last-child {
   border-bottom: 0;
 }
-.person span {
+.learnerInfo {
   flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
 }
 .person small {
   display: block;
@@ -487,6 +496,13 @@
   }
 }
 @media (max-width: 590px) {
+  .fields label.person {
+    flex-wrap: wrap;
+  }
+  .person > small {
+    flex-basis: 100%;
+    padding-inline-start: 71px;
+  }
   .two {
     grid-template-columns: minmax(0, 1fr);
   }

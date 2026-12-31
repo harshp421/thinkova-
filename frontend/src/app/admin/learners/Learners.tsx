@@ -73,7 +73,7 @@ export default function Learners() {
   const student = params.get("student") || "",
     tab = Object.hasOwn(descriptions, params.get("tab") || "") ? params.get("tab")! : "Profile";
   const [reviewing, setReviewing] = useState(false);
-  const [list, setList] = useState<Directory>(),
+  const [list, setList] = useState<{ key: string; data: Directory }>(),
     [person, setPerson] = useState<Profile>(),
     [error, fail] = useState(""),
     [version, refresh] = useState(0),
@@ -84,6 +84,7 @@ export default function Learners() {
     [batch, setBatch] = useState(""),
     [page, go] = useState(0);
   const query = "?" + new URLSearchParams({ q: q.trim(), status, course, batch, page: String(page) });
+  const listKey = query + ":" + version;
   useEffect(() => {
     const a = new AbortController();
     fail("");
@@ -91,13 +92,16 @@ export default function Learners() {
     const t = setTimeout(
       () => {
         (student
-          ? request<Profile>("?student=" + encodeURIComponent(student), a.signal).then(setPerson)
+          ? request<Profile>("?student=" + encodeURIComponent(student), a.signal).then((profile) => {
+              if (!a.signal.aborted) setPerson(profile);
+            })
           : request<Directory>(query, a.signal).then((d) => {
-              setList(d);
+              if (a.signal.aborted) return;
+              setList({ key: listKey, data: d });
               if (page && page * 8 >= d.total) go(0);
             })
         ).catch((e) => {
-          if (!a.signal.aborted) fail(e.message);
+          if (!a.signal.aborted) fail(e.name === "TimeoutError" ? "The learner request timed out. Try again." : e.message);
         });
       },
       student ? 0 : 180,
@@ -106,7 +110,7 @@ export default function Learners() {
       clearTimeout(t);
       a.abort();
     };
-  }, [student, query, page, version]);
+  }, [student, query, page, listKey]);
   function select(id = "", section = "Profile") {
     history.pushState(
       null,
@@ -119,7 +123,7 @@ export default function Learners() {
     filter(value);
     go(0);
   }
-  const d = list;
+  const d = list?.key === listKey ? list.data : undefined;
   return (
     <div id="main" role="main" className={s.page}>
       <div>
@@ -222,7 +226,7 @@ export default function Learners() {
                 }}
               >
                 <option value="">Course</option>
-                <Options items={d?.courses || []} />
+                <Options items={list?.data.courses || []} />
               </select>
               <select
                 aria-label="Batch"
@@ -233,7 +237,7 @@ export default function Learners() {
                 }}
               >
                 <option value="">Batch</option>
-                <Options items={d?.batches || []} />
+                <Options items={list?.data.batches || []} />
               </select>
               <select aria-label="Status" value={status} onChange={(e) => change(e.target.value)}>
                 <option value="All">Status</option>
@@ -249,7 +253,7 @@ export default function Learners() {
                 </button>
               ))}
             </div>
-            <div className={s.scroll}>
+            <div className={s.scroll} aria-busy={!d && !error}>
               <table>
                 <thead>
                   <tr>
@@ -300,16 +304,16 @@ export default function Learners() {
               </table>
             </div>
             {!error && !d?.rows.length && (
-              <div className={s.empty}>{d ? "No matching learners." : "Loading learners…"}</div>
+              <div className={s.empty} role="status">{d ? "No matching learners." : list ? "Updating learners…" : "Loading learners…"}</div>
             )}
             {!!d?.unlinked && (
-              <div className={s.note}>
+              <div className={s.directoryNote}>
                 Excluded from learner counts · {d.unlinked} enrolment{d.unlinked === 1 ? " has" : "s have"} no
                 matching student record.
               </div>
             )}
             {d && !error && (
-              <div className={s.row}>
+              <div className={`${s.row} ${s.directoryFooter}`}>
                 <div className={s.flex}>
                   Showing {d.total ? page * 8 + 1 : 0}–{page * 8 + d.rows.length} of {d.total} learners{" "}
                   <a
@@ -320,7 +324,7 @@ export default function Learners() {
                     <Download size={15} />
                   </a>
                 </div>
-                <div className={s.flex}>
+                {(d.total > 8 || page > 0) && <div className={s.flex}>
                   <button className={s.btn} disabled={!page} onClick={() => go(page - 1)}>
                     Previous
                   </button>
@@ -331,7 +335,7 @@ export default function Learners() {
                   >
                     Next
                   </button>
-                </div>
+                </div>}
               </div>
             )}
           </div>

@@ -1,7 +1,8 @@
 export interface EventItem {
   id: string;
   category: string;
-  categoryKey: "hackathons" | "demo-days" | "guest-sessions" | "past";
+  categoryKey: "hackathons" | "demo-days" | "guest-sessions";
+  endsAt: string;
   dayNumber: string;
   month: string;
   title: string;
@@ -15,6 +16,8 @@ export interface FeaturedHackathon {
   id: string;
   badgeCategory: string;
   statusBadge: string;
+  registrationClosesAt: string;
+  endsAt: string;
   title: string;
   meta: string;
   teamsCountText: string;
@@ -34,11 +37,13 @@ export interface TeamMember {
 export const FEATURED_HACKATHON: FeaturedHackathon = {
   id: "hackathon-build-for-school",
   badgeCategory: "HACKATHON",
-  statusBadge: "Registration open",
+  statusBadge: "Registration closed",
+  registrationClosesAt: "2026-11-21T00:00:00+05:30",
+  endsAt: "2026-11-30T00:00:00+05:30",
   title: "Build something for your school day",
-  meta: "22–29 Nov · online · teams of 2 to 4 · judged by tutors",
+  meta: "22–29 Nov 2026 · online · teams of 2 to 4 · judged by tutors",
   teamsCountText: "12 teams registered",
-  closesText: "closes Fri 20 Nov",
+  closesText: "Registration deadline 20 Nov 2026",
   image: "/images/events-hackathon-blueprint.jpg",
   href: "/events/hackathon",
 };
@@ -48,18 +53,20 @@ export const EVENTS_LIST: EventItem[] = [
     id: "event-farm-robots",
     category: "GUEST SESSION",
     categoryKey: "guest-sessions",
+    endsAt: "2026-11-13T00:00:00+05:30",
     dayNumber: "12",
     month: "NOV",
     title: "How robots help on Indian farms",
     meta: "Online · all levels · 45 min",
     actionLabel: "Add to calendar →",
     actionType: "calendar",
-    image: "/images/tracks-rover.png",
+    image: "/images/event-farm-robot.webp",
   },
   {
     id: "event-hackathon-results",
     category: "HACKATHON RESULTS",
     categoryKey: "hackathons",
+    endsAt: "2026-11-30T00:00:00+05:30",
     dayNumber: "29",
     month: "NOV",
     title: "Every team presents for 5 minutes",
@@ -72,6 +79,7 @@ export const EVENTS_LIST: EventItem[] = [
     id: "event-parent-demo-day",
     category: "DEMO DAY",
     categoryKey: "demo-days",
+    endsAt: "2026-12-06T00:00:00+05:30",
     dayNumber: "5",
     month: "DEC",
     title: "Parent demo day",
@@ -81,6 +89,15 @@ export const EVENTS_LIST: EventItem[] = [
     image: "/images/events-demo-day.jpg",
   },
 ];
+
+export const eventHasEnded = (event: { endsAt: string }, now = Date.now()) => now >= Date.parse(event.endsAt);
+export const hackathonRegistrationOpen = (now = Date.now()) => now < Date.parse(FEATURED_HACKATHON.registrationClosesAt);
+
+export function eventsForCategory(category: string, now = Date.now()) {
+  return EVENTS_LIST.filter((event) => category === "past"
+    ? eventHasEnded(event, now)
+    : !eventHasEnded(event, now) && (category === "all" || event.categoryKey === category));
+}
 
 export const AVAILABLE_CLASSMATES = [
   { id: "cm-1", name: "Rohan Verma", grade: "Grade 6", track: "AI & Agents" },

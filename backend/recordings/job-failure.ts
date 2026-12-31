@@ -12,7 +12,10 @@ export function recordingFailure(upload: Pick<VideoUploadEntity, "status" | "job
   if (/EACCES|EPERM|EROFS|permission denied|read-only file system/i.test(detail)) {
     return "The worker could not access its staging files. Check the shared volume and worker permissions before retrying.";
   }
-  if (/ENOENT|source chunk failed verification|source length mismatch|staged file size mismatch|staging file missing/i.test(detail)) {
+  if (/source chunk(?: \d+)? failed (?:length )?verification|source length mismatch|staged file size mismatch/i.test(detail)) {
+    return "A staged recording file did not match the uploaded data. Check storage integrity and use a fresh upload if the source is damaged.";
+  }
+  if (/ENOENT|staging file missing|staged source chunk \d+ is missing/i.test(detail)) {
     return "The worker could not read or verify its staged files. Check that the API and worker share the same staging volume before retrying.";
   }
   if (/no readable video track|too long to process/i.test(detail)) {
