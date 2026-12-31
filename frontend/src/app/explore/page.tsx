@@ -143,9 +143,9 @@ export default function ExplorePage() {
             </p>
           </div>
 
-          <div className="flex items-center gap-3">
+          <div className="flex flex-wrap items-center gap-3 sm:flex-nowrap">
             {/* Search Input */}
-            <div className="relative w-full sm:w-[260px]">
+            <div className="relative min-w-0 flex-1 sm:w-[260px] sm:flex-none">
               <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 size-4 text-[#8F94A0]" />
               <input
                 type="text"
@@ -157,11 +157,11 @@ export default function ExplorePage() {
             </div>
 
             {/* Grade Selector Dropdown */}
-            <div className="relative">
+            <div className="relative shrink-0">
               <button
                 type="button"
                 onClick={() => setIsGradeDropdownOpen(!isGradeDropdownOpen)}
-                className="flex items-center gap-2 rounded-full border border-[#0B0C0F] bg-[#0B0C0F] px-4 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-[#1C1F28]"
+                className="flex shrink-0 items-center gap-2 whitespace-nowrap rounded-full border border-[#0B0C0F] bg-[#0B0C0F] px-4 py-2 text-xs font-semibold text-white shadow-sm transition hover:bg-[#1C1F28]"
               >
                 <span>For Grade {selectedGrade}</span>
                 <ChevronDown className="size-3.5 opacity-70" />

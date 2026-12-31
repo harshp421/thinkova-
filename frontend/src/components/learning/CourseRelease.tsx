@@ -9,7 +9,7 @@ export function CourseRelease({ course, student }: { course: string; student: st
     fetch(url, { signal: c.signal, cache: "no-store" })
       .then((r) => (r.ok ? r.json() : null))
       .then((v) => {
-        if (!c.signal.aborted) set(v);
+        if (!c.signal.aborted) set(v && Array.isArray(v.levels) ? v : undefined);
       })
       .catch(() => {});
     return () => c.abort();

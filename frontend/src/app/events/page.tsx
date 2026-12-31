@@ -169,14 +169,14 @@ export default function EventsPage() {
           </div>
 
           {/* Category Filter Pills (Image 1 Exact) */}
-          <div className="flex items-center gap-2 overflow-x-auto pb-1">
+          <div className="flex flex-wrap items-center gap-2 pb-1">
             {filterTabs.map((tab) => (
               <button
                 key={tab.id}
                 type="button"
                 onClick={() => setSelectedCategory(tab.id)}
                 className={cn(
-                  "rounded-full px-4 sm:px-5 py-2 text-xs sm:text-[13px] font-semibold transition cursor-pointer select-none",
+                  "whitespace-nowrap rounded-full px-4 sm:px-5 py-2 text-xs sm:text-[13px] font-semibold transition cursor-pointer select-none",
                   selectedCategory === tab.id
                     ? "bg-[#0B0C0F] text-white shadow-xs"
                     : "bg-white border border-[#E3E0D9] text-[#5A5F6B] hover:text-[#0B0C0F] hover:border-[#D5D0C5]"

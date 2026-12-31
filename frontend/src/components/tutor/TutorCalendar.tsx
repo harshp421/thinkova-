@@ -426,7 +426,7 @@ export function TutorCalendar({ name, history }: { name: string; history: boolea
               <>
                 　/　
                 <b>
-                  {done ? "Complete Class" : check ? "Pre-join check" : room ? "Live class" : "Select Class"}
+                  {done ? "Complete Class" : check ? "Pre-join check" : room ? "Live class" : "Class details"}
                 </b>
               </>
             )}
@@ -477,7 +477,7 @@ export function TutorCalendar({ name, history }: { name: string; history: boolea
                   return (
                     <button
                       key={date}
-                      aria-label={full(date) + ", " + list.length + " classes"}
+                      aria-label={full(date) + ", " + list.length + (list.length === 1 ? " class" : " classes")}
                       aria-pressed={date === selected}
                       className={date.slice(0, 7) !== selected.slice(0, 7) ? s.outside : ""}
                       onClick={() => setSelected(date)}
@@ -583,7 +583,7 @@ export function TutorCalendar({ name, history }: { name: string; history: boolea
               <dt>{done ? "Attendance" : "Enrolled"}</dt>
               <dd>
                 {stats
-                  ? (done ? stats.present + " of " : "") + stats.registered + " students"
+                  ? (done ? stats.present + " of " : "") + stats.registered + (stats.registered === 1 ? " student" : " students")
                   : "Unavailable"}
               </dd>
             </dl>

@@ -44,10 +44,9 @@ main.page { gap: 20px; min-width: 0; }
 .search { flex: 1; min-width: 0; padding-inline: 14px; border-radius: 12px; color: var(--muted); }
 .search input { width: 100%; min-width: 0; height: 38px; color: var(--ink); }
 .search input::placeholder { color: var(--muted); }
-.select { position: relative; border-radius: 999px; }
-.select select { height: 38px; max-width: 180px; min-width: 95px; -webkit-appearance: none !important; -moz-appearance: none !important; appearance: none !important; background: transparent !important; background-image: none !important; border-radius: inherit; padding: 0 32px 0 18px; font-weight: 550; }
-.select[data-filtered="false"] select { width: 98px; }
-.select svg { pointer-events: none; position: absolute; right: 15px; color: var(--muted); }
+.select { position: relative; border-radius: 999px; background: var(--paper); }
+.select select { height: 38px; max-width: 180px; min-width: 95px; background: transparent; border-radius: inherit; padding: 0 12px 0 16px; font-weight: 550; cursor: pointer; }
+.select[data-filtered="false"] select { min-width: 98px; }
 .page .tabs { display: flex; flex-wrap: wrap; gap: 6px 22px; margin: 16px 0; }
 .tabs button { padding: 8px 0 10px; border-bottom: 2px solid transparent; color: var(--muted); font-weight: 550; }
 .tabs button[aria-pressed="true"] { color: var(--ink); border-color: var(--orange); }

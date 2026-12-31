@@ -123,19 +123,31 @@ function TutorDashboard() {
   const [isSubmittingAssessment, setIsSubmittingAssessment] = useState<boolean>(false);
   const [statusMessage, setStatusMessage] = useState<{ text: string; previewId?: string; type: "success" | "error" } | null>(null);
 
+  const loadedBatchKey = React.useRef("");
   const needsBatch = ["roster","assessments","schedule"].includes(activeTab);
   useEffect(() => {
     if (!needsBatch) return;
+    const requestKey = `${batchId}#${batchRetry}`;
+    if (loadedBatchKey.current === requestKey && batch !== null) {
+      setIsLoading(false);
+      return;
+    }
     const controller = new AbortController();
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      controller.abort();
+    }, 15_000);
     async function loadBatch() {
       setIsLoading(true);
       setDataError("");
       try {
         const url = "/api/tutor/batches" + (batchId ? "?batchId=" + encodeURIComponent(batchId) : "");
-        const res = await fetch(url, { cache: "no-store", signal: AbortSignal.any([controller.signal, AbortSignal.timeout(15_000)]) });
+        const res = await fetch(url, { cache: "no-store", signal: controller.signal });
         const data = await res.json();
         if (!res.ok || !data.success) throw new Error(data.error || "Could not load the assigned batch.");
         if (controller.signal.aborted) return;
+        loadedBatchKey.current = requestKey;
         setTutorProfile(data.tutor ?? null);
         setBatches(data.batches ?? []);
         setBatch(data.activeBatch ?? null);
@@ -147,14 +159,21 @@ function TutorDashboard() {
         setProjectTitle("");
         setStatusMessage(null);
       } catch (err) {
-        if (!controller.signal.aborted) {
-          setDataError(err instanceof Error && err.name !== "TimeoutError" ? err.message : "Could not load the assigned batch.");
-          setBatch(null); setRoster([]); setAssessments([]); setTutorProfile(null);
-        }
-      } finally { if (!controller.signal.aborted) setIsLoading(false); }
+        if (!timedOut && (controller.signal.aborted || (err instanceof Error && err.name === "AbortError"))) return;
+        setDataError(timedOut ? "Could not load the assigned batch." : err instanceof Error ? err.message : "Could not load the assigned batch.");
+        setBatch(null); setRoster([]); setAssessments([]); setTutorProfile(null);
+        loadedBatchKey.current = "";
+      } finally {
+        clearTimeout(timer);
+        if (timedOut || !controller.signal.aborted) setIsLoading(false);
+      }
     }
     void loadBatch();
-    return () => controller.abort();
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [batchId, needsBatch, batchRetry]);
 
   const toggleAttendance = (studentId: string) => {

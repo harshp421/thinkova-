@@ -180,35 +180,33 @@ export function CreateBatch({
                 </Chip>
               ))}
             </div>
-            <div className={css.two}>
-              <label>
-                Course
-                <select
-                  required
-                  value={course?.id || ""}
-                  onChange={(e) => {
-                    setCourse(e.target.value);
-                    setLevel(1);
-                  }}
-                >
-                  <Options items={matches} />
-                </select>
-              </label>
-              <label>
-                Level to run
-                <select value={lesson?.week || 1} onChange={(e) => setLevel(+e.target.value)}>
-                  {course?.lessons.length ? (
-                    course.lessons.map((row) => (
-                      <option value={row.week} key={row.week}>
-                        Level {row.week} · {row.title}
-                      </option>
-                    ))
-                  ) : (
-                    <option value={1}>Level 1</option>
-                  )}
-                </select>
-              </label>
-            </div>
+            <label>
+              Course
+              <select
+                required
+                value={course?.id || ""}
+                onChange={(e) => {
+                  setCourse(e.target.value);
+                  setLevel(1);
+                }}
+              >
+                <Options items={matches} />
+              </select>
+            </label>
+            <label>
+              Level to run
+              <select value={lesson?.week || 1} onChange={(e) => setLevel(+e.target.value)}>
+                {course?.lessons.length ? (
+                  course.lessons.map((row) => (
+                    <option value={row.week} key={row.week}>
+                      Level {row.week} · {row.title}
+                    </option>
+                  ))
+                ) : (
+                  <option value={1}>Level 1</option>
+                )}
+              </select>
+            </label>
             <label>
               School
               <select required value={school} onChange={(e) => setSchool(e.target.value)}>

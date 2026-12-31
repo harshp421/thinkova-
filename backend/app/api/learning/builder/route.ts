@@ -41,7 +41,10 @@ async function handle(req: NextRequest) {
         if (row && enrollment.paymentPlan === "INSTALLMENTS" && !enrollment.installment2Paid)
           row.data.levels = row.data.levels.slice(0, Math.min(5, row.data.levels.length) - 1);
       }
-      if (!row) return json({}, 404);
+      if (!row) {
+        if (!upload && !asset && actor.role === "PARENT") return json({ unavailable: true }, 200);
+        return json({}, 404);
+      }
       if (upload && actor.role === "PARENT") {
         if (!isDashboardOrigin(req))
           return json({}, 403);

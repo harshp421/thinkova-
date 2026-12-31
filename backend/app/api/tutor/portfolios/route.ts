@@ -53,8 +53,18 @@ export async function GET(req: NextRequest) {
         },
       });
     }
-    if (session.role === "SUPER_ADMIN" && !p.has("batchId")) return ok({ batches, terms: [], work: [] });
-    return ok({ batches, terms, work: await submissions(terms, session.userId) });
+    if (session.role === "SUPER_ADMIN" && !p.has("batchId")) {
+      if (!batches.length) return ok({ batches, terms: [], work: [] });
+      const firstBatchId = batches[0]!.id;
+      const first = await roster({ batchId: firstBatchId });
+      return ok({
+        batches,
+        activeBatchId: firstBatchId,
+        terms: first.terms,
+        work: await submissions(first.terms, session.userId),
+      });
+    }
+    return ok({ batches, activeBatchId: p.get("batchId") || undefined, terms, work: await submissions(terms, session.userId) });
   } catch (e) {
     return failure(e);
   }

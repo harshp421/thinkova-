@@ -139,7 +139,7 @@ export function Outline({
           )}
         </div>
         <small className={revising ? "" : "text-center"}>
-          {d.levels.length} levels · {d.levels.reduce((n, a) => n + a.lessons.length, 0)} lessons
+          {d.levels.length} {d.levels.length === 1 ? "level" : "levels"} · {(() => { const n = d.levels.reduce((sum, a) => sum + a.lessons.length, 0); return `${n} ${n === 1 ? "lesson" : "lessons"}`; })()}
         </small>
         {d.levels.map((a, i) => (
           <div key={i}>
@@ -154,7 +154,7 @@ export function Outline({
               >
                 {revising ? "Level " + (i + 1) + " \u00b7 " : <Plus size={18} />}
                 {a.title || "Create level " + (i + 1)}
-                <small>{a.lessons.length} lessons</small>
+                <small>{a.lessons.length} {a.lessons.length === 1 ? "lesson" : "lessons"}</small>
                 {revising && <ChevronDown size={16} />}
               </button>
             )}
