@@ -350,8 +350,11 @@ export function TutorWorkspace({
               path={batchPath}
               dashboard={() => navigate("dashboard")}
               roster={(id) => {
-                navigate("roster");
                 openBatch(id);
+                setMenu(false);
+                setSearch("");
+                setSession(undefined);
+                window.scrollTo(0, 0);
               }}
             />
           ) : overviewFailed ? (
@@ -385,7 +388,7 @@ export function TutorWorkspace({
                   aria-label="Search learners, batches and build tasks"
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
-                  placeholder="Search learners, batches and build tasks"
+                  placeholder="Search learners, batches & tasks"
                 />
               </label>
             </div>

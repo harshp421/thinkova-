@@ -19,7 +19,12 @@ type Item = Term &
     goal: string;
     draftReview?: { scores: number[]; feedback: string };
   };
-type Data = { work: Item[]; terms: Term[]; batches: { id: string; batchCode: string }[] };
+type Data = {
+  work: Item[];
+  terms: Term[];
+  batches: { id: string; batchCode: string }[];
+  activeBatchId?: string;
+};
 const api = "/api/tutor/portfolios";
 const card = s.card,
   row = s.row,
@@ -140,11 +145,16 @@ export function PortfolioScreen({
   const [busy, setBusy] = useState(false);
   useEffect(() => {
     const c = new AbortController();
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      c.abort();
+    }, 15_000);
     if (!initialData) setData(undefined);
     setLoadError("");
     setMessage("");
-    fetch(api + "?" + new URLSearchParams(batch ? { batchId: batch } : {}), {
-      signal: AbortSignal.any([c.signal, AbortSignal.timeout(15_000)]),
+    fetch(api + (batch ? "?" + new URLSearchParams({ batchId: batch }) : ""), {
+      signal: c.signal,
       cache: "no-store",
     })
       .then(async (r) => {
@@ -154,17 +164,17 @@ export function PortfolioScreen({
         if (!batch) {
           const validBatches = d.batches.filter((option) => typeof option.id === "string" && option.id.trim());
           setOptions(validBatches);
-          if (admin && validBatches[0]) {
-            setBatch(validBatches[0].id);
-            return;
-          }
         }
         setData(d);
       })
       .catch(() => {
-        if (!c.signal.aborted) setLoadError("Could not load projects.");
-      });
-    return () => c.abort();
+        if (timedOut || !c.signal.aborted) setLoadError("Could not load portfolios.");
+      })
+      .finally(() => clearTimeout(timer));
+    return () => {
+      clearTimeout(timer);
+      c.abort();
+    };
   }, [batch, admin, initialData, retry]);
   const w = data?.work.find((x) => x.submissionId === id);
   const file = w?.files.find((f) => f.id === params.get("file") && !f.url);
@@ -339,18 +349,21 @@ export function PortfolioScreen({
             Batch{" "}
             <select
               className={outline}
-              value={batch}
+              value={batch || data?.activeBatchId || options[0]?.id || ""}
               onChange={(e) => {
                 setBatch(e.target.value);
                 setTerm("");
                 setQuery("");
               }}
             >
-              {options.map((b) => (
-                <option key={b.id} value={b.id}>
-                  {b.batchCode} · {b.id}
-                </option>
-              ))}
+              {options.map((b) => {
+                const duplicate = options.filter((o) => o.batchCode === b.batchCode).length > 1;
+                return (
+                  <option key={b.id} value={b.id}>
+                    {duplicate ? `${b.batchCode} (${b.id})` : b.batchCode}
+                  </option>
+                );
+              })}
             </select>
           </label>
         </div>

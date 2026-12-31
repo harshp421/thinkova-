@@ -97,7 +97,16 @@ export async function roster(filter: {
         ...(filter.batchId ? { id: filter.batchId } : studentBatches ? { id: { $in: studentBatches } } : {}),
       })
       .toArray();
-    const batchOptions = batches.map((b) => ({ id: String(b.id), batchCode: String(b.batchCode) }));
+    const batchOptions = batches
+      .map((b) => ({ id: String(b.id), batchCode: String(b.batchCode) }))
+      .sort((a, b) => {
+        const codeCmp = a.batchCode.localeCompare(b.batchCode);
+        if (codeCmp !== 0) return codeCmp;
+        const aSpaced = /\s/.test(a.id) ? 1 : 0;
+        const bSpaced = /\s/.test(b.id) ? 1 : 0;
+        if (aSpaced !== bSpaced) return aSpaced - bSpaced;
+        return a.id.localeCompare(b.id);
+      });
     if (batchPickerOnly) return { batches: batchOptions, pairs: new Map<string, string | undefined>() };
     const ids = batches.map((b) => b.id);
     const links = await db

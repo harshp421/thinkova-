@@ -84,9 +84,9 @@ function Directory({ rows }: { rows: Summary[] }) {
       <div className={s.filters}>
         <label className={s.search}><Search size={17} /><input aria-label="Search courses" placeholder="Search by course, tutor or track" value={query} onChange={e => search(e.target.value)} /></label>
         <label className={s.select} data-filtered={!!track}><select aria-label="Track" value={track} onChange={e => filterTrack(e.target.value)}><option value="">Track</option>
-          {[...new Set(rows.flatMap(row => row.track ? [row.track] : []))].sort().map(value => <option key={value}>{value}</option>)}</select><ChevronDown size={15} /></label>
+          {[...new Set(rows.flatMap(row => row.track ? [row.track] : []))].sort().map(value => <option key={value}>{value}</option>)}</select></label>
         <label className={s.select} data-filtered={status !== "All"}><select aria-label="Status" value={status} onChange={e => filterStatus(e.target.value)}><option value="All">Status</option>
-          {Object.entries(statuses).map(([value, label]) => <option value={value} key={value}>{label}</option>)}</select><ChevronDown size={15} /></label>
+          {Object.entries(statuses).map(([value, label]) => <option value={value} key={value}>{label}</option>)}</select></label>
       </div>
       <nav className={s.tabs} aria-label="Course status">
         {Object.entries({ All: "All", ...statuses }).map(([value, label]) =>

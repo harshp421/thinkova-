@@ -212,7 +212,7 @@ export function AdminAccess({ redirect }: { redirect: string | null }) {
                 type="email"
                 required
                 autoComplete="username"
-                placeholder={setup ? "you@thinkova.in" : "admin@thinkova.in"}
+                placeholder={setup ? "you@thinkova.ai" : "admin@thinkova.ai"}
               />
             </label>
             {!request && (

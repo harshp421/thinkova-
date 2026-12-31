@@ -170,7 +170,7 @@ function List({ data }: { data: Directory }) {
             <tbody>
               {filtered.slice(offset, offset + 8).map((t) => (
                 <tr key={t.id}>
-                  <td>
+                  <td data-label="Tutor">
                     <div className={s.flex}>
                       <Avatar name={t.name} />
                       <div>
@@ -179,19 +179,19 @@ function List({ data }: { data: Directory }) {
                       </div>
                     </div>
                   </td>
-                  <td>{t.tracks.join(", ") || "—"}</td>
-                  <td>{t.batches}</td>
-                  <td>{t.learners}</td>
-                  <td>{t.rating ?? "—"}</td>
-                  <td>
+                  <td data-label="Tracks">{t.tracks.join(", ") || "—"}</td>
+                  <td data-label="Batches">{t.batches}</td>
+                  <td data-label="Learners">{t.learners}</td>
+                  <td data-label="Rating">{t.rating ?? "—"}</td>
+                  <td data-label="Availability">
                     {t.windows.length
                       ? [...new Set(t.windows.map((w) => days[w.day]))].join(", ")
                       : t.availability || "Not set"}
                   </td>
-                  <td>
+                  <td data-label="Status">
                     <Badge value={t.status} />
                   </td>
-                  <td>
+                  <td data-label="Action">
                     <Link className={s.link} href={url(t.id, t.status === "Invited" ? "invite" : "")}>
                       {t.status === "Invited" ? "Resend" : "Open"} →
                     </Link>

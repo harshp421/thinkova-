@@ -199,8 +199,8 @@ function BatchList({ data }: { data: Directory }) {
             <tbody>
               {rows.slice(offset, offset + 6).map((b) => (
                 <tr key={b.id}>
-                  <td>{b.code}</td>
-                  <td>
+                  <td data-label="Batch">{b.code}</td>
+                  <td data-label="Course">
                     <b>{b.course}</b>
                     <small>
                       {state(b) === "Upcoming"
@@ -210,19 +210,19 @@ function BatchList({ data }: { data: Directory }) {
                           : ""}
                     </small>
                   </td>
-                  <td>{grades(b)}</td>
-                  <td>{b.tutor || "No tutor yet"}</td>
-                  <td>{b.schedule}</td>
-                  <td>
+                  <td data-label="Level">{grades(b)}</td>
+                  <td data-label="Tutor">{b.tutor || "No tutor yet"}</td>
+                  <td data-label="Schedule">{b.schedule}</td>
+                  <td data-label="Seats">
                     <div className={s.flex}>
                       <Bar value={Math.min(100, (100 * b.seats) / Math.max(1, b.capacity))} />
                       {b.seats}/{b.capacity}
                     </div>
                   </td>
-                  <td>
+                  <td data-label="Status">
                     <Badge value={b.status} />
                   </td>
-                  <td>
+                  <td data-label="Action">
                     <Link className={s.link} href={batchUrl(b.id, active(b) && !b.tutorId ? "assign" : "")}>
                       {active(b) && !b.tutorId ? "Assign" : "Open"} →
                     </Link>

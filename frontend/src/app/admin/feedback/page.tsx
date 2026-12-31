@@ -125,11 +125,11 @@ export default function FeedbackPage() {
       {error && <p role="alert">{error} <button onClick={refreshList}>Retry</button></p>}
       <div className={s.tableWrap}><table><thead><tr>{["Learner","Class","Tutor","Rating","Comment","Status","Action"].map(label => <th key={label}>{label === "Action" ? <span className="sr-only">Action</span> : label}</th>)}</tr></thead>
         <tbody>{data?.rows.map(row => <tr key={row.id}>
-          <td><div className={s.learner}><span>{row.learner[0]?.toUpperCase()}</span><div><strong>{row.learner}</strong><small>Grade {row.grade} · {date(row.createdAt)}</small></div></div></td>
-          <td><strong className={s.ellipsis}>Level {row.weekNumber} · {row.title}</strong><small className={s.ellipsis}>{row.course}</small></td>
-          <td>{row.tutor}</td><td><Stars rating={row.rating} /></td><td className={s.ellipsis}>{row.comment || "—"}</td>
-          <td><span className={s.badge} data-status={feedbackStatus(row)}>{feedbackStatus(row)}</span></td>
-          <td><button className={s.link} onClick={() => select(row)}>View →</button></td>
+          <td data-label="Learner"><div className={s.learner}><span>{row.learner[0]?.toUpperCase()}</span><div><strong>{row.learner}</strong><small>Grade {row.grade} · {date(row.createdAt)}</small></div></div></td>
+          <td data-label="Class"><strong className={s.ellipsis}>Level {row.weekNumber} · {row.title}</strong><small className={s.ellipsis}>{row.course}</small></td>
+          <td data-label="Tutor">{row.tutor}</td><td data-label="Rating"><Stars rating={row.rating} /></td><td data-label="Comment" className={s.ellipsis}>{row.comment || "—"}</td>
+          <td data-label="Status"><span className={s.badge} data-status={feedbackStatus(row)}>{feedbackStatus(row)}</span></td>
+          <td data-label="Action"><button className={s.link} onClick={() => select(row)}>View →</button></td>
         </tr>)}</tbody></table></div>
       {!data && !error && <p role="status">Loading feedback…</p>}
       {data && !data.rows.length && <p className={s.empty}>No responses match these filters.</p>}

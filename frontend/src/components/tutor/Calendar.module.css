@@ -193,9 +193,13 @@
   background: #ffe3d4;
   color: #ff6b26;
   font-size: 36px;
-  border-radius: 100%;
+  border-radius: 50%;
   width: 80px;
-  line-height: 80px;
+  height: 80px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  line-height: 1;
   font-style: normal;
 }
 .preview video {

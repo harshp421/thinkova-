@@ -442,12 +442,17 @@ export function TutorSettings({
       if (!("action" in body) || body.action !== "password") setRefresh((n) => n + 1);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Unable to save.");
+      if ("action" in body && body.action === "preferences") setRefresh((n) => n + 1);
     } finally {
       setBusy(false);
     }
   }
-  const pref = (key: Pref, value: boolean) =>
+  const pref = (key: Pref, value: boolean) => {
+    setProfile((prev) =>
+      prev ? { ...prev, preferences: { ...prev.preferences, [key]: value } } : prev,
+    );
     void save({ action: "preferences", preferences: { [key]: value } });
+  };
   if (!profile)
     return (
       <div className={s.root}>
