@@ -147,11 +147,14 @@ describe.skipIf(!uri)("PostgreSQL learning API lifecycle", () => {
     "persists concurrent checkpoints and drains the outbox without duplicate rewards",
     async () => {
       const prefix = "stress-" + randomUUID();
-      const scopes = Array.from({ length: 48 }, (_, index) => ({
+      const learners = Number(process.env.THINKOVA_LOAD_LEARNERS ?? 48);
+      if (!Number.isInteger(learners) || learners < 1 || learners > 500) throw Error("Invalid local load size");
+      const scopes = Array.from({ length: learners }, (_, index) => ({
         studentId: prefix + "-" + index,
         enrollmentId: prefix + "-enrolment-" + index,
       }));
       const times: number[] = [];
+      const started = performance.now();
       const attempts = await Promise.all(scopes.map(async scope => {
         const checkpoint = (step: number) => ({
           step, hook, game: step >= 4 ? game : {}, quiz: step === 5 ? quiz : {},
@@ -173,14 +176,16 @@ describe.skipIf(!uri)("PostgreSQL learning API lifecycle", () => {
         return finish.attempt;
       }));
       expect(new Set(attempts.map(attempt => attempt.id)).size).toBe(scopes.length);
+      const wallMs = Math.round(performance.now() - started);
       const revisions = new Map<string, number>();
       const write: NonNullable<Parameters<typeof drainLearningProjections>[0]> = async event => {
         revisions.set(event.attempt_id, Math.max(event.revision, revisions.get(event.attempt_id) ?? 0));
       };
       let batches = 0;
       const drainStarted = performance.now();
-      while (batches < 100 && await drainLearningProjections(write)) batches++;
-      expect(batches).toBeLessThan(100);
+      const maxBatches = 100 + Math.ceil(learners / 4);
+      while (batches < maxBatches && await drainLearningProjections(write)) batches++;
+      expect(batches).toBeLessThan(maxBatches);
       expect(await drainLearningProjections(write)).toBe(0);
       for (const attempt of attempts) expect(revisions.get(attempt.id)).toBe(5);
       const { rows } = await learningPool().query(
@@ -192,11 +197,11 @@ describe.skipIf(!uri)("PostgreSQL learning API lifecycle", () => {
       expect(rows[0]).toEqual({ attempts: scopes.length, violations: 0 });
       times.sort((a, b) => a - b);
       console.info("LEARNING_STRESS", {
-        learners: scopes.length, checkpointStages: times.length, duplicateCompletions: scopes.length,
+        learners: scopes.length, wallMs, checkpointStages: times.length, duplicateCompletions: scopes.length,
         checkpointP95Ms: Math.round(times[Math.ceil(times.length * 0.95) - 1]!),
         drainBatches: batches, drainMs: Math.round(performance.now() - drainStarted),
       });
-    },
+    }, 60000,
   );
 
   it("keeps one checkpoint when two requests create the same attempt", async () => {

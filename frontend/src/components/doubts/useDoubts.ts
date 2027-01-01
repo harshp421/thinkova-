@@ -25,6 +25,8 @@ export function useDoubts(query: string, enabled = true, poll = true) {
     if (!query || !enabled) return;
     const controller = new AbortController();
     let loading = false;
+    let version = "";
+    let nextFullRead = 0;
     async function load() {
       if (document.hidden || loading || saving.current) return;
       loading = true;
@@ -32,8 +34,9 @@ export function useDoubts(query: string, enabled = true, poll = true) {
       try {
         const items = new Map<string, TutorQuestion>();
         let offset = 0;
+        let nextVersion = "";
         for (;;) {
-          const res = await fetch(url + "?" + query + "&offset=" + offset, {
+          const res = await fetch(url + "?" + query + "&offset=" + offset + (offset ? "" : "&version=" + (Date.now() < nextFullRead ? version : "")), {
             signal: controller.signal,
             cache: "no-store",
           });
@@ -42,10 +45,14 @@ export function useDoubts(query: string, enabled = true, poll = true) {
           });
           if (!res.ok) throw new Error(result.error || "Could not load questions.");
           if (token !== generation.current || controller.signal.aborted) return;
+          if (result.unchanged) { setError(""); return; }
+          if (!offset) nextVersion = result.version ?? "";
           for (const q of result.questions) items.set(q.id, q);
           if (!result.hasMore || !result.questions.length) break;
           offset += result.questions.length;
         }
+        version = nextVersion;
+        nextFullRead = Date.now() + 5 * 60_000;
         setData({ query, items: [...items.values()].sort((a, b) => activity(b).localeCompare(activity(a))) });
         setError("");
       } catch (e) {

@@ -104,7 +104,7 @@ export default function Learners() {
           if (!a.signal.aborted) fail(e.name === "TimeoutError" ? "The learner request timed out. Try again." : e.message);
         });
       },
-      student ? 0 : 180,
+      student ? 0 : 350,
     );
     return () => {
       clearTimeout(t);

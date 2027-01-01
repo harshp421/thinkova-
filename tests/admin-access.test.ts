@@ -3,6 +3,13 @@ import { NextRequest } from "next/server";
 import { hashPassword, verifyPassword } from "@backend/auth/crypto";
 import * as access from "@backend/admin/access";
 import { GET as dashboard } from "@backend/app/api/admin/home/route";
+import { GET as getAdminSettings, PATCH as patchAdminSettings } from "@backend/app/api/admin/settings/route";
+import { GET as getAdminLearners, POST as postAdminLearners } from "@backend/app/api/admin/learners/route";
+import { GET as getLearningProgress } from "@backend/app/api/learning/progress/route";
+import { MongoDatabaseDriver } from "@backend/database/drivers/mongo-driver";
+import { defaultAdminPreferences } from "@shared/lib/admin-preferences";
+import { indiaDay } from "@shared/lib/admin-learners";
+import { createTestSession } from "./fixtures";
 import { dbManager, dbRouter } from "@backend/database/client";
 import { graphMailer } from "@backend/notifications/graph-mailer";
 import { POST as login } from "@backend/app/api/auth/login/route";
@@ -426,3 +433,110 @@ describe("Thinkova admin verification", () => {
     ).toBe(401);
   });
 });
+
+const mongoTestUri = process.env.THINKOVA_CLASS_TEST_MONGO_URI;
+
+it.skipIf(!mongoTestUri)("stores Admin preferences for the signed-in administrator only", async () => {
+  if (!mongoTestUri || !/^mongodb:\/\/127\.0\.0\.1:\d+\/thinkova_class_test\?directConnection=true$/.test(mongoTestUri)) {
+    throw Error("Disposable Mongo only");
+  }
+  const driver = new MongoDatabaseDriver(mongoTestUri.replace("class_test", "admin_settings_test"));
+  dbRouter.registerDriver("admin-settings-test", driver);
+  dbRouter.setDomainRoute("commerce", "admin-settings-test");
+
+  try {
+    const tokens = await Promise.all((["SUPER_ADMIN", "SUPER_ADMIN", "PARENT"] as const).map(async (role, index) => {
+      const id = `settings-user-${index}`;
+      const emailAddr = `${id}@example.test`;
+      return createTestSession({ userId: id, role, email: emailAddr, username: id, fullName: id });
+    }));
+    const settingsReq = (index: number, body?: object, query = "") => new NextRequest("http://localhost/api/admin/settings" + query, {
+      headers: { authorization: `Bearer ${tokens[index]}`, "content-type": "application/json" },
+      ...(body ? { method: "PATCH", body: JSON.stringify(body) } : {}),
+    });
+
+    expect((await getAdminSettings(settingsReq(2))).status).toBe(403);
+    expect(await (await getAdminSettings(settingsReq(0))).json()).toMatchObject({ preferences: defaultAdminPreferences });
+    expect((await patchAdminSettings(settingsReq(0, { timeZone: "Not/AZone" }))).status).toBe(400);
+    expect((await patchAdminSettings(settingsReq(0, { role: "SUPER_ADMIN" }))).status).toBe(400);
+    expect(await (await patchAdminSettings(settingsReq(0, { locale: "en-US", timeZone: "America/New_York", clock: "24" }))).json())
+      .toMatchObject({ preferences: { locale: "en-US", timeZone: "America/New_York", clock: "24" } });
+    expect(await (await patchAdminSettings(settingsReq(0, { alerts: { ordersDue: false, refundsDue: true, batchesDue: true } }))).json())
+      .toMatchObject({ preferences: { locale: "en-US", alerts: { ordersDue: false } } });
+    expect(await (await getAdminSettings(settingsReq(1))).json()).toMatchObject({ preferences: defaultAdminPreferences });
+    const team = await (await getAdminSettings(settingsReq(0, undefined, "?view=team"))).json();
+    expect(team.members.map((member: { id: string }) => member.id)).toEqual(["settings-user-0", "settings-user-1"]);
+  } finally {
+    await driver.withDatabase(db => db.dropDatabase());
+    await driver.disconnect();
+    dbRouter.setDomainRoute("commerce", "memory");
+  }
+}, 60000);
+
+it.skipIf(!mongoTestUri)("resumes a paused learner with a missing original batch into a compatible open batch", async () => {
+  if (!mongoTestUri?.match(/^mongodb:\/\/127\.0\.0\.1:\d+\/thinkova_class_test\?directConnection=true$/))
+    throw Error("Use disposable local MongoDB.");
+  const driver = new MongoDatabaseDriver(mongoTestUri.replace("thinkova_class_test", "thinkova_resume_test"));
+  dbRouter.registerDriver("resume-test", driver);
+  dbRouter.setDomainRoute("schools", "resume-test");
+  dbRouter.setDomainRoute("commerce", "resume-test");
+  vi.stubEnv("DASHBOARD_ORIGIN", "http://127.0.0.1:3107");
+  try {
+    const session = (id: string, role: "PARENT" | "SUPER_ADMIN") => createTestSession({
+      userId: id, role, username: id, fullName: id, email: id + "@example.test",
+    });
+    const [adminToken, parentToken] = await Promise.all([session("admin", "SUPER_ADMIN"), session("parent", "PARENT")]);
+    await driver.withDatabase(async db => {
+      await db.collection("schools").insertOne({ id: "school", schoolUid: "SCHOOL", status: "ACTIVE" });
+      await db.collection("students").insertOne({ id: "learner", parentUserId: "parent", fullName: "Learner", schoolUid: "SCHOOL", currentGrade: 6 });
+      await db.collection("enrollments").insertOne({
+        id: "term", studentId: "learner", schoolUid: "SCHOOL", courseId: "ai-study-helper",
+        status: "ENROLLED", paymentPlan: "FULL", currentLevel: 3, enrolledAt: new Date(),
+        pause: { id: "pause", from: indiaDay(), holdLive: true, keepRecordings: true },
+      });
+      await db.collection("course_progress").insertOne({
+        id: "progress", enrollmentId: "term", studentId: "learner", courseId: "ai-study-helper",
+        currentWeek: 3, completionPercentage: 40, milestones: [],
+      });
+      await db.collection("batches").insertMany([
+        { id: "open", batchCode: "AI-NEW", schoolId: "school", maxCapacity: 1, gradeLevels: [6], status: "UPCOMING" },
+        { id: "wrong-grade", batchCode: "AI-OTHER", schoolId: "school", maxCapacity: 2, gradeLevels: [8], status: "RUNNING" },
+        { id: "ended", batchCode: "AI-ENDED", schoolId: "school", maxCapacity: 2, gradeLevels: [6],
+          status: "RUNNING", scheduleManaged: true, endsAt: new Date(0) },
+      ]);
+      await db.collection("batch_course_assignments").insertMany(["open", "wrong-grade", "ended"].map(batchId => ({
+        batchId, courseId: "ai-study-helper", status: "ACTIVE",
+      })));
+    });
+    const learnerReq = (token: string, body?: object) => new NextRequest("http://127.0.0.1:4000/api/admin/learners?student=learner", {
+      method: body ? "POST" : "GET", body: body && JSON.stringify(body),
+      headers: { authorization: "Bearer " + token, origin: "http://127.0.0.1:3107", "content-type": "application/json" },
+    });
+    const body = { kind: "resume", student: "learner", id: "term", pauseId: "pause" };
+    const view = await getAdminLearners(learnerReq(adminToken));
+    const profile = await view.json();
+    expect(view.status, JSON.stringify(profile)).toBe(200);
+    expect(profile.courses[0]).toMatchObject({ status: "Paused", resumeOptions: [{ id: "open", seats: 1, clash: false }] });
+    expect((await postAdminLearners(learnerReq(parentToken, { ...body, batch: "open" }))).status).toBe(403);
+    expect((await postAdminLearners(learnerReq(adminToken, { ...body, batch: "wrong-grade" }))).status).toBe(409);
+    expect((await postAdminLearners(learnerReq(adminToken, { ...body, batch: "ended" }))).status).toBe(409);
+    const resumed = await postAdminLearners(learnerReq(adminToken, { ...body, batch: "open" }));
+    expect(resumed.status, JSON.stringify(await resumed.json())).toBe(200);
+    expect((await postAdminLearners(learnerReq(adminToken, { ...body, batch: "open" }))).status).toBe(409);
+    const progress = await getLearningProgress(new NextRequest("http://127.0.0.1:4000/api/learning/progress?studentId=learner", {
+      headers: { authorization: "Bearer " + parentToken },
+    }));
+    expect(await progress.json()).toMatchObject({ isEnrolled: true, progress: { enrollmentId: "term", completionPercentage: 40 } });
+    await driver.withDatabase(async db => {
+      expect(await db.collection("enrollments").countDocuments({ studentId: "learner" })).toBe(1);
+      expect(await db.collection("enrollments").findOne({ id: "term" })).toMatchObject({ cohortBatchId: "open", currentLevel: 3 });
+      expect(await db.collection("learner_actions").countDocuments({ kind: "resume" })).toBe(1);
+      expect(await db.collection("learner_batch_moves").countDocuments({ to: "open" })).toBe(1);
+    });
+  } finally {
+    vi.unstubAllEnvs();
+    await driver.disconnect();
+    dbRouter.setDomainRoute("schools", "memory");
+    dbRouter.setDomainRoute("commerce", "memory");
+  }
+}, 60000);

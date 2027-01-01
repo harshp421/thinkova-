@@ -125,7 +125,7 @@ export class PreSchemaSchoolsRepository implements ISchoolsRepository {
   }
 
   async listAllTutors(): Promise<TutorEntity[]> {
-    return await this.router.find<TutorEntity>("tutors", undefined, undefined, "schools");
+    return await this.router.find<TutorEntity>("tutors", undefined, { exclude: ["photo"] }, "schools");
   }
 
   async upsertSchool(school: SchoolEntity): Promise<void> {
@@ -137,6 +137,15 @@ export class PreSchemaSchoolsRepository implements ISchoolsRepository {
 
   async upsertBatch(batch: CohortBatchEntity): Promise<void> {
     const valid = PreSchemaValidator.normalizeCohortBatch(batch);
+    const school = await this.router.get<SchoolEntity>("schools", valid.schoolId, "schools");
+    if (!school || school.id !== valid.schoolId || school.status !== "ACTIVE" || generatedSchool(school))
+      throw new Error("An active registered school is required for batch provisioning.");
+    const existing = await this.getBatch(valid.id);
+    if (existing && (existing.schoolId !== valid.schoolId || existing.batchCode.trim().toUpperCase() !== valid.batchCode))
+      throw new Error("Batch ID already belongs to another school or code.");
+    const owners = await this.router.find<CohortBatchEntity>("batches", { batchCode: valid.batchCode }, { limit: 2 }, "schools");
+    if (owners.some(row => row.id !== valid.id)) throw new Error("Batch code already exists.");
+    valid.confirmedStudentsCount = existing?.confirmedStudentsCount ?? 0;
     await this.router.upsert("batches", valid, "schools");
   }
 

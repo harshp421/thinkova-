@@ -57,6 +57,7 @@ describe("Admin Video Upload, Catalog & Student Playback Pipeline", () => {
       createdAt: new Date(),
     });
 
+    await dbRouter.upsert("schools", { id: "sch_banyan", schoolUid: "SCH_BANYAN", status: "ACTIVE" }, "schools");
     await dbManager.schools.upsertBatch({
       id: "batch_rohan_01",
       schoolId: "sch_banyan",

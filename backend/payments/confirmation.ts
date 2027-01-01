@@ -28,6 +28,61 @@ export async function confirmCashfreePayment(input: {
 
 const pendingChecks = new Map<string, Promise<OrderEntity["status"]>>();
 
+export async function releaseExpiredReservations(orders: OrderEntity[]) {
+  let released = false;
+  for (const order of orders) {
+    if (order.status !== "AWAITING_PAYMENT" || !(+new Date(order.expiresAt) <= Date.now())) continue;
+    const gateway = await cashfreeClient.getOrder(order.id).catch(() => null);
+    if (!gateway || gateway.orderId !== order.id || gateway.orderCurrency !== "INR" ||
+        Math.round(gateway.orderAmount * 100) !== order.amountInPaise ||
+        !["EXPIRED", "TERMINATED"].includes(gateway.orderStatus)) continue;
+    const attempts = await cashfreeClient.getPayments(order.id).catch(() => null);
+    if (!attempts?.every(a => a.order_id === order.id &&
+      ["FAILED", "USER_DROPPED", "CANCELLED", "VOID", "NOT_ATTEMPTED"].includes(a.payment_status))) continue;
+
+    const changed = await dbRouter.commerceTransaction(async () => {
+      const current = await dbManager.commerce.getOrderById(order.id);
+      if (current?.status !== "AWAITING_PAYMENT" || current.enrollmentId !== order.enrollmentId ||
+          current.amountInPaise !== order.amountInPaise || +new Date(current.expiresAt) !== +new Date(order.expiresAt))
+        return false;
+      if (await dbRouter.count("payments", { orderId: order.id }, "commerce")) return false;
+      const term = await dbManager.commerce.getEnrollmentById(order.enrollmentId);
+      await dbManager.commerce.updateOrderStatus(order.id, "EXPIRED");
+      if (term?.status === "PENDING_PAYMENT" && order.orderType !== "INSTALLMENT_2" &&
+          (!order.subscriptionStudentId || term.studentId === order.subscriptionStudentId) &&
+          !await dbRouter.count("orders", {
+            enrollmentId: term.id, status: { $in: ["AWAITING_PAYMENT", "PAID"] },
+          }, "commerce")) {
+        await dbManager.commerce.updateEnrollmentStatus(term.id, "DROPPED");
+        return term.cohortBatchId;
+      }
+      return true;
+    });
+    if (!changed) continue;
+    released = true;
+    if (typeof changed === "string") {
+      // Separate domains may be hosted on different clusters. Only refresh the cache after commit.
+      try {
+        if (dbRouter.getDriverForDomain("commerce").dialect === "mongodb") {
+          const { database } = await import("@backend/admin/access");
+          const { reconcileSeats } = await import("@backend/lib/seat-reconciliation");
+          await database("schools").withDatabase(schools =>
+            database("commerce").withDatabase(commerce => reconcileSeats(schools, commerce, changed)));
+        } else {
+          const { paused } = await import("@backend/lib/enrolment-access");
+          const terms = await dbManager.commerce.getEnrollmentsByBatchId(changed);
+          const confirmedStudentsCount = terms.filter(e =>
+            ["ENROLLED", "PENDING_PAYMENT"].includes(e.status) && !paused(e)).length;
+          await dbRouter.update("batches", changed, { confirmedStudentsCount }, "schools");
+        }
+      } catch {
+        console.warn("Reservation expired; batch occupancy cache refresh failed");
+      }
+    }
+  }
+  return released;
+}
+
 export async function reconcileCashfreeOrder(order: OrderEntity) {
   if (order.status === "PAID" || !cashfreeClient.isConfigured()) return order.status;
   const existing = pendingChecks.get(order.id);

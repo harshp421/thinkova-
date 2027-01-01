@@ -183,7 +183,8 @@ export async function createResource(name: string, actor: string, body: unknown,
       await requireTutor(db, session, input.tutorId);
       const row = PreSchemaValidator.normalizeCohortBatch({ ...input, id: randomUUID(),
         startDate: new Date(input.startDate), level5Date: new Date(input.level5Date), demoDayDate: new Date(input.demoDayDate) });
-      if (await db.collection("batches").findOne({ batchCode: row.batchCode }, { session })) {
+      if (await db.collection("batches").findOne({ batchCode: row.batchCode },
+        { session, collation: { locale: "en", strength: 2 } })) {
         throw new DashboardError(409, "Batch code already exists.");
       }
       await db.collection<{ _id: string }>("batches").insertOne({ ...row, _id: row.batchCode }, { session });

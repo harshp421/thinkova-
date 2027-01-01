@@ -7,9 +7,11 @@ import type {
 } from "./types";
 import { getNextRun } from "./trigger-utils";
 import { defaultMetrics, MetricsCollector } from "../monitoring/metrics";
+import { persistJobRun } from "../monitoring/job-history";
 import { defaultLogger, CronLogger } from "../monitoring/logger";
 
 export class CronEngine {
+  private unfinished = new Set<string>();
   private jobs: Map<string, JobDefinition> = new Map();
   private timers: Map<string, NodeJS.Timeout> = new Map();
   private jobStatuses: Map<string, JobStatus> = new Map();
@@ -20,7 +22,8 @@ export class CronEngine {
 
   constructor(
     metrics: MetricsCollector = defaultMetrics,
-    logger: CronLogger = defaultLogger
+    logger: CronLogger = defaultLogger,
+    private readonly saveRun?: (run: JobExecutionLog) => Promise<void>,
   ) {
     this.metrics = metrics;
     this.logger = logger;
@@ -150,7 +153,7 @@ export class CronEngine {
       if (!job.enabled) continue;
       try {
         const log = await this.executeJob(job, 1);
-        results.push({ jobId: job.id, status: "SUCCESS", log });
+        results.push({ jobId: job.id, status: log.status, log });
       } catch (err: unknown) {
         const message = err instanceof Error ? err.message : String(err);
         results.push({ jobId: job.id, status: "FAILED", error: message });
@@ -208,7 +211,8 @@ export class CronEngine {
     const currentStatus = this.jobStatuses.get(job.id);
 
     // Overlap prevention (APScheduler max_instances=1 behavior)
-    if (job.preventOverlap !== false && currentStatus === "RUNNING") {
+    if (job.preventOverlap !== false && (currentStatus === "RUNNING" ||
+        this.unfinished.has(job.id) || (attempt === 1 && currentStatus === "RETRYING"))) {
       this.logger.warn(`Skipping job '${job.id}' tick: Previous instance is still running (preventOverlap=true).`);
       return {
         id: `skip-${Date.now()}`,
@@ -224,7 +228,9 @@ export class CronEngine {
     const startedAt = new Date();
     this.metrics.recordStart(job.id, runId, startedAt);
 
+    const controller = new AbortController();
     const context: JobExecutionContext = {
+      signal: controller.signal,
       jobId: job.id,
       runId,
       scheduledTime: startedAt,
@@ -236,28 +242,34 @@ export class CronEngine {
     }
 
     try {
-      // 1. Run Pre-Aggregator if provided
-      let aggregatedData: unknown[] = [];
-      if (job.preAggregator) {
-        this.logger.debug(`Running pre-aggregator for '${job.id}'...`);
-        const preResult = await job.preAggregator();
-        aggregatedData = preResult.data;
-        this.logger.debug(`Pre-aggregated ${preResult.count} records for '${job.id}'.`);
-      }
-
-      // 2. Execute with timeout
-      const timeoutMs = job.timeoutMs || 30000;
-      const executionPromise = job.handler(aggregatedData, context);
-
-      const timeoutPromise = new Promise<never>((_, reject) => {
-        setTimeout(() => reject(new Error(`Job '${job.id}' timed out after ${timeoutMs}ms`)), timeoutMs);
+      const timeoutMs = job.timeoutMs ?? 30000;
+      let timer: ReturnType<typeof setTimeout>;
+      const deadline = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+          controller.abort();
+          reject(new Error(`Job '${job.id}' timed out after ${timeoutMs}ms`));
+        }, timeoutMs);
       });
-
-      const summary = await Promise.race([executionPromise, timeoutPromise]);
+      const execute = async () => {
+        const result = await job.preAggregator?.();
+        controller.signal.throwIfAborted();
+        return job.handler(result?.data ?? [], context);
+      };
+      // Promise.race does not cancel an in-flight provider call. Keep the
+      // overlap guard until all outstanding work actually settles.
+      if (job.preventOverlap !== false) this.unfinished.add(job.id);
+      const work = execute().finally(() => this.unfinished.delete(job.id));
+      const summary = await Promise.race([work, deadline]).finally(() => clearTimeout(timer));
       const durationMs = Date.now() - startedAt.getTime();
       const nextRun = getNextRun(job.trigger);
 
       const log = this.metrics.recordSuccess(job.id, runId, durationMs, summary.recordsProcessed, nextRun || undefined);
+      const failed = summary.details?.failed;
+      if (typeof failed === "number" && Number.isSafeInteger(failed) && failed > 0) {
+        log.failedDeliveries = failed;
+        this.logger.warn("Delivery failures recorded", { jobId: job.id, failed });
+      }
+      await this.saveRun?.(log).catch(() => this.logger.warn("Cron history unavailable"));
       this.jobStatuses.set(job.id, "SUCCESS");
 
       this.logger.info(`Job completed successfully: '${job.name}' (${job.id}) in ${durationMs}ms`, {
@@ -274,7 +286,10 @@ export class CronEngine {
       const durationMs = Date.now() - startedAt.getTime();
       const retryLimit = job.retryLimit ?? 3;
 
-      if (attempt < retryLimit) {
+      const nextRun = getNextRun(job.trigger);
+      const log = this.metrics.recordFailure(job.id, runId, durationMs, error, nextRun || undefined);
+      await this.saveRun?.(log).catch(() => this.logger.warn("Cron history unavailable"));
+      if (attempt < retryLimit && !this.unfinished.has(job.id)) {
         this.jobStatuses.set(job.id, "RETRYING");
         const retryDelay = job.retryDelayMs ?? 5000;
         this.logger.warn(`Job '${job.id}' failed (Attempt ${attempt}/${retryLimit}). Retrying in ${retryDelay}ms... Error: ${error.message}`);
@@ -287,11 +302,9 @@ export class CronEngine {
         return this.executeJob(job, attempt + 1);
       }
 
-      const nextRun = getNextRun(job.trigger);
-      const log = this.metrics.recordFailure(job.id, runId, durationMs, error, nextRun || undefined);
       this.jobStatuses.set(job.id, "FAILED");
 
-      this.logger.error(`Job failed permanently after ${attempt} attempts: '${job.name}' (${job.id})`, error);
+      this.logger.error(`Job failed after ${attempt} attempts: '${job.name}' (${job.id})`, error);
 
       if (this.listeners.onJobFailure) {
         this.listeners.onJobFailure(job, error, log);
@@ -327,5 +340,5 @@ export class CronEngine {
   }
 }
 
-export const globalCronEngine = new CronEngine();
+export const globalCronEngine = new CronEngine(defaultMetrics, defaultLogger, persistJobRun);
 

@@ -21,6 +21,18 @@ it("keeps admin accounts out of tutor profile and preserves tutor deep links", a
   expect(portalDestination("/tutor", "/tutor#profile")).toBe("/tutor#profile");
 });
 
+it("does not amplify an overloaded production auth service", async () => {
+  vi.stubEnv("NODE_ENV", "production");
+  try {
+    const transport = vi.fn().mockResolvedValue(new Response(null, { status: 503 }));
+    vi.stubGlobal("fetch", transport);
+    const response = await middleware(request("/learning"));
+    expect(response.status).toBe(503);
+    expect(response.headers.get("Retry-After")).toBe("5");
+    expect(transport).toHaveBeenCalledOnce();
+  } finally { vi.unstubAllEnvs(); }
+});
+
 it("waits for a valid session after a transient outage", async () => {
   const transport = vi.fn().mockResolvedValueOnce(new Response(null, { status: 503 }))
     .mockResolvedValueOnce(Response.json({ role: "TUTOR" }));

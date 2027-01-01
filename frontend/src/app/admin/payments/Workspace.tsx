@@ -13,7 +13,6 @@ import drawer from "../learners/actions.module.css";
 import { indiaDay, type Profile } from "@shared/lib/admin-learners";
 import {
   failedPayment,
-  paidPayment,
   pendingPayment,
   type PaymentDirectory,
   type PaymentRow,
@@ -115,32 +114,14 @@ function Pager({
   );
 }
 type Save = (body: object) => Promise<boolean>;
-function Overview({ data, save, busy }: { data: PaymentDirectory; save: Save; busy: boolean }) {
+type Filters = { tab: string; page: number; course: string; period: string; q: string };
+type ListProps = { data: PaymentDirectory; save: Save; busy: boolean; filters: Filters; update: (patch: Partial<Filters>) => void };
+function Overview({ data, save, busy, filters, update }: ListProps) {
   const { date, money } = useAdminRecordFormat();
   const { date: timestamp } = useAdminFormat();
-  const params = useSearchParams();
-  const [q, setQ] = useState(params.get("q") || ""),
-    [course, setCourse] = useState(""),
-    [period, setPeriod] = useState(""),
-    [tab, setTab] = useState(params.get("status") === "Failed" ? "Failed" : "All"),
-    [page, setPage] = useState(0);
+  const { q, course, period, tab, page: current } = filters;
   const tabs = ["All", "Paid", "Pending", "Failed", "Check payment"];
-  const match = (row: PaymentRow, t: string) =>
-    t === "All" ||
-    (t === "Paid" && paidPayment(row)) ||
-    (t === "Pending" && pendingPayment(row)) ||
-    (t === "Failed" && failedPayment(row)) ||
-    (t === "Check payment" && row.status.startsWith("Check"));
-  const rows = data.rows.filter(
-    (r) =>
-      (!course || r.course === course) &&
-      (!period || (!!r.date && indiaDay(new Date(r.date)).startsWith(period))) &&
-      [r.name, r.parent, r.studentId, r.id, r.reference, r.orderId].some((v) =>
-        v?.toLowerCase().includes(q.toLowerCase().trim()),
-      ),
-  );
-  const filtered = rows.filter((r) => match(r, tab)),
-    current = Math.min(page, Math.max(0, Math.ceil(filtered.length / 7) - 1));
+  const filtered = data.rows;
   return (
     <>
       <Heading title="Payments" subtitle="Paid, pending and failed payments for every learner.">
@@ -170,8 +151,7 @@ function Overview({ data, save, busy }: { data: PaymentDirectory; save: Save; bu
           className={s.card}
           style={{ textAlign: "left" }}
           onClick={() => {
-            setTab("Failed");
-            setPage(0);
+            update({ tab: "Failed", page: 0 });
           }}
         >
           <div className={s.row}>
@@ -202,8 +182,7 @@ function Overview({ data, save, busy }: { data: PaymentDirectory; save: Save; bu
               value={q}
               placeholder="Search by learner, parent, student ID or payment ID"
               onChange={(e) => {
-                setQ(e.target.value);
-                setPage(0);
+                update({ q: e.target.value, page: 0 });
               }}
             />
           </label>
@@ -211,12 +190,11 @@ function Overview({ data, save, busy }: { data: PaymentDirectory; save: Save; bu
             aria-label="Course"
             value={course}
             onChange={(e) => {
-              setCourse(e.target.value);
-              setPage(0);
+              update({ course: e.target.value, page: 0 });
             }}
           >
             <option value="">Course</option>
-            {[...new Set(data.rows.map((r) => r.course))].sort().map((v) => (
+            {(data.courses ?? []).map((v) => (
               <option key={v}>{v}</option>
             ))}
           </select>
@@ -224,14 +202,11 @@ function Overview({ data, save, busy }: { data: PaymentDirectory; save: Save; bu
             aria-label="Date"
             value={period}
             onChange={(e) => {
-              setPeriod(e.target.value);
-              setPage(0);
+              update({ period: e.target.value, page: 0 });
             }}
           >
             <option value="">Date</option>
-            {[...new Set(data.rows.flatMap((r) => (r.date ? [indiaDay(new Date(r.date)).slice(0, 7)] : [])))]
-              .sort()
-              .reverse()
+            {(data.months ?? [])
               .map((v) => (
                 <option key={v}>{v}</option>
               ))}
@@ -243,11 +218,10 @@ function Overview({ data, save, busy }: { data: PaymentDirectory; save: Save; bu
               key={t}
               aria-pressed={t === tab}
               onClick={() => {
-                setTab(t);
-                setPage(0);
+                update({ tab: t, page: 0 });
               }}
             >
-              {t} <span>{rows.filter((r) => match(r, t)).length}</span>
+              {t} <span>{data.counts?.[t] ?? 0}</span>
             </button>
           ))}
         </div>
@@ -261,7 +235,7 @@ function Overview({ data, save, busy }: { data: PaymentDirectory; save: Save; bu
               </tr>
             </thead>
             <tbody>
-              {filtered.slice(current * 7, current * 7 + 7).map((r) => (
+              {filtered.map((r) => (
                 <tr key={r.key}>
                   <td>
                     <Learner row={r} />
@@ -299,7 +273,7 @@ function Overview({ data, save, busy }: { data: PaymentDirectory; save: Save; bu
             </tbody>
           </table>
         </div>
-        <Pager page={current} setPage={setPage} total={filtered.length} />
+        <Pager page={current} setPage={page => update({ page })} total={data.total ?? 0} />
       </section>
       <small>
         MongoDB ledger · Updated {timestamp(data.checkedAt, { timeStyle: "medium" })} ·{" "}
@@ -428,23 +402,11 @@ function ReminderControls({
     </section>
   );
 }
-function Pending({ data, save, busy }: { data: PaymentDirectory; save: Save; busy: boolean }) {
+function Pending({ data, save, busy, filters, update }: ListProps) {
   const { date, money } = useAdminRecordFormat();
-  const [tab, setTab] = useState("All pending"),
-    [page, setPage] = useState(0),
-    [ids, setIds] = useState<string[]>([]);
-  const all = data.rows.filter(pendingPayment),
-    today = indiaDay(),
-    end = indiaDay(new Date(Date.now() + 7 * 86400000));
-  const filter = (r: PaymentRow, t: string) =>
-    t === "All pending" ||
-    (!!r.date &&
-      (t === "Overdue"
-        ? indiaDay(new Date(r.date)) < today
-        : indiaDay(new Date(r.date)) >= today && indiaDay(new Date(r.date)) <= end));
-  const rows = all.filter((r) => filter(r, tab)),
-    current = Math.min(page, Math.max(0, Math.ceil(rows.length / 5) - 1)),
-    selected = all.filter((r) => ids.includes(r.key));
+  const { tab, page: current } = filters;
+  const [selected, setSelected] = useState<PaymentRow[]>([]);
+  const rows = data.rows, today = indiaDay();
   return (
     <>
       <Heading
@@ -461,11 +423,10 @@ function Pending({ data, save, busy }: { data: PaymentDirectory; save: Save; bus
                 key={t}
                 aria-pressed={tab === t}
                 onClick={() => {
-                  setTab(t);
-                  setPage(0);
+                  update({ tab: t, page: 0 });
                 }}
               >
-                {t} <span>{all.filter((r) => filter(r, t)).length}</span>
+                {t} <span>{data.counts?.[t] ?? 0}</span>
               </button>
             ))}
           </div>
@@ -479,18 +440,18 @@ function Pending({ data, save, busy }: { data: PaymentDirectory; save: Save; bus
                 </tr>
               </thead>
               <tbody>
-                {rows.slice(current * 5, current * 5 + 5).map((r) => (
+                {rows.map((r) => (
                   <tr key={r.key}>
                     <td>
                       <input
                         type="checkbox"
                         aria-label={"Select " + r.name}
                         style={{ accentColor: "#ff682b" }}
-                        checked={ids.includes(r.key)}
+                        checked={selected.some(item => item.key === r.key)}
                         disabled={!r.preview}
                         onChange={(e) =>
-                          setIds((prev) =>
-                            e.target.checked ? [...prev, r.key] : prev.filter((id) => id !== r.key),
+                          setSelected((prev) =>
+                            e.target.checked ? [...prev, r] : prev.filter(item => item.key !== r.key),
                           )
                         }
                       />
@@ -521,7 +482,7 @@ function Pending({ data, save, busy }: { data: PaymentDirectory; save: Save; bus
             </table>
           </div>
           <small>{selected.length} selected</small>
-          <Pager page={current} setPage={setPage} total={rows.length} size={5} />
+          <Pager page={current} setPage={page => update({ page })} total={data.total ?? 0} size={5} />
         </section>
         <ReminderControls rows={selected} save={save} busy={busy} />
       </div>
@@ -663,13 +624,11 @@ function Review({
     </dialog>
   );
 }
-function Refunds({ data, save, busy }: { data: PaymentDirectory; save: Save; busy: boolean }) {
+function Refunds({ data, save, busy, filters, update }: ListProps) {
   const { date, money } = useAdminRecordFormat();
-  const [tab, setTab] = useState("Requests"),
-    [page, setPage] = useState(0),
-    [row, setRow] = useState<RefundRow>();
-  const rows = data.refunds.filter((r) => r.decision === tab),
-    current = Math.min(page, Math.max(0, Math.ceil(rows.length / 7) - 1));
+  const { tab, page: current } = filters;
+  const [row, setRow] = useState<RefundRow>();
+  const rows = data.refunds;
   return (
     <>
       <Heading
@@ -685,11 +644,10 @@ function Refunds({ data, save, busy }: { data: PaymentDirectory; save: Save; bus
               key={t}
               aria-pressed={tab === t}
               onClick={() => {
-                setTab(t);
-                setPage(0);
+                update({ tab: t, page: 0 });
               }}
             >
-              {t} <span>{data.refunds.filter((r) => r.decision === t).length}</span>
+              {t} <span>{data.counts?.[t] ?? 0}</span>
             </button>
           ))}
         </div>
@@ -703,7 +661,7 @@ function Refunds({ data, save, busy }: { data: PaymentDirectory; save: Save; bus
               </tr>
             </thead>
             <tbody>
-              {rows.slice(current * 7, current * 7 + 7).map((r) => (
+              {rows.map((r) => (
                 <tr key={r.id}>
                   <td>
                     <Learner row={r} />
@@ -733,7 +691,7 @@ function Refunds({ data, save, busy }: { data: PaymentDirectory; save: Save; bus
             </tbody>
           </table>
         </div>
-        <Pager page={current} setPage={setPage} total={rows.length} />
+        <Pager page={current} setPage={page => update({ page })} total={data.total ?? 0} />
       </section>
       {row && <Review row={row} close={() => setRow(undefined)} save={save} busy={busy} />}
     </>
@@ -1006,10 +964,21 @@ function PaymentDetail({
   );
 }
 export default function Workspace() {
+  const params = useSearchParams();
+  return <Directory key={params.toString()} />;
+}
+
+function Directory() {
   const params = useSearchParams(),
     router = useRouter(),
     view = params.get("view") || "",
     key = params.get("key");
+  const [filters, setFilters] = useState<Filters>({
+    tab: view === "pending" ? "All pending" : view === "refunds" ? "Requests" : params.get("status") === "Failed" ? "Failed" : "All",
+    page: 0, course: "", period: "", q: params.get("q") || "",
+  });
+  const update = (patch: Partial<Filters>) => setFilters(prev => ({ ...prev, ...patch }));
+  const query = new URLSearchParams({ ...filters, page: String(filters.page), view, key: key || "" }).toString();
   const [data, setData] = useState<PaymentDirectory>(),
     [error, setError] = useState(""),
     [message, setMessage] = useState(""),
@@ -1022,23 +991,28 @@ export default function Workspace() {
       if (running) return;
       running = true;
       try {
-        const d = await request<PaymentDirectory>();
-        if (active) setData(d);
+        const d = await request<PaymentDirectory>("?" + query);
+        if (active) {
+          const last = Math.max(0, Math.ceil((d.total ?? 0) / (view === "pending" ? 5 : 7)) - 1);
+          if (filters.page > last) update({ page: last });
+          else setData(d);
+        }
       } catch (e) {
         if (active) setError((e as Error).message);
       } finally {
         running = false;
       }
     }
-    void load();
+    const debounce = setTimeout(() => void load(), filters.q ? 250 : 0);
     const timer = setInterval(() => {
       if (!document.hidden) void load();
-    }, 30000);
+    }, 90000);
     return () => {
       active = false;
+      clearTimeout(debounce);
       clearInterval(timer);
     };
-  }, [revision]);
+  }, [revision, query, filters.page, filters.q, view]);
   const row = data?.rows.find((r) => r.key === key);
   async function save(body: object) {
     if (busy) return false;
@@ -1074,9 +1048,9 @@ export default function Workspace() {
           {!data ? (
             <p>Loading payments…</p>
           ) : view === "pending" ? (
-            <Pending data={data} save={save} busy={busy} />
+            <Pending key={revision} data={data} save={save} busy={busy} filters={filters} update={update} />
           ) : view === "refunds" ? (
-            <Refunds data={data} save={save} busy={busy} />
+            <Refunds data={data} save={save} busy={busy} filters={filters} update={update} />
           ) : key ? (
             row ? (
               <PaymentDetail key={key} row={row} view={view} save={save} busy={busy} revision={revision} />
@@ -1089,7 +1063,7 @@ export default function Workspace() {
               </section>
             )
           ) : (
-            <Overview data={data} save={save} busy={busy} />
+            <Overview data={data} save={save} busy={busy} filters={filters} update={update} />
           )}
         </main>
       }

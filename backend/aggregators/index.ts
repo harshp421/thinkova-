@@ -1,6 +1,6 @@
-import { scheduledClassReminder } from "../lib/tutor-class-sessions";
+import { scheduledClassRemindersBatch } from "../lib/tutor-class-sessions";
 import { indiaDay } from "@shared/lib/admin-learners";
-import { allowsLive } from "../lib/enrolment-access";
+import { allowsLive, paused } from "../lib/enrolment-access";
 import type { PreAggregatorResult } from "../cron/types";
 import type {
   AbandonedCartRecord,
@@ -12,7 +12,8 @@ import type {
   RefundRecord,
   WeeklyAssessmentRecord,
 } from "./types";
-import { dbManager } from "../database/client";
+import { dbManager, dbRouter } from "../database/client";
+import type { CohortBatchEntity, CourseEntity, TutorEntity } from "../database/types";
 
 function formatPaiseToRupees(amountInPaise: number): string {
   const rupees = Math.round(amountInPaise / 100);
@@ -28,13 +29,19 @@ export const preAggregators: PreAggregatorCollection = {
   abandonedCarts: async (thresholdMinutes: number = 60): Promise<PreAggregatorResult<AbandonedCartRecord>> => {
     const rawOrders = await dbManager.commerce.getOrdersAwaitingPayment(thresholdMinutes);
     const records: AbandonedCartRecord[] = [];
+    const occupancy = new Map<string, number>();
 
     for (const item of rawOrders) {
       const school = item.student.schoolUid ? await dbManager.schools.findByUid(item.student.schoolUid) : null;
       const batch = await dbManager.schools.getBatch(item.enrollment.cohortBatchId);
 
       const maxCap = batch?.maxCapacity ?? 25;
-      const confirmed = batch?.confirmedStudentsCount ?? 0;
+      if (batch && !occupancy.has(batch.id)) {
+        const terms = await dbManager.commerce.getEnrollmentsByBatchId(batch.id);
+        occupancy.set(batch.id, terms.filter(e =>
+          (e.status === "ENROLLED" || e.status === "PENDING_PAYMENT") && !paused(e)).length);
+      }
+      const confirmed = batch ? occupancy.get(batch.id)! : 0;
       const seatsRemaining = Math.max(0, maxCap - confirmed);
 
       records.push({
@@ -284,15 +291,75 @@ export const preAggregators: PreAggregatorCollection = {
     }
 
     const records: ClassReminderRecord[] = [];
+    const liveLearners = activeLearners.filter((learner) => allowsLive(learner.enrollment));
+    if (liveLearners.length === 0) {
+      return {
+        data: [],
+        count: 0,
+        metadata: {
+          filterDate: targetDateStr || "today",
+          resolvedDateDisplay: istDateString,
+          matchedSessionsCount: 0,
+          queryExecutedAt: new Date().toISOString(),
+        },
+      };
+    }
 
-    for (const learner of activeLearners) {
+    // Batch-fetch all referenced batches, courses, scheduled sessions, and tutors up front
+    // so reminder aggregation stays O(1) DB round-trips regardless of learner count.
+    const batchIds = [...new Set(liveLearners.map((l) => l.enrollment.cohortBatchId).filter(Boolean))];
+    const courseIds = [
+      ...new Set(
+        liveLearners.flatMap((l) => {
+          const raw = (l.enrollment.courseId || "robotics-starter").trim();
+          return [raw, raw.toLowerCase()];
+        }),
+      ),
+    ];
+    const [batchRows, courseRows] = await Promise.all([
+      batchIds.length
+        ? dbRouter.find<CohortBatchEntity>("batches", { id: { $in: batchIds } }, undefined, "schools")
+        : Promise.resolve([] as CohortBatchEntity[]),
+      courseIds.length
+        ? dbRouter.find<CourseEntity>("courses", { id: { $in: courseIds } }, undefined, "schools")
+        : Promise.resolve([] as CourseEntity[]),
+    ]);
+    const batches = new Map<string, CohortBatchEntity>(batchRows.map((b) => [b.id, b]));
+    const courses = new Map<string, CourseEntity>(courseRows.map((c) => [c.id.toLowerCase(), c]));
+
+    const managedPairs: Array<{ batchId: string; courseId: string }> = [];
+    for (const learner of liveLearners) {
+      const batch = learner.enrollment.cohortBatchId ? batches.get(learner.enrollment.cohortBatchId) : undefined;
+      if (batch?.scheduleManaged) {
+        managedPairs.push({ batchId: batch.id, courseId: learner.enrollment.courseId || "robotics-starter" });
+      }
+    }
+    const sessions = await scheduledClassRemindersBatch(managedPairs, deliveryDate);
+
+    const tutorIds = [
+      ...new Set(
+        [
+          ...batchRows.map((b) => b.tutorId),
+          ...[...sessions.values()].map((s) => s?.tutorId),
+        ].filter((id): id is string => Boolean(id)),
+      ),
+    ];
+    const tutorRows = tutorIds.length
+      ? await dbRouter.find<TutorEntity>(
+          "tutors",
+          { id: { $in: tutorIds } },
+          { exclude: ["photo"] },
+          "schools",
+        )
+      : [];
+    const tutors = new Map<string, TutorEntity>(tutorRows.map((t) => [t.id, t]));
+
+    for (const learner of liveLearners) {
       const { enrollment, student, user, progress } = learner;
-      if (!allowsLive(enrollment)) continue;
 
       // 1. Resolve student's batch schedule
-      const batch = enrollment.cohortBatchId
-        ? await dbManager.schools.getBatch(enrollment.cohortBatchId)
-        : null;
+      const id = enrollment.cohortBatchId;
+      const batch = id ? batches.get(id) ?? null : null;
 
       const batchDay = (batch?.dayOfWeek || "").toLowerCase();
 
@@ -316,10 +383,10 @@ export const preAggregators: PreAggregatorCollection = {
 
       // 3. Resolve student's course and curriculum level in progress
       const courseId = enrollment.courseId || "robotics-starter";
-      const course = await dbManager.schools.getCourseById(courseId);
-      const scheduled = batch?.scheduleManaged ?
-        await scheduledClassReminder(batch.id, courseId, deliveryDate) : null;
-      if(batch?.scheduleManaged&&!scheduled) continue;
+      const course = courses.get(courseId.trim().toLowerCase());
+      const key = JSON.stringify([batch?.id, courseId]);
+      const scheduled = batch?.scheduleManaged ? sessions.get(key) ?? null : null;
+      if (batch?.scheduleManaged && !scheduled) continue;
       const currentLevel = scheduled?.weekNumber || progress?.currentWeek || enrollment.currentLevel || 1;
 
       const planItem = course?.weeklyPlan?.find((w) => w.week === currentLevel);
@@ -327,7 +394,8 @@ export const preAggregators: PreAggregatorCollection = {
         ? `Level ${currentLevel}: ${planItem.title}`
         : `${course?.title || "STEM & Robotics Program"} - Level ${currentLevel}: Hands-on Lab`);
 
-      const tutor = batch ? await dbManager.schools.getTutor(scheduled?.tutorId || batch.tutorId) : null;
+      const tutorId = scheduled?.tutorId || batch?.tutorId;
+      const tutor = tutorId ? tutors.get(tutorId) ?? null : null;
       const classTime = scheduled ? scheduled.time : batch?.startTime && batch?.endTime
         ? `${batch.startTime} – ${batch.endTime} IST`
         : "5:00 PM – 6:30 PM IST";

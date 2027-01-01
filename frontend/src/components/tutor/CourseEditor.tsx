@@ -473,7 +473,8 @@ export function Tests({ revising, data: d, index, pick, update, save }: Props & 
         <b>Learn & Play</b>
         <progress max={d.levels.length} value={d.levels.filter(complete).length} />
         <small>
-          {d.levels.filter(complete).length} of {d.levels.length} levels · publish needs all {d.levels.length}
+          {d.levels.filter(complete).length} of {d.levels.length}{" "}
+          {d.levels.length === 1 ? "level" : "levels"} · publish needs all {d.levels.length}
         </small>
       </section>
       <section>
@@ -618,7 +619,8 @@ export function Tests({ revising, data: d, index, pick, update, save }: Props & 
         {error && <p role="alert">{error}</p>}
         <footer>
           <small>
-            {l.questions.length} questions · {Math.ceil(l.questions.length * 1.5)} min
+            {l.questions.length} {l.questions.length === 1 ? "question" : "questions"} ·{" "}
+            {Math.ceil(l.questions.length * 1.5)} min
           </small>
           <button onClick={() => save(d)}>Save draft</button>
           <button
@@ -671,7 +673,8 @@ export function Preview({ row, release = false, showLegacyPricing = true, showAn
             </p>
           ))}
           <small>
-            Test after {l.opens} lessons · {l.retries || "Unlimited"} retries
+            Test after {l.opens} {l.opens === 1 ? "lesson" : "lessons"} ·{" "}
+            {l.retries ? `${l.retries} ${l.retries === 1 ? "retry" : "retries"}` : "Unlimited retries"}
           </small>
           {l.questions.map((q, j) => (
             <details key={j}>

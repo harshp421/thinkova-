@@ -70,7 +70,7 @@ export async function studentCertificate(studentId: string, requestedCourse?: st
     dbManager.schools.getCourseById(courseId),
     enrollmentProgress(enrollment, enrollments),
     enrollment.cohortBatchId ? dbManager.schools.getBatch(enrollment.cohortBatchId) : Promise.resolve(null),
-    dbRouter.find<SubmissionDoc>("build_submissions", { studentId, courseId, termId: enrollment.id }, undefined, "commerce"),
+    dbRouter.find<SubmissionDoc>("build_submissions", { studentId, courseId, termId: enrollment.id }, { exclude: ["files.data"] }, "commerce"),
     dbManager.commerce.getAssessmentsByStudentId(studentId),
     hasManagedGames
       ? readAttempts({ studentId, enrollmentId: enrollment.id }).catch(() => [] as LearningAttempt[])

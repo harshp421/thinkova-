@@ -141,7 +141,7 @@ function Basics({
           <select name="count" defaultValue={initial?.levels.length || 4}>
             {Array.from({ length: 52 }, (_, i) => (
               <option key={i} disabled={i + 1 < (initial?.levels.length || 1)} value={i + 1}>
-                {i + 1} levels
+                {i + 1} {i === 0 ? "level" : "levels"}
               </option>
             ))}
           </select>
@@ -482,7 +482,10 @@ export function CourseBuilder() {
                     <h3>Pricing</h3>
                     <p>Parents see this price in Explore and at checkout.</p>
                     <Price label="Full price" value={d.price} set={(price) => update({ ...d, price })} />
-                    <small>One payment, full access to all {d.levels.length} levels.</small>
+                    <small>
+                      One payment, full access to{" "}
+                      {d.levels.length === 1 ? "1 level" : `all ${d.levels.length} levels`}.
+                    </small>
                     <hr />
                     <div className={s.line}>
                       <div>
@@ -592,8 +595,12 @@ export function CourseBuilder() {
                 <div>
                   Content
                   <b>
-                    {d.levels.length} levels · {counts(current)} lessons ·{" "}
-                    {d.levels.filter((l) => l.ready).length} level tests
+                    {d.levels.length} {d.levels.length === 1 ? "level" : "levels"} · {counts(current)}{" "}
+                    {counts(current) === 1 ? "lesson" : "lessons"} ·{" "}
+                    {(() => {
+                      const readyCount = d.levels.filter((l) => l.ready).length;
+                      return `${readyCount} ${readyCount === 1 ? "level test" : "level tests"}`;
+                    })()}
                   </b>
                 </div>
               </div>

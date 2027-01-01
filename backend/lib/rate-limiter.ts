@@ -203,13 +203,27 @@ local oldest = redis.call("ZRANGE", KEYS[1], 0, 0, "WITHSCORES")
 return {allowed, limit - count, tonumber(oldest[2]) + window, now}
 `;
 
-export async function checkSharedRateLimit(pathname: string, headers: Headers): Promise<RateLimitResult | null> {
-  const rule = ruleFor(pathname);
+// Keep school NAT traffic separate. Only the signed user id supplied by
+// middleware can select an account bucket. Public routes remain IP limited.
+const dashboardLimits: Record<string, RateLimitRule> = {
+  "/api/learning": { maxRequests: 300, windowSeconds: 60 },
+  "/api/admin": { maxRequests: 300, windowSeconds: 60 },
+  "/api/tutor/videos": { maxRequests: 600, windowSeconds: 60 },
+};
+export function dashboardBucket(pathname: string) {
+  return Object.keys(dashboardLimits).find(prefix => pathname === prefix || pathname.startsWith(prefix + "/"));
+}
+
+export async function checkSharedRateLimit(pathname: string, headers: Headers, signedUserId?: string): Promise<RateLimitResult | null> {
+  const prefix = dashboardBucket(pathname);
+  const explicit = ruleFor(pathname);
+  const rule = explicit ?? (prefix && signedUserId ? dashboardLimits[prefix] : undefined);
+  const bucket = prefix && signedUserId && !explicit ? prefix + ":user:" + signedUserId : undefined;
   if (!rule) return null;
   const url = process.env.UPSTASH_REDIS_REST_URL?.trim();
   const token = process.env.UPSTASH_REDIS_REST_TOKEN?.trim();
   if (!url && !token && process.env.THINKOVA_MULTI_REPLICA !== "true") {
-    return checkRateLimit(pathname, headers, rule);
+    return checkRateLimit(bucket ?? pathname, bucket ? new Headers() : headers, rule);
   }
   if (!url?.startsWith("https://") || !token) throw Error("Shared rate limiter unavailable.");
   const clientIp = getClientIp(headers);
@@ -217,7 +231,7 @@ export async function checkSharedRateLimit(pathname: string, headers: Headers): 
   const response = await fetch(url, {
     method: "POST",
     headers: { authorization: "Bearer " + token, "content-type": "application/json" },
-    body: JSON.stringify(["EVAL", redisWindow, 1, namespace + ":rate:" + pathname + ":" + clientIp,
+    body: JSON.stringify(["EVAL", redisWindow, 1, namespace + ":rate:" + (bucket ?? pathname + ":" + clientIp),
       rule.windowSeconds * 1000, rule.maxRequests, crypto.randomUUID()]),
     cache: "no-store",
     redirect: "error",

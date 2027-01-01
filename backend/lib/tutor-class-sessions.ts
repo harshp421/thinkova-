@@ -222,7 +222,7 @@ export function listTutorClasses(req: NextRequest) {
       tutorForAccount(db, account),
       generatedSchoolIds(db),
     ]);
-    const activityWrite = tutor
+    const activityWrite = tutor && !query.has("refresh") && !Number(query.get("offset"))
       ? dashboard(db).collection<{ _id: string }>("tutor_activity").updateOne(
           { _id: `${tutor.id}:${new Date().toISOString().slice(0, 10)}` },
           { $setOnInsert: { tutorId: tutor.id, day: new Date().toISOString().slice(0, 10) } },
@@ -254,9 +254,17 @@ export function listTutorClasses(req: NextRequest) {
     }));
     const upcoming = query.get("view") === "upcoming";
     const completed = query.get("view") === "completed";
-    if (scope.length) await closeEndedClasses(db, { $or: scope });
+    const month = query.get("month");
+    if (month && !/^20\d{2}-(0[1-9]|1[0-2])$/.test(month)) throw new ClassError(400, "Invalid month.");
+    const first = month + "-01";
+    const window = month ? { $and: [{ $or: [
+      { startsAt: { $gte: indiaSlot(addDays(first, -7)), $lt: indiaSlot(addDays(first, 39)) } },
+      { status: "ONGOING" as const },
+      ...(query.get("selected") ? [{ id: query.get("selected")! }] : []),
+    ] }] } : {};
+    if (scope.length && !offset) await closeEndedClasses(db, { $or: scope, ...window });
     const rows = scope.length ? await dashboard(db).collection<StoredClass>("class_sessions").find({
-      $or: scope, ...(upcoming ? { status: { $in: ["SCHEDULED", "ONGOING"] }, endsAt: { $gt: new Date() } } : completed ? { status: "COMPLETED" } : {})
+      $or: scope, ...window, ...(upcoming ? { status: { $in: ["SCHEDULED", "ONGOING"] }, endsAt: { $gt: new Date() } } : completed ? { status: "COMPLETED" } : {})
     }).sort({ startsAt: upcoming ? 1 : -1, _id: -1 }).skip(offset).limit(51).toArray() : [];
     const completedIds = rows.filter(row => row.status === "COMPLETED").map(row => row.id);
     const [publishedList, tutorTotals] = await Promise.all([
@@ -499,34 +507,27 @@ export async function studentLiveClasses(req: NextRequest) {
               ...(item.enrolledAt && { endsAt: { $gte: new Date(item.enrolledAt) } }),
             })),
           }).sort({ startsAt: 1, id: 1 }).limit(201).toArray();
-          const assignments = new Map<string, Promise<boolean>>();
-          const visible = await Promise.all(rows.slice(0, 200).map(async row => {
-            if (row.status !== "COMPLETED") {
-              if (row.googleMeetClosing || row.endsAt <= now) return null;
-              const key = JSON.stringify([row.batchId, row.courseId, row.tutorId, row.isSubstitution === true]);
-              let assigned = assignments.get(key);
-              if (!assigned) {
-                assigned = hasActiveClassAssignment(db, row);
-                assignments.set(key, assigned);
-              }
-              if (!await assigned) return null;
-            }
+          const visibleRows = rows.slice(0, 200).filter(row => row.status === "COMPLETED" || (!row.googleMeetClosing && row.endsAt > now));
+          const assigned = await activeAssignments(db, visibleRows.filter(row => row.status !== "COMPLETED"));
+          const visible = visibleRows.map(row => {
+            if (row.status !== "COMPLETED" && !assigned(row)) return null;
             const { id, title, startsAt, endsAt, status } = row;
             return { id, title, startsAt, endsAt, status };
-          }));
+          });
           return response({ success: true, classes: visible.filter(Boolean), truncated: rows.length > 200 });
         }
         const loadReplays = () => replayScope.length ? publications(db).find({ unpublishedAt: { $exists: false }, $or: replayScope.flatMap(e => [
           ...(e.batchId ? [{ courseId: e.courseId, batchId: e.batchId }] : []), { courseId: e.courseId, batchId: { $exists: false } },
         ]) }, { projection: { title: 1, videoUrl: 1, courseTitle: 1, weekNumber: 1 } }).sort({ publishedAt: -1 }).limit(50).toArray() : Promise.resolve([]);
         if (req.nextUrl.searchParams.get("recordings") === "1") return response({ success: true, replays: await loadReplays() });
-        if (scope.length) await closeEndedClasses(db, { $or: scope }, now);
-        const rows = scope.length ? await classes.find({
-          $or: scope, status: { $in: ["SCHEDULED", "ONGOING"] }, endsAt: { $gte: now }, googleMeetClosing: { $exists: false },
-        }).sort({ startsAt: 1 }).limit(25).toArray() : [];
-        const eligible = await Promise.all(rows.map(async row => await hasActiveClassAssignment(db, row) ? {
+        // Active-only reads already exclude ended sessions. History and the
+        // completion job still finalize ended records when needed.
+        if (scope.length && req.nextUrl.searchParams.get("activeOnly") !== "1" &&
+            !req.nextUrl.pathname.endsWith("/live-classes")) await closeEndedClasses(db, { $or: scope }, now);
+        const { rows, assigned } = await upcomingPage(db, scope, now);
+        const eligible = rows.map(row => row.endsAt > now && assigned(row) ? {
           id: row.id, weekNumber:row.weekNumber,status:row.status, hostName:row.hostName, title: row.title, startsAt: row.startsAt, endsAt: row.endsAt, timezone: row.timezone, provider: row.provider,
-        } : null));
+        } : null);
         const sessions=eligible.filter(item=>item!==null);
         if(req.nextUrl.pathname.endsWith("/live-classes")){
           const upcomingSchedule=sessions.map(c=>({
@@ -540,15 +541,17 @@ export async function studentLiveClasses(req: NextRequest) {
         if (req.nextUrl.searchParams.get("activeOnly") === "1") {
           return response({ success: true, classes: sessions });
         }
-        const replays = await loadReplays();
         const historyScope = enrollments.filter(allowsLive).map(item => ({
           batchId: item.cohortBatchId, courseId: item.courseId!,
           ...(item.enrolledAt && { endsAt: { $gte: new Date(item.enrolledAt) } }),
         }));
-        const completedClasses = historyScope.length ? await classes.find({
-          $or: historyScope, status: "COMPLETED",
-        }, { projection: { _id: 0, id: 1, title: 1, weekNumber: 1, startsAt: 1, endsAt: 1, timezone: 1, status: 1 } })
-          .sort({ endsAt: -1 }).limit(25).toArray() : [];
+        const [replays, completedClasses] = await Promise.all([
+          loadReplays(),
+          historyScope.length ? classes.find({
+            $or: historyScope, status: "COMPLETED",
+          }, { projection: { _id: 0, id: 1, title: 1, weekNumber: 1, startsAt: 1, endsAt: 1, timezone: 1, status: 1 } })
+            .sort({ endsAt: -1 }).limit(25).toArray() : Promise.resolve([]),
+        ]);
         return response({ success: true, classes: sessions, completedClasses, replays });
       }
       if (typeof body?.classId !== "string" || !classId.safeParse(body.classId).success || !scope.length) throw new ClassError(404, "Class unavailable.");
@@ -573,6 +576,55 @@ export async function studentLiveClasses(req: NextRequest) {
   }
 }
 
+// Share only the outstanding read of a common timetable. Student ownership,
+// current entitlement and meeting admission remain per-request checks.
+const listings = new WeakMap<Db, Map<string, ReturnType<typeof readUpcoming>>>();
+type UpcomingScope = { batchId?: string; courseId: string };
+async function readUpcoming(db: Db, scope: UpcomingScope[], now: Date) {
+  const rows = scope.length ? await dashboard(db).collection<StoredClass>("class_sessions").find({
+    $or: scope, status: { $in: ["SCHEDULED", "ONGOING"] }, endsAt: { $gt: now }, googleMeetClosing: { $exists: false },
+  }, { projection: { _id: 0, id: 1, weekNumber: 1, status: 1, hostName: 1, title: 1, startsAt: 1,
+    endsAt: 1, timezone: 1, provider: 1, batchId: 1, courseId: 1, tutorId: 1, isSubstitution: 1 } })
+    .sort({ startsAt: 1, id: 1 }).limit(25).toArray() : [];
+  return { rows, assigned: await activeAssignments(db, rows) };
+}
+
+async function upcomingPage(db: Db, scope: UpcomingScope[], now: Date) {
+  let pending = listings.get(db);
+  if (!pending) { pending = new Map(); listings.set(db, pending); }
+  const key = JSON.stringify(scope);
+  const active = pending.get(key);
+  if (active) return active;
+  const page = readUpcoming(db, scope, now);
+  pending.set(key, page);
+  try { return await page; }
+  finally { pending.delete(key); }
+}
+
+// Five reads per page regardless of class count. Never combine independent
+// course and batch membership without checking the exact assignment pair.
+async function activeAssignments(db: Db, rows: StoredClass[]) {
+  if (!rows.length) return () => false;
+  const batchIds = [...new Set(rows.map(r => r.batchId))];
+  const courseIds = [...new Set(rows.map(r => r.courseId))];
+  const [batches, tutors, courses, links] = await Promise.all([
+    db.collection("batches").find({ id: { $in: batchIds } }, { projection: { id: 1, tutorId: 1, schoolId: 1 } }).toArray(),
+    db.collection("tutors").distinct("id", { id: { $in: [...new Set(rows.map(r => r.tutorId))] }, status: "ACTIVE" }),
+    db.collection("courses").distinct("id", { id: { $in: courseIds }, status: "ACTIVE" }),
+    db.collection("batch_course_assignments").find({ batchId: { $in: batchIds }, courseId: { $in: courseIds }, status: "ACTIVE" },
+      { projection: { batchId: 1, courseId: 1 } }).toArray(),
+  ]);
+  const schools = await db.collection("schools").find({ id: { $in: [...new Set(batches.map(b => b.schoolId).filter(Boolean))] } }).toArray();
+  const denied = new Set(schools.filter(s => s.status !== "ACTIVE" || generatedSchool(s)).map(s => s.id));
+  const byId = new Map(batches.map(b => [b.id, b]));
+  const pairs = new Set(links.map(l => JSON.stringify([l.batchId, l.courseId])));
+  return (row: StoredClass) => {
+    const batch = byId.get(row.batchId);
+    return !!batch && !denied.has(batch.schoolId) && (row.isSubstitution || batch.tutorId === row.tutorId)
+      && tutors.includes(row.tutorId) && courses.includes(row.courseId) && pairs.has(JSON.stringify([row.batchId, row.courseId]));
+  };
+}
+
 async function hasActiveClassAssignment(db: Db, row: StoredClass) {
   const [batch, tutor, course, assignment] = await Promise.all([
     db.collection("batches").findOne({ id: row.batchId, ...(row.isSubstitution ? {} : { tutorId: row.tutorId }) }),
@@ -586,18 +638,65 @@ async function hasActiveClassAssignment(db: Db, row: StoredClass) {
   return !school || (school.status === "ACTIVE" && !generatedSchool(school));
 }
 
-export async function scheduledClassReminder(batchId:string,courseId:string,day:string) {
-  const driver=dbRouter.getDriverForDomain("schools");
-  if(!supportsClassStorage(driver)) return null;
-  return driver.withDatabase(async db=>{
-    const row=await dashboard(db).collection<StoredClass>("class_sessions").findOne({
-      batchId,courseId,status:{$in:["SCHEDULED","ONGOING"]},startsAt:{$gte:indiaSlot(day),$lt:indiaSlot(addDays(day,1))},
-      endsAt:{$gt:new Date()},
-    },{sort:{startsAt:1}});
-    if(!row||!await hasActiveClassAssignment(db,row)) return null;
-    return {id:row.id,title:row.title,tutorId:row.tutorId,weekNumber:row.weekNumber,
-      time:timeLabel(row.startsAt)+" – "+timeLabel(row.endsAt)+" IST"};
+export type ScheduledReminderInfo = {
+  id: string;
+  title: string;
+  tutorId: string;
+  weekNumber: number;
+  time: string;
+};
+
+export async function scheduledClassRemindersBatch(
+  pairs: Array<{ batchId: string; courseId: string }>,
+  day: string,
+): Promise<Map<string, ScheduledReminderInfo | null>> {
+  const unique = new Map<string, { batchId: string; courseId: string }>();
+  for (const item of pairs) {
+    if (item.batchId && item.courseId) {
+      unique.set(JSON.stringify([item.batchId, item.courseId]), item);
+    }
+  }
+  const results = new Map<string, ScheduledReminderInfo | null>();
+  for (const key of unique.keys()) results.set(key, null);
+  if (!unique.size) return results;
+
+  const driver = dbRouter.getDriverForDomain("schools");
+  if (!supportsClassStorage(driver)) return results;
+
+  return driver.withDatabase(async (db) => {
+    const now = new Date();
+    const rows = await dashboard(db)
+      .collection<StoredClass>("class_sessions")
+      .find({
+        $or: [...unique.values()].map((item) => ({ batchId: item.batchId, courseId: item.courseId })),
+        status: { $in: ["SCHEDULED", "ONGOING"] },
+        startsAt: { $gte: indiaSlot(day), $lt: indiaSlot(addDays(day, 1)) },
+        endsAt: { $gt: now },
+      })
+      .sort({ startsAt: 1 })
+      .toArray();
+    if (!rows.length) return results;
+
+    const assigned = await activeAssignments(db, rows);
+    for (const row of rows) {
+      const key = JSON.stringify([row.batchId, row.courseId]);
+      if (results.get(key) !== null) continue;
+      if (!assigned(row)) continue;
+      results.set(key, {
+        id: row.id,
+        title: row.title,
+        tutorId: row.tutorId,
+        weekNumber: row.weekNumber,
+        time: timeLabel(row.startsAt) + " – " + timeLabel(row.endsAt) + " IST",
+      });
+    }
+    return results;
   });
+}
+
+export async function scheduledClassReminder(batchId:string,courseId:string,day:string) {
+  const batchMap = await scheduledClassRemindersBatch([{ batchId, courseId }], day);
+  return batchMap.get(JSON.stringify([batchId, courseId])) ?? null;
 }
 
 export async function nextAssignedSession(batchId: string, courseId: string) {

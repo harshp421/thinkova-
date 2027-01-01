@@ -1,9 +1,60 @@
 {
   "crons": [
     {
-      "path": "/api/cron?run=true",
+      "path": "/api/cron?run=true&jobId=job.class_completion",
+      "schedule": "*/5 * * * *"
+    },
+    {
+      "path": "/api/cron?run=true&jobId=job.payment_reconciliation",
+      "schedule": "*/5 * * * *"
+    },
+    {
+      "path": "/api/cron?run=true&jobId=job.seat_reconciliation",
+      "schedule": "*/5 * * * *"
+    },
+    {
+      "path": "/api/cron?run=true&jobId=job.admin_payment_summary",
+      "schedule": "*/5 * * * *"
+    },
+    {
+      "path": "/api/cron?run=true&jobId=job.enrollment_success_dispatch",
+      "schedule": "*/5 * * * *"
+    },
+    {
+      "path": "/api/cron?run=true&jobId=job.payment_failure_alert",
+      "schedule": "*/5 * * * *"
+    },
+    {
+      "path": "/api/cron?run=true&jobId=job.class_reminder_retry",
+      "schedule": "*/5 * * * *"
+    },
+    {
+      "path": "/api/cron?run=true&jobId=job.refund_status_notification",
+      "schedule": "*/10 * * * *"
+    },
+    {
+      "path": "/api/cron?run=true&jobId=job.abandoned_cart_recovery",
       "schedule": "*/15 * * * *"
+    },
+    {
+      "path": "/api/cron?run=true&jobId=job.learner_resume",
+      "schedule": "*/15 * * * *"
+    },
+    {
+      "path": "/api/cron?run=true&jobId=job.recording_delivery",
+      "schedule": "*/15 * * * *"
+    },
+    {
+      "path": "/api/cron?run=true&jobId=job.class_reminder_daily",
+      "schedule": "30 3 * * *"
+    },
+    {
+      "path": "/api/cron?run=true&jobId=job.installment_due_reminder",
+      "schedule": "30 3 * * *"
+    },
+    {
+      "path": "/api/cron?run=true&jobId=job.weekly_evaluation_dispatch",
+      "schedule": "30 12 * * 6"
     }
   ]
 }
-

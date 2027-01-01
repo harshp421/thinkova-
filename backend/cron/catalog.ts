@@ -2,6 +2,10 @@ import { globalCronEngine } from "./engine";
 
 // Reading the catalog does not register timers or import dispatch providers.
 export const jobCatalog = [
+  { id: "job.seat_reconciliation", name: "Reconcile batch seat counts", register: async () => {
+    const { seatReconciliation } = await import("../jobs/seat-reconciliation");
+    if (!globalCronEngine.getJob(seatReconciliation.id)) globalCronEngine.registerJob(seatReconciliation);
+  } },
   { id: "job.admin_payment_summary", name: "Refresh administrator payment totals", register: async () => {
     const { adminPaymentSummary } = await import("../jobs/admin-payment-summary");
     if (!globalCronEngine.getJob(adminPaymentSummary.id)) globalCronEngine.registerJob(adminPaymentSummary);

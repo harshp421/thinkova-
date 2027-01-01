@@ -339,14 +339,14 @@ function Profile({
               <tbody>
                 {own.map((b) => (
                   <tr key={b.id}>
-                    <td>
+                    <td data-label="Batch">
                       <Link className={s.link} href={"/admin/batches?id=" + b.id}>
                         {b.code}
                       </Link>
                     </td>
-                    <td>{b.course}</td>
-                    <td>{b.schedule}</td>
-                    <td>
+                    <td data-label="Course">{b.course}</td>
+                    <td data-label="Schedule">{b.schedule}</td>
+                    <td data-label="Seats">
                       {b.seats}/{b.capacity}
                     </td>
                   </tr>

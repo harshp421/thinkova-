@@ -25,6 +25,7 @@ function matchesFilter(record: unknown, entries: [string, unknown][]): boolean {
       if (operators.$lte !== undefined && !((actual as number) <= (operators.$lte as number))) return false;
       if (operators.$ne !== undefined && actual === operators.$ne) return false;
       if (Array.isArray(operators.$in) && !operators.$in.includes(actual)) return false;
+      if (Array.isArray(operators.$nin) && operators.$nin.includes(actual)) return false;
     } else if (Array.isArray(actual)) {
       if (!actual.includes(expected)) return false;
     } else if (actual !== expected) {
@@ -134,7 +135,16 @@ export class MemoryDatabaseDriver implements IDatabaseDriver {
     // Offset and Limit
     const offset = options?.offset || 0;
     const limit = options?.limit !== undefined ? options.limit : results.length;
-    return results.slice(offset, offset + limit);
+    const page = results.slice(offset, offset + limit);
+    function omit(value: unknown, path: string[]) {
+      if (Array.isArray(value)) return value.forEach(child => omit(child, path));
+      if (!value || typeof value !== "object" || !Object.hasOwn(value, path[0]!)) return;
+      const row = value as Record<string, unknown>;
+      if (path.length === 1) delete row[path[0]!];
+      else omit(row[path[0]!], path.slice(1));
+    }
+    for (const key of options?.exclude ?? []) page.forEach(row => omit(row, key.split(".")));
+    return page;
   }
 
   public async count(collection: string, filter?: QueryFilter): Promise<number> {

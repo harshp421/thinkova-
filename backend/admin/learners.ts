@@ -4,7 +4,7 @@ import type { Db, Document } from "mongodb";
 import { DashboardError } from "./access";
 import { tutorDashboardDb } from "@backend/database/tutor-dashboard";
 import { TASK_DEFINITIONS } from "@shared/data/learning-tasks";
-import type { Course, Directory, Profile, Row } from "@shared/lib/admin-learners";
+import { indiaDay, type Course, type Directory, type Profile, type Row } from "@shared/lib/admin-learners";
 import { ledger } from "./learner-ledger";
 import { graphMailer } from "@backend/notifications/graph-mailer";
 import { smtpMailer } from "@backend/notifications/smtp";
@@ -102,6 +102,33 @@ export async function directory(
     byBatch = new Map(groups.map((b) => [b.id, b]));
   const re = new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "i");
   const parents = q ? await db.collection("users").distinct("id", { role: "PARENT", email: re }) : [];
+  const upcoming = groups.filter(group => group.status === "UPCOMING" || +new Date(group.startDate) > Date.now()).map(group => group.id);
+  // Match the profile's term-specific status precedence before slicing a page.
+  // The legacy unscoped fallback applies only for a single term in the course.
+  const states = { $map: {
+    input: { $filter: { input: "$es", as: "e", cond: { $and: [
+      course ? { $eq: ["$$e.courseId", { $literal: course }] } : true,
+      batch ? { $eq: ["$$e.cohortBatchId", { $literal: batch }] } : true,
+    ] } } }, as: "e", in: { $let: { vars: {
+      same: { $filter: { input: "$ps", as: "p", cond: { $eq: ["$$p.courseId", "$$e.courseId"] } } },
+      once: { $eq: [1, { $size: { $filter: { input: "$es", as: "other", cond: { $eq: ["$$other.courseId", "$$e.courseId"] } } } }] },
+    }, in: { $let: { vars: {
+      p: { $ifNull: [
+        { $first: { $filter: { input: "$$same", as: "x", cond: { $eq: ["$$x.enrollmentId", "$$e.id"] } } } },
+        { $cond: ["$$once", { $first: { $filter: { input: "$$same", as: "x", cond: { $in: [{ $ifNull: ["$$x.enrollmentId", ""] }, [""]] } } } }, null] },
+      ] },
+    }, in: { $switch: { branches: [
+      { case: { $eq: ["$$e.status", "REFUNDED"] }, then: "Refunded" },
+      { case: { $eq: ["$$e.status", "DROPPED"] }, then: "Dropped" },
+      { case: { $eq: ["$$e.status", "PENDING_PAYMENT"] }, then: "Payment pending" },
+      { case: { $or: [{ $eq: ["$$p.status", "PAUSED"] }, { $eq: ["$$e.status", "PAUSED"] },
+        { $lte: [{ $ifNull: ["$$e.pause.from", "9999-12-31"] }, indiaDay()] }] }, then: "Paused" },
+      { case: { $or: [{ $eq: ["$$p.status", "COMPLETED"] }, { $eq: ["$$e.status", "COMPLETED"] },
+        { $eq: ["$$p.completionPercentage", 100] }] }, then: "Completed" },
+      { case: { $ne: ["$$e.status", "ENROLLED"] }, then: "Unknown" },
+      { case: { $in: ["$$e.cohortBatchId", { $literal: upcoming }] }, then: "Upcoming" },
+    ], default: "Active" } } } } } },
+  } };
   const cursor = db.collection("students").aggregate(
     [
       {
@@ -138,13 +165,27 @@ export async function directory(
           as: "ps",
         },
       },
+      ...(csv ? [] : [
+        { $set: { states: { $setUnion: [states, []] } } },
+        { $match: { "states.0": { $exists: true } } },
+        { $facet: {
+          counts: [{ $project: { state: { $concatArrays: ["$states", ["All"]] } } },
+            { $unwind: "$state" }, { $group: { _id: "$state", n: { $sum: 1 } } }],
+          page: [...(chosen === "All" ? [] : [{ $match: { states: chosen } }]), { $skip: page * 8 }, { $limit: 8 }],
+        } },
+      ]),
     ],
     { allowDiskUse: true },
   );
   const counts: Record<string, number> = { All: 0, Active: 0, Completed: 0, Paused: 0 };
   const rows: Row[] = [];
   let total = 0;
-  for await (const student of cursor) {
+  const facet = csv ? null : await cursor.next();
+  if (facet) {
+    for (const bucket of facet.counts) counts[bucket._id] = bucket.n;
+    total = counts[chosen] ?? 0;
+  }
+  for await (const student of (csv ? cursor : (facet?.page ?? []) as Document[])) {
     const options = (student.es as Document[])
       .filter((e) => (!course || course === e.courseId) && (!batch || batch === e.cohortBatchId))
       .map((e) => {
@@ -160,18 +201,17 @@ export async function directory(
       })
       .sort(compare);
     if (!options.length) continue;
-    for (const key of new Set(["All", ...options.map((x) => x.status)])) counts[key] = (counts[key] || 0) + 1;
+    if (csv) for (const key of new Set(["All", ...options.map((x) => x.status)])) counts[key] = (counts[key] || 0) + 1;
     const pick = options.find((x) => chosen === "All" || chosen === x.status);
     if (!pick) continue;
-    if (csv || (total >= page * 8 && total < page * 8 + 8))
-      rows.push({
+    rows.push({
         ...pick,
         id: student.id,
         name: student.fullName || "Unnamed learner",
         grade: student.currentGrade,
         more: student.es.length - 1,
       });
-    total++;
+    if (csv) total++;
   }
   return {
     counts,

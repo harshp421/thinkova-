@@ -12,6 +12,7 @@ import type {
   EnrollmentEntity,
   CourseProgressEntity,
   TutorEntity,
+  UserEntity,
 } from "@backend/database/types";
 
 export const runtime = "nodejs";
@@ -38,7 +39,7 @@ export async function GET(req: NextRequest) {
           dbRouter.find<TutorEntity>(
             "tutors",
             { userId: session.userId, status: "ACTIVE" },
-            { limit: 1 },
+            { limit: 1, exclude: ["photo"] },
             "schools",
           ),
           dbManager.schools.listBatchesByTutorId(session.tutorProfileId),
@@ -53,13 +54,13 @@ export async function GET(req: NextRequest) {
             await dbRouter.find<TutorEntity>(
               "tutors",
               { userId: session.userId, status: "ACTIVE" },
-              { limit: 1 },
+              { limit: 1, exclude: ["photo"] },
               "schools",
             )
           )[0] ?? null;
       }
     } else if (tutorId) {
-      tutor = (await dbManager.schools.getTutor(tutorId)) ?? null;
+      tutor = (await dbRouter.find<TutorEntity>("tutors", { id: tutorId }, { limit: 1, exclude: ["photo"] }, "schools"))[0] ?? null;
     }
     if (session.role === "TUTOR" && !tutor)
       return NextResponse.json(
@@ -164,7 +165,7 @@ export async function GET(req: NextRequest) {
             ? dbRouter.find<TutorEntity>(
                 "tutors",
                 { id: { $in: tutorIds }, status: "ACTIVE" },
-                undefined,
+                { exclude: ["photo"] },
                 "schools",
               )
             : Promise.resolve([] as TutorEntity[]),
@@ -223,17 +224,19 @@ export async function GET(req: NextRequest) {
       );
     }
 
-    // 4. Resolve real enrolled students in this batch from MongoDB Atlas
-    const dbEnrollments = activeBatch ? await dbManager.commerce.getEnrollmentsByBatchId(activeBatch.id) : [];
-
-    const links = activeBatch
-      ? await dbRouter.find<{ courseId: string }>(
-          "batch_course_assignments",
-          { batchId: activeBatch.id, status: "ACTIVE" },
-          undefined,
-          "schools",
-        )
-      : [];
+    // 4. Resolve real enrolled students, course links, and assessments in parallel
+    const [dbEnrollments, links, assessments] = activeBatch
+      ? await Promise.all([
+          dbManager.commerce.getEnrollmentsByBatchId(activeBatch.id),
+          dbRouter.find<{ courseId: string }>(
+            "batch_course_assignments",
+            { batchId: activeBatch.id, status: "ACTIVE" },
+            undefined,
+            "schools",
+          ),
+          dbManager.commerce.getAssessmentsByBatchId(activeBatch.id),
+        ])
+      : [[], [], []];
     const courses = links.length
       ? await dbRouter.find<{ id: string; title: string }>(
           "courses",
@@ -246,15 +249,37 @@ export async function GET(req: NextRequest) {
     const enrolled = dbEnrollments.filter(
       (row) => row.status === "ENROLLED" && row.courseId && titles.has(row.courseId),
     );
-    const progressRows = enrolled.length
-      ? await dbRouter.find<CourseProgressEntity>(
-          "course_progress",
-          { enrollmentId: { $in: enrolled.map((row) => row.id) } },
+    const enrolledStudentIds = [...new Set(enrolled.map((row) => row.studentId).filter(Boolean))];
+    const [progressRows, studentRows] = enrolled.length
+      ? await Promise.all([
+          dbRouter.find<CourseProgressEntity>(
+            "course_progress",
+            { enrollmentId: { $in: enrolled.map((row) => row.id) } },
+            undefined,
+            "commerce",
+          ),
+          enrolledStudentIds.length
+            ? dbRouter.find<StudentEntity>(
+                "students",
+                { id: { $in: enrolledStudentIds } },
+                undefined,
+                "commerce",
+              )
+            : Promise.resolve([] as StudentEntity[]),
+        ])
+      : [[] as CourseProgressEntity[], [] as StudentEntity[]];
+    const parentUserIds = [...new Set(studentRows.map((student) => student.parentUserId).filter(Boolean))];
+    const parentRows = parentUserIds.length
+      ? await dbRouter.find<UserEntity>(
+          "users",
+          { id: { $in: parentUserIds } },
           undefined,
           "commerce",
         )
       : [];
     const byEnrollment = new Map(progressRows.map((row) => [row.enrollmentId, row]));
+    const studentsById = new Map(studentRows.map((student) => [student.id, student]));
+    const parentsById = new Map(parentRows.map((parent) => [parent.id, parent]));
     const roster: Array<{
       student: StudentEntity;
       enrollment: EnrollmentEntity;
@@ -265,34 +290,29 @@ export async function GET(req: NextRequest) {
       trackTitle?: string;
     }> = [];
 
-    if (dbEnrollments.length > 0) {
-      for (const enr of enrolled) {
-        const student = await dbManager.commerce.getStudentById(enr.studentId);
-        if (student) {
-          const parent = await dbManager.commerce.getUserById(student.parentUserId);
-          const progress = byEnrollment.get(enr.id);
-          roster.push({
-            progress:
-              progress?.studentId === student.id
-                ? {
-                    percent: progress.completionPercentage,
-                    title: progress.courseTitle,
-                    milestones: (progress.milestones ?? []).filter((m) => m.completed).map((m) => m.title),
-                  }
-                : undefined,
-            student,
-            enrollment: enr,
-            parentName: parent?.fullName || parent?.username,
-            parentPhone: parent?.phone,
-            parentEmail: parent?.email,
-            trackTitle: titles.get(enr.courseId!),
-          });
-        }
+    for (const enr of enrolled) {
+      const student = studentsById.get(enr.studentId);
+      if (student) {
+        const parent = parentsById.get(student.parentUserId);
+        const progress = byEnrollment.get(enr.id);
+        roster.push({
+          progress:
+            progress?.studentId === student.id
+              ? {
+                  percent: progress.completionPercentage,
+                  title: progress.courseTitle,
+                  milestones: (progress.milestones ?? []).filter((m) => m.completed).map((m) => m.title),
+                }
+              : undefined,
+          student,
+          enrollment: enr,
+          parentName: parent?.fullName || parent?.username,
+          parentPhone: parent?.phone,
+          parentEmail: parent?.email,
+          trackTitle: titles.get(enr.courseId!),
+        });
       }
     }
-
-    // 5. Fetch Assessments for this batch
-    const assessments = activeBatch ? await dbManager.commerce.getAssessmentsByBatchId(activeBatch.id) : [];
 
     return NextResponse.json(
       {

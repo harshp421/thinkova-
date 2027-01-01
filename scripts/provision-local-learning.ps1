@@ -40,6 +40,7 @@ try {
     Invoke-Postgres 'psql' @('-h', '127.0.0.1', '-p', "$Port", '-U', $Owner, '-d', $Database, '-v', 'ON_ERROR_STOP=1', '-f', (Join-Path $Repo 'backend\learning\schema.sql'))
     Invoke-Postgres 'psql' @('-h', '127.0.0.1', '-p', "$Port", '-U', $Owner, '-d', $Database, '-v', 'ON_ERROR_STOP=1', '-f', (Join-Path $Repo 'backend\learning\002-foundation.sql'))
     Invoke-Postgres 'psql' @('-h', '127.0.0.1', '-p', "$Port", '-U', $Owner, '-d', $Database, '-v', 'ON_ERROR_STOP=1', '-f', (Join-Path $Repo 'backend\learning\003-recovery-integrity.sql'))
+    Invoke-Postgres 'psql' @('-h', '127.0.0.1', '-p', "$Port", '-U', $Owner, '-d', $Database, '-v', 'ON_ERROR_STOP=1', '-f', (Join-Path $Repo 'backend\learning\004-projection-queue.sql'))
     $Sql = "CREATE ROLE $Runtime LOGIN PASSWORD '$RuntimeSecret'; REVOKE CREATE ON SCHEMA public FROM PUBLIC; GRANT CONNECT ON DATABASE $Database TO $Runtime; GRANT USAGE ON SCHEMA public TO $Runtime; GRANT SELECT ON ALL TABLES IN SCHEMA public TO $Runtime; GRANT INSERT ON learning_course_versions, learning_enrolments, learning_module_versions, learning_badge_definitions, learning_attempts, learning_attempt_events, learning_xp_transactions, learning_badge_transactions, learning_outbox_events, learning_processed_events TO $Runtime; GRANT UPDATE ON learning_attempts TO $Runtime;"
     $Sql | & (Join-Path $PostgresBin 'psql.exe') -h 127.0.0.1 -p $Port -U $Owner -d $Database -v ON_ERROR_STOP=1
     if ($LASTEXITCODE -ne 0) { throw 'Runtime role setup failed.' }

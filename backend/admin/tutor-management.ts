@@ -27,7 +27,7 @@ export async function tutorDirectory() {
   return database("schools").withDatabase(async (schools) =>
     database("commerce").withDatabase(async (commerce) => {
       const [tutors, groups, links, courses, terms, leaves, attendance] = await Promise.all([
-        schools.collection("tutors").find({}).sort({ fullName: 1 }).toArray(),
+        schools.collection("tutors").find({}, { projection: { photo: 0 } }).sort({ fullName: 1 }).toArray(),
         schools
           .collection("batches")
           .find({ ...open, schoolId: { $nin: await generatedSchoolIds(schools) } })

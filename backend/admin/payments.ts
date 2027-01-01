@@ -1,3 +1,4 @@
+import { directoryPage } from "./payment-pages";
 import { database, DashboardError } from "./access";
 import { ledger } from "./learner-ledger";
 import { channels, profile } from "./learners";
@@ -7,7 +8,7 @@ import { claimPaymentReminder } from "./payment-reminders";
 import { notificationDispatcher } from "@backend/notifications/dispatcher";
 import { cashfreeClient, CashfreeRefundNotFound } from "@backend/payments/cashfree";
 import { applyCashfreeRefund, submitCashfreeRefund } from "@backend/payments/refund-dispatch";
-import { reconcileCashfreeOrder } from "@backend/payments/confirmation";
+import { reconcileCashfreeOrder, releaseExpiredReservations } from "@backend/payments/confirmation";
 import { failedAttemptStatuses, recordCashfreeAttempt } from "@backend/payments/attempts";
 import type { RefundEntity } from "@backend/database/types";
 import { indiaDay, type Course } from "@shared/lib/admin-learners";
@@ -93,94 +94,34 @@ export function paymentHomeTotals() {
   return entry.result;
 }
 
-export async function paymentDirectory(actor: string, summaryOnly = false): Promise<PaymentDirectory> {
-  return database("commerce").withDatabase((db) =>
-    database("schools").withDatabase(async (schools) => {
-      const [
-        students,
-        parents,
-        terms,
-        orders,
-        payments,
-        refunds,
-        history,
-        attempts,
-        requests,
-        catalog,
-        batches,
-      ] = await Promise.all([
-        db
-          .collection("students")
-          .find({}, { projection: { id: 1, fullName: 1, parentUserId: 1, currentGrade: 1 } })
-          .toArray(),
-        db
-          .collection("users")
-          .find(
-            { role: "PARENT" },
-            {
-              projection: {
-                id: 1,
-                fullName: 1,
-                username: 1,
-                email: 1,
-                phone: 1,
-                isEmailVerified: 1,
-                isPhoneVerified: 1,
-              },
-            },
-          )
-          .toArray(),
-        db.collection("enrollments").find({}, {
-          projection: {
-            id: 1, studentId: 1, courseId: 1, cohortBatchId: 1, status: 1, enrolledAt: 1,
-            accessSource: 1, paymentPlan: 1, installmentBalanceInPaise: 1, installment2Paid: 1,
-            subscriptionStatus: 1, pausedAt: 1, expiresAt: 1, accessUntil: 1, plan: 1,
-          },
-        }).toArray(),
-        db.collection("orders").find({}, {
-          projection: {
-            id: 1, enrollmentId: 1, userId: 1, orderType: 1, status: 1,
-            amountInPaise: 1, createdAt: 1, expiresAt: 1, failureReason: 1, checkoutUrl: 1,
-          },
-        }).sort({ createdAt: -1 }).toArray(),
-        db.collection("payments").find({}, {
-          projection: {
-            id: 1, orderId: 1, gateway: 1, gatewayPaymentId: 1, status: 1,
-            paymentMethod: 1, paidAt: 1, amountInPaise: 1, receiptNumber: 1, gstInPaise: 1,
-          },
-        }).sort({ paidAt: 1 }).toArray(),
-        db.collection("refunds").find({}, {
-          projection: {
-            id: 1, paymentId: 1, enrollmentId: 1, studentId: 1, status: 1,
-            amountInPaise: 1, approvedAmount: 1, amount: 1, requestedAt: 1, initiatedAt: 1,
-            completedAt: 1, reason: 1, submissionReviewRequired: 1, actor: 1, initiatedBy: 1,
-            reviewedBy: 1, approvedBy: 1, decisionNote: 1,
-          },
-        }).toArray(),
-        summaryOnly ? [] : db
-          .collection("learner_messages")
-          .find({ kind: "reminder", status: "sent" }, { projection: { id: 1, student: 1, sentAt: 1 } })
-          .sort({ sentAt: -1 })
-          .toArray(),
-        db.collection("payment_attempts").find({}, {
-          projection: { id: 1, orderId: 1, reference: 1, status: 1, method: 1, date: 1, reason: 1, code: 1, amount: 1 },
-        }).sort({ date: -1 }).toArray(),
-        db.collection("learner_refund_requests").find({}, {
-          projection: {
-            id: 1, refundId: 1, paymentId: 1, enrollmentId: 1, studentId: 1, status: 1,
-            approvedAmount: 1, amount: 1, amountInPaise: 1, requestedAt: 1, initiatedAt: 1,
-            reason: 1, submissionReviewRequired: 1, actor: 1, initiatedBy: 1,
-            reviewedBy: 1, approvedBy: 1, decisionNote: 1,
-          },
-        }).sort({ requestedAt: -1 }).toArray(),
-        schools
-          .collection("courses")
-          .find({}, { projection: { id: 1, title: 1, price: 1 } })
-          .toArray(),
-        schools
-          .collection("batches")
-          .find({}, { projection: { id: 1, batchCode: 1, level5Date: 1 } })
-          .toArray(),
+// Read bounded groups of learners with their complete histories. Never split a
+// learner across chunks: instalment and refund calculations need the whole term.
+async function directoryChunk(db: Db, schools: Db, students: Document[], duplicates: Set<string>) {
+      const studentIds = students.map(s => s.id);
+      const [parents, terms, history] = await Promise.all([
+        db.collection("users").find({ role: "PARENT", id: { $in: students.map(s => s.parentUserId) } },
+          { projection: { id: 1, fullName: 1, username: 1, email: 1, phone: 1, isEmailVerified: 1, isPhoneVerified: 1 } }).toArray(),
+        db.collection("enrollments").find({ studentId: { $in: studentIds } }).toArray(),
+        db.collection("learner_messages").find({ student: { $in: studentIds }, kind: "reminder", status: "sent" },
+          { projection: { id: 1, student: 1, sentAt: 1 } }).sort({ sentAt: -1 }).toArray(),
+      ]);
+      const scope = { enrollmentId: { $in: terms.map(t => t.id) } };
+      const [orders, catalog, batches] = await Promise.all([
+        db.collection("orders").find(scope).sort({ createdAt: -1 }).toArray(),
+        schools.collection("courses").find({ id: { $in: terms.map(t => t.courseId) } },
+          { projection: { id: 1, title: 1, price: 1 } }).toArray(),
+        schools.collection("batches").find({ id: { $in: terms.map(t => t.cohortBatchId) } },
+          { projection: { id: 1, batchCode: 1, level5Date: 1 } }).toArray(),
+      ]);
+      const byOrder = { orderId: { $in: orders.map(o => o.id) } };
+      const [payments, attempts] = await Promise.all([
+        db.collection("payments").find(byOrder).sort({ paidAt: 1 }).toArray(),
+        db.collection("payment_attempts").find(byOrder).sort({ date: -1 }).toArray(),
+      ]);
+      const byPayment = { paymentId: { $in: payments.map(p => p.id) } };
+      const [refunds, requests] = await Promise.all([
+        db.collection("refunds").find(byPayment).toArray(),
+        db.collection("learner_refund_requests").find(byPayment).sort({ requestedAt: -1 }).toArray(),
       ]);
       const studentsBy = index(students, "id"),
         parentsBy = index(parents, "id"),
@@ -195,12 +136,6 @@ export async function paymentDirectory(actor: string, summaryOnly = false): Prom
         return term && studentsBy.get(term.studentId)?.parentUserId === o.userId;
       });
       const linkedIds = new Set(linkedOrders.map((o) => o.id));
-      const references = new Map<string, number>();
-      for (const p of payments)
-        if (p.gatewayPaymentId && ["SUCCESS", "REFUNDED"].includes(p.status)) {
-          const ref = p.gateway + ":" + p.gatewayPaymentId;
-          references.set(ref, (references.get(ref) || 0) + 1);
-        }
       const paymentsByOrder = group(payments, "orderId"),
         ordersByTerm = group(linkedOrders, "enrollmentId"),
         refundsByTerm = group(refunds, "enrollmentId"),
@@ -230,7 +165,7 @@ export async function paymentDirectory(actor: string, summaryOnly = false): Prom
         const ownOrders = es.flatMap((e) => ordersByTerm.get(e.id) || []);
         const ownPayments = ownOrders.flatMap((o) =>
           (paymentsByOrder.get(o.id) || []).map((p) =>
-            (references.get(p.gateway + ":" + p.gatewayPaymentId) || 0) > 1
+            duplicates.has(p.gateway + ":" + p.gatewayPaymentId)
               ? { ...p, status: "RECONCILE" }
               : p,
           ),
@@ -242,6 +177,9 @@ export async function paymentDirectory(actor: string, summaryOnly = false): Prom
           history: historyByStudent.get(studentId) || [],
         };
         const result = await ledger(db, student, parent, es, courses, records);
+        // A duplicate gateway reference already produces a review row. Avoid
+        // a second synthetic "paid without payment" row for the same order.
+        const reviewOrders = new Set(ownPayments.filter(p => p.status === "RECONCILE").map(p => p.orderId));
         const identity = {
           studentId,
           name: student.fullName || studentId,
@@ -251,6 +189,9 @@ export async function paymentDirectory(actor: string, summaryOnly = false): Prom
           availableChannels: channels(parent),
         };
         for (const entry of result.entries) {
+          if (entry.id === "order-" + entry.orderId && entry.status === "Check payment" &&
+              reviewOrders.has(entry.orderId) && result.entries.some(other =>
+                other !== entry && other.orderId === entry.orderId && other.status === "Check payment")) continue;
           const orderAttempts = entry.orderId ? attemptsByOrder.get(entry.orderId) || [] : [];
           if (
             failedPayment(entry) &&
@@ -348,7 +289,7 @@ export async function paymentDirectory(actor: string, summaryOnly = false): Prom
           actor: r.actor || r.initiatedBy,
           reviewedBy: r.reviewedBy || r.approvedBy,
           note: r.decisionNote,
-          canReview: r.status === "PENDING_APPROVAL" && owner(actor),
+          canReview: false,
         });
       }
       for (const r of requests) addRefund(r, refundBy.get(r.refundId));
@@ -369,8 +310,7 @@ export async function paymentDirectory(actor: string, summaryOnly = false): Prom
           ordersBy.get(paymentBy.get(r.paymentId)?.orderId)?.enrollmentId === r.enrollmentId,
       );
       return {
-        rows: summaryOnly ? [] : rows.sort((a, b) => stamp(b.date) - stamp(a.date) || a.key.localeCompare(b.key)),
-        refunds: summaryOnly ? [] : refundRows,
+        rows, refunds: refundRows,
         collected: paid
           .filter((r) => r.date && stamp(r.date) > 0 && stamp(r.date) <= now && indiaDay(new Date(r.date)).startsWith(month))
           .reduce((sum, r) => sum + r.amount, 0),
@@ -379,13 +319,14 @@ export async function paymentDirectory(actor: string, summaryOnly = false): Prom
         pendingLearners: new Set(pending.map((r) => r.studentId)).size,
         failed: rows.filter(failedPayment).length,
         awaiting: refundRows.filter((r) => r.decision === "Requests").length,
-        unlinked:
-          orders.length - linkedOrders.length + payments.filter((p) => !linkedIds.has(p.orderId)).length,
-        checkedAt: new Date().toISOString(),
-        gatewayConfigured: cashfreeClient.isConfigured(),
+        linked: linkedOrders.length + payments.filter(p => linkedIds.has(p.orderId)).length,
       };
-    }),
-  );
+}
+
+export async function paymentDirectory(actor: string, summaryOnly = false, params = new URLSearchParams()): Promise<PaymentDirectory> {
+  return database("commerce").withDatabase(db =>
+    database("schools").withDatabase(schools =>
+      directoryPage(db, schools, directoryChunk, params, owner(actor), cashfreeClient.isConfigured(), summaryOnly)));
 }
 
 export async function syncPayments(actor: string) {
@@ -422,7 +363,11 @@ export async function syncPayments(actor: string) {
         if (order.status === "PAID") {
           for (const attempt of await cashfreeClient.getPayments(order.id))
             await recordCashfreeAttempt(order as never, attempt);
-        } else await reconcileCashfreeOrder(order as never);
+        } else {
+          const status = await reconcileCashfreeOrder(order as never);
+          if (status === "AWAITING_PAYMENT" && +new Date(order.expiresAt) <= Date.now())
+            await releaseExpiredReservations([order as never]);
+        }
         checked++;
       } catch {
         failed++;
@@ -491,8 +436,15 @@ async function sendReminders(actor: string, input: Reminder, job?: ScheduleClaim
         string,
         { parent: Document; items: { studentId: string; id: string; preview: string }[] }
       >();
+      const ids = [...new Set(input.items.map(item => item.studentId))];
+      const profiles = new Map<string, Awaited<ReturnType<typeof profile>>>();
+      for (let i = 0; i < ids.length; i += 3) {
+        await Promise.all(ids.slice(i, i + 3).map(async id => {
+          profiles.set(id, await profile(db, schools, id));
+        }));
+      }
       for (const item of input.items) {
-        const { result, parent } = await profile(db, schools, item.studentId);
+        const { result, parent } = profiles.get(item.studentId)!;
         const entry = result.entries.find((e) => e.id === item.id && pendingPayment(e));
         if (!entry?.preview || entry.preview !== item.preview || !parent)
           return conflict("Payment or contact changed. Reload before sending.");

@@ -16,7 +16,7 @@ it.skipIf(!uri)(
   async () => {
     if (!uri?.match(/^mongodb:\/\/127\.0\.0\.1:\d+\/thinkova_class_test\?directConnection=true$/))
       throw Error("Use disposable MongoDB.");
-    const driver = new MongoDatabaseDriver(uri.replace("thinkova_class_test", "thinkova_batch_test"));
+    const driver = new MongoDatabaseDriver(uri.replace("thinkova_class_test", "thinkova_batch_test_" + crypto.randomUUID().slice(0, 8)));
     dbRouter.registerDriver("batch-test", driver);
     dbRouter.setDomainRoute("schools", "batch-test");
     dbRouter.setDomainRoute("commerce", "batch-test");
@@ -111,6 +111,8 @@ it.skipIf(!uri)(
         expect((await GET(req("", undefined, parent))).status).toBe(403);
         await ok(await POST(req("", payload)));
         await ok(await POST(req("", payload)));
+        expect((await POST(req("", { ...payload, capacity: 2 }))).status).toBe(409);
+        expect((await POST(req("", { ...payload, id: crypto.randomUUID(), schoolId: "missing" }))).status).toBe(409);
         expect(await tutorDashboardDb(db).collection("class_sessions").countDocuments({ batchId: id })).toBe(
           2,
         );
@@ -120,6 +122,7 @@ it.skipIf(!uri)(
         await ok(await POST(req("", { ...saved, draft: true })));
         expect((await ok(await GET(req("?id=" + id)))).saved.studentIds).toEqual(["a", "b"]);
         await ok(await POST(req("", { ...saved, notify: true })));
+        expect(await db.collection("batches").findOne({ id })).toMatchObject({ confirmedStudentsCount: 1 });
         expect(email).toHaveBeenCalledTimes(1);
         expect(
           await db.collection("enrollments").findOne({ studentId: "a", cohortBatchId: id }),
@@ -207,6 +210,10 @@ it.skipIf(!uri)(
     } finally {
       vi.unstubAllEnvs();
       vi.restoreAllMocks();
+      await driver.withDatabase(async db => {
+        await tutorDashboardDb(db).dropDatabase();
+        await db.dropDatabase();
+      });
       await driver.disconnect();
     }
   },

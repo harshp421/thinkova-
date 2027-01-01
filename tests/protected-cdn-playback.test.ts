@@ -329,6 +329,7 @@ describe("Protected CDN Playback, Auth, Format & Range Seeking", () => {
         status: "ACTIVE",
         createdAt: new Date(),
       });
+      await dbRouter.upsert("schools", { id: "sch_cdn", schoolUid: "SCH_CDN", status: "ACTIVE" }, "schools");
       await dbManager.schools.upsertBatch({
         id: "batch_cdn",
         schoolId: "sch_cdn",

@@ -495,6 +495,19 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+@media (max-width: 780px) {
+  .roster,
+  .reqTable {
+    min-width: 0 !important;
+  }
+  .reqPreview {
+    max-width: none;
+    white-space: normal;
+  }
+  .reqBtns {
+    justify-content: flex-end;
+  }
+}
 @media (max-width: 590px) {
   .fields label.person {
     flex-wrap: wrap;

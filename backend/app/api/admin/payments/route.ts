@@ -2,6 +2,7 @@ import type { NextRequest } from "next/server";
 import { dashboardRequest, readBody, database } from "@backend/admin/access";
 import { paymentDirectory, paymentAction } from "@backend/admin/payments";
 import { profile } from "@backend/admin/learners";
+import { invalidatePaymentPages } from "@backend/admin/payment-pages";
 
 export const dynamic = "force-dynamic";
 export function GET(req: NextRequest) {
@@ -38,9 +39,14 @@ export function GET(req: NextRequest) {
           };
         }),
       );
-    return paymentDirectory(actor);
+    return paymentDirectory(actor, false, req.nextUrl.searchParams);
   });
 }
 export function POST(req: NextRequest) {
-  return dashboardRequest(req, "SUPER_ADMIN", async (actor) => paymentAction(actor, await readBody(req)));
+  return dashboardRequest(req, "SUPER_ADMIN", async (actor) => {
+    const result = await paymentAction(actor, await readBody(req));
+    await database("commerce").withDatabase(invalidatePaymentPages)
+      .catch(() => console.warn("Payment page refresh deferred until cache expiry"));
+    return result;
+  });
 }

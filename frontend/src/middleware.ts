@@ -1,6 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 
 async function accessResponse(url: URL, headers: Headers) {
+  // Fail closed once when the shared service is saturated. Local Next.js
+  // compilation may still need a second attempt on a cold development server.
+  if (process.env.NODE_ENV === "production") {
+    return fetch(url, { headers, cache: "no-store", redirect: "error", signal: AbortSignal.timeout(5000) });
+  }
   try {
     const response = await fetch(url, { headers, cache: "no-store", redirect: "error", signal: AbortSignal.timeout(5000) });
     if (![502, 503, 504].includes(response.status)) return response;

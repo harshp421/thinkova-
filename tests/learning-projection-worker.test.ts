@@ -11,7 +11,7 @@ vi.mock("@backend/learning/repository", () => ({ learningPool: () => ({ connect 
 vi.mock("@backend/admin/access", () => ({
   database: () => ({
     withDatabase: (run: (db: unknown) => Promise<unknown>) =>
-      run({ collection: () => ({ updateOne: write }) }),
+      run({ collection: () => ({ bulkWrite: write }) }),
   }),
 }));
 
@@ -39,7 +39,8 @@ it("shares in-flight drains and follows a full batch without the idle wait", asy
     })));
     startLearningProjectionWorker();
     await vi.advanceTimersByTimeAsync(1000);
-    expect(write).toHaveBeenCalledTimes(40);
+    expect(write).toHaveBeenCalledTimes(2);
+    expect(write.mock.calls.map(call => call[0].length)).toEqual([20, 20]);
     await vi.advanceTimersByTimeAsync(1000);
     expect(connect).toHaveBeenCalledTimes(3);
     await vi.advanceTimersByTimeAsync(1000);
@@ -62,7 +63,7 @@ it("shares in-flight drains and follows a full batch without the idle wait", asy
     releaseFirstWrite();
     expect(await active).toBe(1);
     await vi.advanceTimersByTimeAsync(1000);
-    expect(write).toHaveBeenCalledTimes(42);
+    expect(write).toHaveBeenCalledTimes(4);
 
     // A write failure stops the batch immediately so inFlight is not prolonged across all rows.
     write.mockRejectedValueOnce(new Error("mongo timeout"));
@@ -71,7 +72,7 @@ it("shares in-flight drains and follows a full batch without the idle wait", asy
       { id: "fail-2", attempt_id: "fail-2", revision: 1, payload: {} },
     );
     expect(await requestLearningProjection()).toBe(0);
-    expect(write).toHaveBeenCalledTimes(43);
+    expect(write).toHaveBeenCalledTimes(5);
   } finally {
     vi.clearAllTimers();
     vi.useRealTimers();

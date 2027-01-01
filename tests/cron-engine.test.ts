@@ -8,6 +8,7 @@ import { allJobs, registerAllJobs } from "../backend/jobs";
 import { MetricsCollector } from "../backend/monitoring/metrics";
 import { CronLogger } from "../backend/monitoring/logger";
 import { seedDynamicTestData } from "./fixtures";
+import { dbRouter } from "../backend/database/client";
 
 describe("Cron Trigger Utils", () => {
   it("calculates next minute for wildcard cron", () => {
@@ -64,13 +65,34 @@ describe("Cron Engine & Pre-Aggregators", () => {
     expect(secondLog.recordsProcessed).toBe(0);
   });
 
-  it("executes all jobs cleanly via runAllJobs", async () => {
+  it("reports Mongo-only job failures accurately when running the in-memory catalog", async () => {
     const engine = new CronEngine(new MetricsCollector(), new CronLogger("Test"));
     registerAllJobs(engine);
 
+    const mongoOnly = ["job.admin_payment_summary", "job.class_completion", "job.learner_resume"];
+    for (const id of mongoOnly) engine.registerJob({ ...engine.getJob(id)!, retryLimit: 1 });
     const results = await engine.runAllJobs();
     expect(results.length).toBe(allJobs.length);
-    expect(results.every((r) => r.status === "SUCCESS")).toBe(true);
+    expect(results.filter(r => r.status === "FAILED").map(r => r.jobId).sort()).toEqual(mongoOnly);
+    for (const result of results) {
+      expect(result.status).toBe(result.log?.status);
+      if (result.status === "FAILED") expect(result.log?.error).toContain("MongoDB required");
+    }
+  });
+
+  it("times out pre-aggregation before a late handler can dispatch", async () => {
+    const engine = new CronEngine(new MetricsCollector(), new CronLogger("Test"));
+    const handler = vi.fn(async () => ({ recordsProcessed: 1 }));
+    engine.registerJob({
+      ...allJobs[0]!, id: "fixture.timeout", retryLimit: 1, timeoutMs: 5, handler,
+      preAggregator: async () => {
+        await new Promise(resolve => setTimeout(resolve, 25));
+        return { count: 1, data: [1] };
+      },
+    });
+    expect((await engine.runJobNow("fixture.timeout")).status).toBe("FAILED");
+    await new Promise(resolve => setTimeout(resolve, 40));
+    expect(handler).not.toHaveBeenCalled();
   });
 
   it("executes pre-aggregator and job handler during manual run", async () => {
@@ -87,6 +109,7 @@ describe("Cron Engine & Pre-Aggregators", () => {
   });
 
   it("pre-aggregates abandoned carts data with required fields", async () => {
+    await dbRouter.update("batches", "batch_dps_01", { confirmedStudentsCount: 21 }, "schools");
     const result = await preAggregators.abandonedCarts(60);
     expect(result.count).toBeGreaterThanOrEqual(1);
     const item = result.data[0];
@@ -95,7 +118,8 @@ describe("Cron Engine & Pre-Aggregators", () => {
     expect(item.orderId).toBeDefined();
     expect(item.parentEmail).toContain("@");
     expect(item.studentName).toBeDefined();
-    expect(item.seatsRemaining).toBe(4);
+    // One actual enrolment in a 25-seat batch. Never trust seeded seat totals.
+    expect(item.seatsRemaining).toBe(24);
   });
 
   it("pre-aggregates installment dues data with due date", async () => {

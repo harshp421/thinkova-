@@ -1,3 +1,4 @@
+import { database } from "../admin/access";
 import type { JobDefinition } from "../cron/types";
 import type { ClassReminderRecord } from "../aggregators/types";
 import { preAggregators } from "../aggregators";
@@ -31,6 +32,33 @@ export function deliverClassReminder(record: ClassReminderRecord, metadata: Reco
   }));
 }
 
+// Store only the existing deterministic delivery key. A retry must rebuild
+// its contact details and eligibility from current enrolments and schedules.
+async function queueDaily(records: ClassReminderRecord[], signal?: AbortSignal) {
+  if (!records.length || dbRouter.getDriverForDomain("commerce").dialect !== "mongodb") return;
+  const ids = [...new Set(records.map(reminderId))];
+  const queuedAt = new Date();
+  const retryAt = new Date(+queuedAt + 240_000);
+  await database("commerce").withDatabase(async db => {
+    const ledger = db.collection<{ _id: string; id: string }>("class_reminder_deliveries");
+    for (let i = 0; i < ids.length; i += 250) {
+      signal?.throwIfAborted();
+      await ledger.bulkWrite(ids.slice(i, i + 250).map(id => ({
+        updateOne: {
+          filter: { id },
+          update: { $setOnInsert: { _id: id, id, status: "QUEUED", attempts: 0, queuedAt, retryAt } },
+          upsert: true,
+        },
+      })), { ordered: false });
+    }
+  });
+}
+
+function reminderConcurrency() {
+  const configured = Number(process.env.CLASS_REMINDER_CONCURRENCY ?? 3);
+  return Number.isInteger(configured) && configured >= 1 && configured <= 10 ? configured : 3;
+}
+
 export const classReminderJob: JobDefinition<ClassReminderRecord> = {
   id: "job.class_reminder_daily",
   name: "Daily Class Reminder via OpenWA",
@@ -43,6 +71,7 @@ export const classReminderJob: JobDefinition<ClassReminderRecord> = {
   },
   enabled: true,
   preventOverlap: true,
+  timeoutMs: 240_000,
   retryLimit: 2,
   retryDelayMs: 3000,
   preAggregator: () => preAggregators.classReminders(),
@@ -51,16 +80,23 @@ export const classReminderJob: JobDefinition<ClassReminderRecord> = {
     let skippedCount = 0;
     let failedCount = 0;
 
-    for (const record of records) {
-      try {
-        const outcome = await deliverClassReminder(record, { jobId: context.jobId });
-        if (outcome === "SENT") sentCount++;
-        else if (outcome === "FAILED") failedCount++;
-        else skippedCount++;
-      } catch {
-        failedCount++;
+    // Limit provider pressure, and stop taking work when a run times out.
+    if (context.jobId === classReminderJob.id) await queueDaily(records, context.signal);
+    const queue = records.values();
+    const consume = async () => {
+      for (const record of queue) {
+        context.signal?.throwIfAborted();
+        try {
+          const outcome = await deliverClassReminder(record, { jobId: context.jobId });
+          if (outcome === "SENT") sentCount++;
+          else if (outcome === "FAILED") failedCount++;
+          else skippedCount++;
+        } catch {
+          failedCount++;
+        }
       }
-    }
+    };
+    await Promise.all(Array.from({ length: Math.min(reminderConcurrency(), records.length) }, consume));
 
     // Consolidated single summary log line to prevent over-logging events & analysis noise
     if (sentCount > 0 || failedCount > 0) {
@@ -83,7 +119,7 @@ export const classReminderJob: JobDefinition<ClassReminderRecord> = {
 export const classReminderRetryJob: JobDefinition<ClassReminderRecord> = {
   ...classReminderJob,
   id: "job.class_reminder_retry",
-  name: "Retry rejected class reminders",
+  name: "Recover queued and retry rejected class reminders",
   description: "Retries due reminders for today's still-eligible classes.",
   trigger: { type: "interval", intervalMs: 300_000 },
   preAggregator: async () => {
@@ -92,9 +128,9 @@ export const classReminderRetryJob: JobDefinition<ClassReminderRecord> = {
     }
     const today = indiaDay();
     const rows = await dbRouter.find<{ id: string }>("class_reminder_deliveries", {
-      status: "FAILED", attempts: { $lt: 4 },
+      status: { $in: ["FAILED", "QUEUED"] }, attempts: { $lt: 4 },
       retryAt: { $gte: new Date(`${today}T00:00:00+05:30`), $lte: new Date() },
-    }, undefined, "commerce");
+    }, { sort: { retryAt: "asc" } }, "commerce");
     const due = new Set(rows.map(row => row.id).filter(id => id.endsWith(`,"${today}"]`)));
     if (!due.size) return { count: 0, data: [] };
     const eligible = await preAggregators.classReminders();

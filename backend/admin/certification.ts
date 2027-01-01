@@ -58,10 +58,10 @@ export function completionModules(course: Document | undefined, progress: Docume
   return { done, total, passed: total > 0 && done === total };
 }
 
-async function loadRows(db: Db, schools: Db, selector?: { id: string; studentId: string }) {
+async function loadRows(db: Db, schools: Db, selector?: { id: string; studentId: string }, chunk?: Document[]) {
   const policy = await db.collection<{ _id: RuleSection; values: RuleValues }>("admin_platform_rules").findOne({ _id: "commerce" });
   const minimum = Number.parseInt(String(policy?.values.attendance ?? ruleDefaults("commerce").attendance), 10);
-  const terms = await db.collection("enrollments").find(selector || { courseId: { $type: "string" } }).toArray();
+  const terms = chunk ?? await db.collection("enrollments").find(selector || { courseId: { $type: "string" } }).toArray();
   const ids = terms.map(term => term.id);
   const studentIds = [...new Set(terms.map(term => term.studentId))];
   const courseIds = [...new Set(terms.flatMap(term => term.courseId ? [term.courseId] : []))];
@@ -82,7 +82,7 @@ async function loadRows(db: Db, schools: Db, selector?: { id: string; studentId:
       selector ? db.collection("learner_messages").find({ id: { $in: ids }, student: { $in: studentIds }, kind: "certificate", status: "sent" }).toArray() : [],
       selector ? db.collection("certificate_teacher_reminders").find({ enrollmentId: { $in: ids }, studentId: { $in: studentIds }, sentAt: { $exists: true } }).toArray() : [],
     ]);
-  const tutors = await schools.collection("tutors").find({ id: { $in: batches.map(batch => batch.tutorId) } }).toArray();
+  const tutors = await schools.collection("tutors").find({ id: { $in: batches.map(batch => batch.tutorId) } }, { projection: { photo: 0 } }).toArray();
   const studentsById = new Map(students.map(row => [row.id, row]));
   const coursesById = new Map(catalog.map(row => [row.id, row]));
   const batchesById = new Map(batches.map(row => [row.id, row]));
@@ -155,19 +155,42 @@ export async function certificationDetail(db: Db, schools: Db, studentId: string
 }
 
 export async function certificationDirectory(db: Db, schools: Db, params: URLSearchParams): Promise<CertificationDirectory> {
-  const { rows, courses } = await loadRows(db, schools);
   const term = (params.get("q") || "").trim().slice(0, 160).toLowerCase();
   const course = params.get("course");
   const status = params.get("status") || "Ready to issue";
   const page = Math.max(0, Number.parseInt(params.get("page") || "0", 10) || 0);
-  const matching = rows.filter(row => (!course || row.courseId === course) &&
-    (!term || [row.name, row.studentId, row.course, row.certificate?.id].some(value => value?.toLowerCase().includes(term))));
-  const counts = Object.fromEntries(certificationStatuses.map(value => [value, matching.filter(row => row.status === value).length])) as CertificationDirectory["counts"];
+  const counts = Object.fromEntries(certificationStatuses.map(value => [value, 0])) as CertificationDirectory["counts"];
   const month = new Intl.DateTimeFormat("en-CA", { year: "numeric", month: "2-digit", timeZone: "Asia/Kolkata" });
-  const issuedThisMonth = rows.filter(row => row.status === "Issued" && row.certificate &&
-    month.format(new Date(row.certificate.issuedAt)) === month.format(new Date())).length;
-  const filtered = matching.filter(row => row.status === status).sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
-  return { rows: filtered.slice(page * 8, page * 8 + 8), counts, issuedThisMonth, total: filtered.length, courses };
+  const currentMonth = month.format(new Date());
+  const catalog = new Map<string, string>();
+  const filtered: CertificationRow[] = [];
+  let issuedThisMonth = 0;
+  let total = 0;
+  const chunk: Document[] = [];
+  async function consume() {
+    const { rows, courses } = await loadRows(db, schools, undefined, chunk);
+    chunk.length = 0;
+    for (const c of courses) catalog.set(c.id, c.title);
+    for (const row of rows) {
+      if (row.status === "Issued" && row.certificate && month.format(new Date(row.certificate.issuedAt)) === currentMonth)
+        issuedThisMonth++;
+      if (course && row.courseId !== course) continue;
+      if (term && ![row.name, row.studentId, row.course, row.certificate?.id].some(value => value?.toLowerCase().includes(term))) continue;
+      counts[row.status]++;
+      if (row.status !== status) continue;
+      total++;
+      filtered.push(row);
+    }
+    filtered.sort((a, b) => a.name.localeCompare(b.name) || a.id.localeCompare(b.id));
+    if (filtered.length > (page + 1) * 8) filtered.length = (page + 1) * 8;
+  }
+  for await (const term of db.collection("enrollments").find({ courseId: { $type: "string" } }).batchSize(200)) {
+    chunk.push(term);
+    if (chunk.length === 200) await consume();
+  }
+  if (chunk.length) await consume();
+  const courses = Array.from(catalog, ([id, title]) => ({ id, title })).sort((a,b) => a.title.localeCompare(b.title));
+  return { rows: filtered.slice(page * 8), counts, issuedThisMonth, total, courses };
 }
 
 type Stored = CertificateDetails & {

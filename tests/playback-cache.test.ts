@@ -125,6 +125,7 @@ describe("Class-recording playback Redis cache TTLs & security invariants", () =
       status: "ACTIVE",
       createdAt: new Date(),
     });
+    await dbRouter.upsert("schools", { id: "sch_cache", schoolUid: "SCH_CACHE", status: "ACTIVE" }, "schools");
     await dbManager.schools.upsertBatch({
       id: "batch_cache",
       schoolId: "sch_cache",

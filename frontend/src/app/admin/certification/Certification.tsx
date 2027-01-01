@@ -245,7 +245,7 @@ export default function Certification() {
     return () => { clearTimeout(timeout); controller.abort(); };
   }, [apiUrl, id, version]);
   useEffect(() => {
-    const timer = setInterval(() => { if (document.visibilityState === "visible") setVersion(value => value + 1); }, 30000);
+    const timer = setInterval(() => { if (document.visibilityState === "visible") setVersion(value => value + 1); }, 120000);
     return () => clearInterval(timer);
   }, []);
   function update(values: Record<string, string>) {

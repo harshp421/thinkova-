@@ -10,7 +10,7 @@ it.skipIf(!uri)(
   async () => {
     if (!uri?.match(/^mongodb:\/\/127\.0\.0\.1:\d+\/thinkova_class_test\?directConnection=true$/))
       throw Error("Disposable Mongo required");
-    const driver = new MongoDatabaseDriver(uri.replace("thinkova_class_test", "thinkova_tutor_admin_test"));
+    const driver = new MongoDatabaseDriver(uri.replace("thinkova_class_test", "thinkova_tutor_admin_test_" + crypto.randomUUID().slice(0, 8)));
     dbRouter.registerDriver("tutor-admin-test", driver);
     for (const d of ["schools", "commerce"] as const) dbRouter.setDomainRoute(d, "tutor-admin-test");
     try {
@@ -120,6 +120,10 @@ it.skipIf(!uri)(
         expect((await tutorDirectory()).rows.find((row) => row.id === t!.id)?.status).toBe("Inactive");
       });
     } finally {
+      await driver.withDatabase(async db => {
+        await tutorDashboardDb(db).dropDatabase();
+        await db.dropDatabase();
+      });
       await driver.disconnect();
     }
   },

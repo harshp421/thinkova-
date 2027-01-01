@@ -1,5 +1,6 @@
 import {activePaidSeat} from "@backend/lib/enrolment-access";
 import { database, DashboardError } from "@backend/admin/access";
+import { generatedSchoolIds } from "@backend/lib/school-identity";
 import { NextResponse } from "next/server";
 import { finalPortfolioTask, finalPortfolioTaskId, TASK_DEFINITIONS, type BuildSubmissionRecord } from "@shared/data/learning-tasks";
 import type { Db } from "mongodb";
@@ -90,10 +91,12 @@ export async function roster(filter: {
       ? await db.collection("tutors").findOne({ userId: filter.tutorUserId, status: "ACTIVE" })
       : null;
     if (filter.tutorUserId && !tutor) deny(403);
+    const hiddenSchoolIds = filter.studentId ? [] : await generatedSchoolIds(db);
     const batches = await db
       .collection("batches")
       .find({
         ...(tutor ? { tutorId: tutor.id } : {}),
+        ...(hiddenSchoolIds.length ? { schoolId: { $nin: hiddenSchoolIds } } : {}),
         ...(filter.batchId ? { id: filter.batchId } : studentBatches ? { id: { $in: studentBatches } } : {}),
       })
       .toArray();

@@ -17,6 +17,8 @@
     "dev:frontend": "npm run dev --workspace @thinkova/frontend",
     "dev:backend": "npm run dev --workspace @thinkova/backend",
     "seed:dev-accounts": "node scripts/provision-dev-accounts.mjs",
+    "check:registration-indexes": "node scripts/provision-class-scheduling.mjs --registration-indexes-only",
+    "check:auth-indexes": "node scripts/provision-class-scheduling.mjs --auth-indexes-only",
     "build:backend": "npm run build --workspace @thinkova/backend",
     "build:recording-worker": "esbuild backend/recordings/worker-main.ts --bundle --platform=node --packages=external --outfile=backend/.next/recording-worker.cjs",
     "start:recording-worker": "node backend/.next/recording-worker.cjs",

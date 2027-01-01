@@ -12,6 +12,9 @@ function mongoQuery(filter?: QueryFilter) {
   return Object.fromEntries(Object.entries(filter ?? {}).filter(([, value]) => value !== undefined));
 }
 
+type Lookup = { resolve: (rows: Document[]) => void; reject: (error: unknown) => void };
+type Group = Map<string, Lookup>;
+
 /**
  * MongoDB Production Database Driver
  * High-performance driver for MongoDB Atlas and self-hosted MongoDB clusters.
@@ -151,8 +154,63 @@ export class MongoDatabaseDriver implements IDatabaseDriver {
     return this.db;
   }
 
+  // Combine only requests waiting for the same event-loop turn. Never reuse
+  // completed auth reads, transaction snapshots or documents across callers.
+  private readonly lookups = new WeakMap<Db, Map<string, Group>>();
+
+  private batchLookup(db: Db, collection: string, key: string): Promise<Document[]> {
+    const groups = this.lookups.get(db) ?? new Map<string, Group>();
+    this.lookups.set(db, groups);
+    let group = groups.get(collection);
+    if (!group || group.has(key) || group.size >= 64) {
+      const next: Group = new Map();
+      groups.set(collection, next);
+      group = next;
+      setImmediate(() => {
+        if (groups.get(collection) === next) groups.delete(collection);
+        this.fetchGroup(db, collection, next).catch(error => {
+          for (const request of next.values()) request.reject(error);
+        });
+      });
+    }
+    return new Promise((resolve, reject) => group.set(key, { resolve, reject }));
+  }
+
+  private async fetchGroup(db: Db, collection: string, group: Group) {
+    const rows = db.collection<Document & { _id: string }>(collection);
+    const keys = [...group.keys()];
+    const terms = collection === "enrollments";
+    const docs = await rows.find(terms ? { studentId: { $in: keys } } : { _id: { $in: keys } }).toArray();
+    // The primary _id index is always available. Only consult the legacy id
+    // field for missing records, even on installations without an id index.
+    if (!terms) {
+      const found = new Set(docs.filter(doc => !doc.id || doc.id === doc._id).map(doc => doc._id));
+      const missing = keys.filter(key => !found.has(key));
+      if (missing.length) docs.push(...await rows.find({ id: { $in: missing } }).toArray());
+    }
+    const results = new Map<string, Document[]>();
+    for (const { _id, ...rest } of docs) {
+      const key = terms ? rest.studentId : rest.id || _id;
+      if (typeof key !== "string" || !group.has(key)) continue;
+      const value = { id: rest.id || String(_id), ...rest };
+      if (terms) {
+        const list = results.get(key) ?? [];
+        list.push(value);
+        results.set(key, list);
+      } else if (key === _id || !results.has(key)) {
+        // Same primary-key precedence as get(), including legacy records.
+        results.set(key, [value]);
+      }
+    }
+    for (const [key, request] of group) request.resolve(results.get(key) ?? []);
+  }
+
   public async get<T>(collection: string, id: string): Promise<T | null> {
     const db = await this.getDb();
+    if (!this.inTransaction && typeof id === "string" && id &&
+        ["sessions", "users", "students"].includes(collection)) {
+      return ((await this.batchLookup(db, collection, id))[0] ?? null) as T | null;
+    }
     const rows = db.collection<Document & { _id: string; id?: string }>(collection);
     const options = { session: this.transactionSession.getStore() };
     const primary = await rows.findOne({ _id: id }, options);
@@ -164,8 +222,13 @@ export class MongoDatabaseDriver implements IDatabaseDriver {
 
   public async find<T>(collection: string, filter?: QueryFilter, options?: QueryOptions): Promise<T[]> {
     const db = await this.getDb();
+    if (!this.inTransaction && collection === "enrollments" && !options &&
+        typeof filter?.studentId === "string" && filter.studentId && Object.keys(filter).length === 1) {
+      return await this.batchLookup(db, collection, filter.studentId) as T[];
+    }
     let cursor = db.collection(collection).find(mongoQuery(filter), { session: this.transactionSession.getStore() });
 
+    if (options?.exclude?.length) cursor = cursor.project(Object.fromEntries(options.exclude.map(key => [key, 0])));
     if (options?.sort) {
       // eslint-disable-next-line @typescript-eslint/no-explicit-any
       const sortObj: any = {};
@@ -221,9 +284,17 @@ export class MongoDatabaseDriver implements IDatabaseDriver {
       updateDoc.$setOnInsert = { _id: docId };
     }
 
+    const identity: Document = { id: docId };
+    if (collection === "batches") {
+      // A concurrent provisioner must never reparent a batch or reset its roster.
+      if (!docId || !setFields.schoolId || !setFields.batchCode) throw Error("Missing batch identity");
+      identity.schoolId = setFields.schoolId;
+      identity.batchCode = setFields.batchCode;
+      delete setFields.confirmedStudentsCount;
+      updateDoc.$setOnInsert.confirmedStudentsCount = 0;
+    }
     await db.collection(collection).updateOne(
-      // eslint-disable-next-line @typescript-eslint/no-explicit-any
-      { id: docId } as any,
+      identity,
       updateDoc,
       { upsert: true, session: this.transactionSession.getStore() }
     );

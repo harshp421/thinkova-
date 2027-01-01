@@ -5,6 +5,7 @@ import { signedSessionClaims, verifySessionToken, SESSION_COOKIE_NAME } from "@b
 import { applyVideoCors, checkVideoApiCors } from "@backend/lib/video-api-cors";
 import {
   checkSharedRateLimit,
+  dashboardBucket,
   createRateLimitExceededResponse,
 } from "@backend/lib/rate-limiter";
 
@@ -34,9 +35,19 @@ export async function proxy(req: NextRequest) {
   // 1. RATE LIMITING ON PUBLIC AUTH & PAYMENT ENDPOINTS
   // Prevents bot signup attacks, credential brute-forcing, and carding abuse.
   // =========================================================================
+  let token = req.cookies.get(SESSION_COOKIE_NAME)?.value;
+  if (!token) {
+    const authHeader = req.headers.get("authorization");
+    if (authHeader?.startsWith("Bearer ")) {
+      token = authHeader.slice(7).trim();
+    }
+  }
+
   let rateLimitResult;
+  let claims;
   try {
-    rateLimitResult = await checkSharedRateLimit(pathname, req.headers);
+    if (token && dashboardBucket(pathname)) claims = signedSessionClaims(token);
+    rateLimitResult = await checkSharedRateLimit(pathname, req.headers, claims?.userId);
   } catch {
     return applyVideoCors(NextResponse.json({ error: "Request protection is temporarily unavailable." },
       { status: 503, headers: { "Retry-After": "2" } }), cors.origin);
@@ -58,20 +69,17 @@ export async function proxy(req: NextRequest) {
   // =========================================================================
   // 2. EXTRACT & VERIFY SESSION TOKEN
   // =========================================================================
-  let token = req.cookies.get(SESSION_COOKIE_NAME)?.value;
-  if (!token) {
-    const authHeader = req.headers.get("authorization");
-    if (authHeader?.startsWith("Bearer ")) {
-      token = authHeader.slice(7).trim();
-    }
-  }
-
   // Admin handlers always check current account and session in Mongo. Never forward
   // identity headers or trust signed claims alone for a dashboard action.
   const adminApi = pathname === "/api/admin" || pathname.startsWith("/api/admin/");
+  // These exact GET handlers revalidate the DB session and enforce resource access.
+  const claimsOnly = adminApi || (pathname === "/api/learning/games" && ["GET", "POST"].includes(req.method)) ||
+    (req.method === "GET" && [
+    "/api/learning/tutor-question", "/api/tutor/class-sessions",
+  ].includes(pathname));
   let session;
   try {
-    session = token ? (adminApi ? signedSessionClaims(token) : await verifySessionToken(token, req.method === "GET")) : null;
+    session = token ? (claimsOnly ? (claims === undefined ? signedSessionClaims(token) : claims) : await verifySessionToken(token, req.method === "GET")) : null;
   } catch (error) {
     return applyVideoCors(authFailure(error), cors.origin);
   }
@@ -153,7 +161,7 @@ export async function proxy(req: NextRequest) {
   // 5. AUTHORIZED PASS-THROUGH WITH INJECTED CONTEXT & RATE LIMIT HEADERS
   // =========================================================================
   const requestHeaders = new Headers(req.headers);
-  if (adminApi) {
+  if (claimsOnly) {
     for (const field of ["id", "role", "email", "name"]) requestHeaders.delete("x-user-" + field);
   } else if (session) {
     requestHeaders.set("x-user-id", session.userId);
@@ -171,7 +179,7 @@ export async function proxy(req: NextRequest) {
     },
   });
 
-  if (session && !adminApi) {
+  if (session && !claimsOnly) {
     res.headers.set("x-user-id", session.userId);
     res.headers.set("x-user-role", session.role);
     res.headers.set("x-user-email", session.email);

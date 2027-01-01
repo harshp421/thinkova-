@@ -25,6 +25,8 @@ try {
     $RestoreSeconds = $Watch.Elapsed.TotalSeconds
     # Install the audit view on older backups too. This applies only to the restored copy.
     & (Join-Path $PostgresBin 'psql.exe') @Connection -d $Restore -v ON_ERROR_STOP=1 -f (Join-Path $PSScriptRoot '..\backend\learning\003-recovery-integrity.sql') | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw "Recovery views could not be installed in $Restore." }
+    & (Join-Path $PostgresBin 'psql.exe') @Connection -d $Restore -v ON_ERROR_STOP=1 -f (Join-Path $PSScriptRoot '..\backend\learning\004-projection-queue.sql') | Out-Null
     if ($LASTEXITCODE -ne 0) { throw "Relational integrity checks could not be installed in $Restore." }
     $Report = & (Join-Path $PostgresBin 'psql.exe') @Connection -d $Restore -v ON_ERROR_STOP=1 -At -c "SELECT json_build_object('attempts',(SELECT count(*) FROM learning_attempts),'violations',(SELECT count(*) FROM learning_recovery_states WHERE (scope_intact AND checkpoint_intact AND rewards_intact AND completion_event_intact) IS NOT TRUE),'states',(SELECT COALESCE(json_agg(s),'[]'::json) FROM learning_recovery_summary s));"
     if ($LASTEXITCODE -ne 0) { throw "Recovery audit failed in $Restore." }

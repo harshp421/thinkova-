@@ -81,11 +81,11 @@ export function GET(req: NextRequest) {
       const users = db.collection("users");
       const settings = db.collection<StoredPreferences>("admin_preferences");
       if (view === "team") {
-        const [members, saved, sessions, invites] = await Promise.all([
-          users.find(adminQuery, { projection: project }).sort({ fullName: 1, id: 1 }).toArray(),
+        const members = await users.find(adminQuery, { projection: project }).sort({ fullName: 1, id: 1 }).toArray();
+        const [saved, sessions, invites] = await Promise.all([
           settings.find({}, { projection: { displayName: 1, "details.areas": 1 } }).toArray(),
           db.collection("sessions").aggregate<{ _id: string; lastActive: Date }>([
-            { $match: { expiresAt: { $gt: new Date() } } },
+            { $match: { userId: { $in: members.map(member => member.id) }, expiresAt: { $gt: new Date() } } },
             { $group: { _id: "$userId", lastActive: { $max: "$expiresAt" } } },
           ]).toArray(),
           db.collection("admin_pending_invites").find({ expiresAt: { $gt: new Date() } }).toArray(),

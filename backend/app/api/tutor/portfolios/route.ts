@@ -26,19 +26,24 @@ export async function GET(req: NextRequest) {
       const term = terms.find((t) => t.termId === p.get("termId"));
       if (!term) deny();
       const { termId, studentId, batchId, courseId } = term;
+      const fileId = p.get("file") || "";
       const file = await database("commerce").withDatabase(async (db) => {
         const row = await (
           await collection(db)
-        ).findOne({
-          termId,
-          studentId,
-          batchId,
-          courseId,
-          taskId: p.get("taskId") || "",
-          version: Number(p.get("version")),
-          status: { $in: ["submitted", "reviewed"] },
-        });
-        return row?.files.find((f) => f.id === p.get("file"));
+        ).findOne(
+          {
+            termId,
+            studentId,
+            batchId,
+            courseId,
+            taskId: p.get("taskId") || "",
+            version: Number(p.get("version")),
+            status: { $in: ["submitted", "reviewed"] },
+            "files.id": fileId,
+          },
+          { projection: { _id: 0, files: { $elemMatch: { id: fileId } } } },
+        );
+        return row?.files?.[0];
       });
       if (!file?.data) deny();
       return new NextResponse(new Uint8Array(Buffer.from(file.data, "base64")), {

@@ -34,6 +34,7 @@ export interface JobExecutionLog {
   status: "SUCCESS" | "FAILED";
   error?: string;
   recordsProcessed?: number;
+  failedDeliveries?: number;
 }
 
 export interface JobMetrics {
@@ -59,6 +60,7 @@ export interface JobExecutionContext {
   jobId: string;
   runId: string;
   scheduledTime: Date;
+  signal?: AbortSignal;
   attempt: number;
 }
 

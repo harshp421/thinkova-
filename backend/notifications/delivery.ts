@@ -2,7 +2,7 @@ import { dbRouter } from "../database/router/db-router";
 import { createHash } from "node:crypto";
 
 type Dispatch = { id?: string; status: string; metadata?: Record<string, unknown> };
-type Delivery = { status: "SENT" | "FAILED" | "PENDING" | "REVIEW"; attempts?: number; retryAt?: Date };
+type Delivery = { status: "QUEUED" | "SENT" | "FAILED" | "PENDING" | "REVIEW"; attempts?: number; retryAt?: Date };
 
 export function retryAfterMs(value: string | null | undefined, now = Date.now()) {
   if (!value?.trim()) return 0;
@@ -28,7 +28,9 @@ export async function deliverOnce(collection: string, id: string, send: (idempot
     claim = await dbRouter.commerceTransaction(async () => {
       if (eligible && !await eligible()) return null;
       const previous = await dbRouter.get<Delivery>(collection, id, "commerce");
-      if (previous && (previous.status !== "FAILED" || !previous.retryAt ||
+      // Only this pre-dispatch state is safe to reclaim without a rejection.
+      const queued = collection === "class_reminder_deliveries" && previous?.status === "QUEUED" && previous.attempts === 0;
+      if (previous && !queued && (previous.status !== "FAILED" || !previous.retryAt ||
           +new Date(previous.retryAt) > Date.now() || (previous.attempts ?? 0) >= 4)) return previous;
       const attempts = (previous?.attempts ?? 0) + 1;
       await dbRouter.upsert(collection, { id, status: "PENDING", attempts, startedAt: new Date() }, "commerce");

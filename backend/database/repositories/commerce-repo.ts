@@ -142,7 +142,10 @@ export class PreSchemaCommerceRepository implements ICommerceRepository {
   async getOrdersAwaitingPayment(thresholdMinutes: number): Promise<OrderWithRelations[]> {
     const now = Date.now();
     const thresholdMs = thresholdMinutes * 60 * 1000;
-    const orders = await this.router.find<OrderEntity>("orders", { status: "AWAITING_PAYMENT" }, undefined, "commerce");
+    const orders = await this.router.find<OrderEntity>("orders", {
+      status: "AWAITING_PAYMENT", createdAt: { $lte: new Date(now - thresholdMs) },
+      expiresAt: { $gt: new Date(now) }, abandonedAlertSentAt: { $exists: false },
+    }, { sort: { createdAt: "asc" }, limit: 100 }, "commerce");
     const results: OrderWithRelations[] = [];
 
     for (const order of orders) {
@@ -535,16 +538,30 @@ export class PreSchemaCommerceRepository implements ICommerceRepository {
       progress?: CourseProgressEntity | null;
     }>
   > {
-    const allEnrollments = await this.router.find<EnrollmentEntity>("enrollments", {}, undefined, "commerce");
+    const candidateEnrollments = await this.router.find<EnrollmentEntity>(
+      "enrollments",
+      { status: { $nin: ["DROPPED", "REFUNDED"] } },
+      undefined,
+      "commerce",
+    );
 
-    // Also look up paid orders to capture confirmed enrolled learners
-    const paidOrders = await this.router.find<OrderEntity>("orders", { status: "PAID" }, undefined, "commerce");
+    // Only look up paid orders for non-ENROLLED candidates to avoid scanning all historical paid orders
+    const pendingEnrollmentIds = candidateEnrollments
+      .filter((e) => e.status !== "ENROLLED")
+      .map((e) => e.id);
+    const paidOrders = pendingEnrollmentIds.length
+      ? await this.router.find<OrderEntity>(
+          "orders",
+          { status: "PAID", enrollmentId: { $in: pendingEnrollmentIds } },
+          undefined,
+          "commerce",
+        )
+      : [];
     const paidEnrollmentIds = new Set(paidOrders.map((o) => o.enrollmentId));
 
-    const activeList = allEnrollments.filter((e) => {
-      if (e.status === "DROPPED" || e.status === "REFUNDED") return false;
-      return e.status === "ENROLLED" || paidEnrollmentIds.has(e.id);
-    });
+    const activeList = candidateEnrollments.filter(
+      (e) => e.status === "ENROLLED" || paidEnrollmentIds.has(e.id),
+    );
 
     const results: Array<{
       enrollment: EnrollmentEntity;
@@ -553,24 +570,26 @@ export class PreSchemaCommerceRepository implements ICommerceRepository {
       progress?: CourseProgressEntity | null;
     }> = [];
 
-    for (const enrollment of activeList) {
-      const student = await this.router.get<StudentEntity>("students", enrollment.studentId, "commerce");
-      if (!student) continue;
-
-      const user = await this.router.get<UserEntity>("users", student.parentUserId, "commerce");
-      // Must have valid registered parent phone number in database
-      if (!user || !user.phone || user.phone.replace(/\D/g, "").length < 10) continue;
-
-      const progress = enrollment.courseId
-        ? await this.getCourseProgressByStudent(student.id, enrollment.courseId, enrollment.id)
-        : null;
-
-      results.push({
-        enrollment,
-        student,
-        user,
-        progress,
-      });
+    // Keep the full term key: a repeat enrolment must never inherit another term's week.
+    for (let offset = 0; offset < activeList.length; offset += 250) {
+      const chunk = activeList.slice(offset, offset + 250);
+      const [students, progress] = await Promise.all([
+        this.router.find<StudentEntity>("students", { id: { $in: [...new Set(chunk.map(e => e.studentId))] } }, undefined, "commerce"),
+        this.router.find<CourseProgressEntity>("course_progress", { enrollmentId: { $in: chunk.map(e => e.id) } }, undefined, "commerce"),
+      ]);
+      const users = await this.router.find<UserEntity>("users", {
+        id: { $in: [...new Set(students.map(s => s.parentUserId))] },
+      }, undefined, "commerce");
+      const byStudent = new Map(students.map(s => [s.id, s]));
+      const byParent = new Map(users.map(u => [u.id, u]));
+      const byTerm = new Map(progress.reverse().map(p => [JSON.stringify([p.enrollmentId, p.studentId, p.courseId]), p]));
+      for (const enrollment of chunk) {
+        const student = byStudent.get(enrollment.studentId);
+        const user = student && byParent.get(student.parentUserId);
+        if (!student || !user?.phone || user.phone.replace(/\D/g, "").length < 10) continue;
+        const key = JSON.stringify([enrollment.id, student.id, enrollment.courseId]);
+        results.push({ enrollment, student, user, progress: enrollment.courseId ? byTerm.get(key) ?? null : null });
+      }
     }
 
     return results;
@@ -585,7 +604,14 @@ export class PreSchemaCommerceRepository implements ICommerceRepository {
   }
 
   async deleteStudent(studentId: string): Promise<void> {
-    await this.router.delete("students", studentId, "commerce");
+    if (!studentId?.trim()) throw new Error("Student ID is required.");
+    await this.router.commerceTransaction(async () => {
+      for (const collection of ["enrollments", "course_progress"]) {
+        if (await this.router.count(collection, { studentId }, "commerce"))
+          throw new Error("Cannot delete a learner with linked enrolment or learning records.");
+      }
+      await this.router.delete("students", studentId, "commerce");
+    });
   }
 
   async upsertPayment(payment: PaymentEntity): Promise<void> {

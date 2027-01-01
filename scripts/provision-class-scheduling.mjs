@@ -3,10 +3,13 @@ import { parseArgs } from "node:util";
 import { fileURLToPath } from "node:url";
 import nextEnv from "@next/env";
 import { MongoClient } from "mongodb";
+import { authIndexes, registrationIndexes, commerceIdentityIndexes } from "./registration-indexes.mjs";
 
 const { values } = parseArgs({
   options: {
     apply: { type: "boolean" },
+    "registration-indexes-only": { type: "boolean" },
+    "auth-indexes-only": { type: "boolean" },
     "admin-indexes-only": { type: "boolean" },
     "commerce-indexes-only": { type: "boolean" },
     "dashboard-only": { type: "boolean" },
@@ -132,35 +135,47 @@ async function main() {
     if (schools.databaseName !== "thinkova_schools" || commerce.databaseName !== "thinkova_commerce") {
       throw new Error("Expected thinkova_schools and thinkova_commerce. Verify your target URI database names.");
     }
+    if (values["auth-indexes-only"]) {
+      const missing = await authIndexes(commerce, values.apply);
+      if (missing && !values.apply) process.exitCode = 1;
+      return;
+    }
+    if (values["registration-indexes-only"]) {
+      const missing = await registrationIndexes({ schools, commerce }, values.apply);
+      if (missing && !values.apply) process.exitCode = 1;
+      return;
+    }
     if (values["commerce-indexes-only"]) {
+      await commerceIdentityIndexes(commerce, values.apply);
+      await authIndexes(commerce, values.apply);
       const targets = [
         ["users", { id: 1 }], ["users", { email: 1 }], ["users", { phone: 1 }],
         ["students", { parentUserId: 1 }], ["students", { id: 1 }],
         ["enrollments", { studentId: 1 }], ["enrollments", { cohortBatchId: 1, status: 1, studentId: 1 }],
         ["orders", { enrollmentId: 1, createdAt: -1 }],
+        ["payment_attempts", { orderId: 1, date: -1 }],
+        ["refunds", { paymentId: 1 }],
+        ["learner_refund_requests", { paymentId: 1, requestedAt: -1 }],
+        ["learner_messages", { student: 1, kind: 1, status: 1, sentAt: -1 }],
         ["payments", { orderId: 1 }], ["sessions", { id: 1 }],
-        ["sessions", { expiresAt: 1 }, { expireAfterSeconds: 0 }],
       ];
-      for (const [name, key, options] of targets) {
+      for (const [name, key] of targets) {
         const collection = commerce.collection(name);
         const indexes = await collection.indexes().catch(error => {
           if (error.code === 26) return [];
           throw error;
         });
+        // Equality lookups for a supplied phone/email can use the existing sparse indexes.
+        const contact = name === "users" && ("email" in key || "phone" in key);
         const existing = indexes.find(index => JSON.stringify(index.key) === JSON.stringify(key)
-          && !index.hidden && !index.partialFilterExpression && !index.sparse
+          && !index.hidden && !index.partialFilterExpression && (!index.sparse || contact)
           && (!index.collation || index.collation.locale === "simple"));
-        if (existing && (!options || existing.expireAfterSeconds === options.expireAfterSeconds)) {
-          console.log("Verified", name, existing.name);
+        if (existing) {
+          console.log("Verified", name, existing.name, existing.unique ? "unique" : "lookup only");
           continue;
         }
-        console.log(existing ? "TTL configuration differs:" : "Missing", name, Object.keys(key).join(","));
-        if (!values.apply) continue;
-        if (existing) {
-          await commerce.command({ collMod: name, index: { name: existing.name, expireAfterSeconds: 0 } });
-        } else {
-          await collection.createIndex(key, options);
-        }
+        console.log("Missing", name, Object.keys(key).join(","));
+        if (values.apply) await collection.createIndex(key);
       }
       return;
     }
@@ -178,7 +193,13 @@ async function main() {
     if (values["admin-indexes-only"]) {
       const admin = schoolsClient.db("thinkova_admin");
       const targets = [
+        [commerce, "class_reminder_deliveries", { status: 1, retryAt: 1, attempts: 1 }],
+        [commerce, "notifications", { sentAt: -1 }],
+        [commerce, "class_reminder_deliveries", { id: 1 }],
+        [commerce, "course_progress", { enrollmentId: 1, studentId: 1, updatedAt: -1 }],
         [commerce, "tutor_questions", { batchId: 1, courseId: 1, createdAt: -1 }],
+        [commerce, "tutor_questions", { batchId: 1, courseId: 1, updatedAt: -1, _id: -1 }],
+        [dashboard, "class_sessions", { startsAt: 1, batchId: 1 }],
         [commerce, "tutor_questions", { id: 1 }, { unique: true }],
         [commerce, "course_progress", { studentId: 1, _id: -1 }],
         [commerce, "course_progress", { studentId: 1, courseId: 1, enrollmentId: 1 }],
@@ -310,6 +331,7 @@ async function main() {
       indexes: indexes.map(([, , spec]) => spec.name),
       assignment: assignment ? { tutorId: assignment.tutor.id, batchId: assignment.batchId, courseId: assignment.courseId, createUser: !assignment.existingUser } : null,
     }, null, 2));
+    await registrationIndexes({ schools, commerce }, values.apply);
     if (!values.apply) return;
     await provisionDashboard(dashboard, commerce);
     for (const [name, schema] of Object.entries(schemas).filter(([name]) => !dashboardClassCollections.has(name))) {

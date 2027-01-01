@@ -223,6 +223,7 @@ export function TutorCalendar({ name, history }: { name: string; history: boolea
     let pending = false;
     let refreshQueued = false;
     let hasLiveClass = false;
+    let initialized = false;
     let lastLoad = 0;
     async function load() {
       const hasOpenMeeting = openTabsRef.current.size > 0;
@@ -233,7 +234,11 @@ export function TutorCalendar({ name, history }: { name: string; history: boolea
       try {
         const all: Session[] = [];
         for (let offset = 0; ; offset += 50) {
-          const res = await fetch(path + "?offset=" + offset, {
+          const query = new URLSearchParams({ offset: String(offset) });
+          if (!history) query.set("month", selected.slice(0, 7));
+          if (id) query.set("selected", decodeURIComponent(id));
+          if (initialized) query.set("refresh", "1");
+          const res = await fetch(path + "?" + query, {
             cache: "no-store",
             signal,
           });
@@ -245,6 +250,7 @@ export function TutorCalendar({ name, history }: { name: string; history: boolea
           all.push(...data.classes);
           if (!data.hasMore) break;
         }
+        initialized = true;
         hasLiveClass = all.some((item) => item.status === "ONGOING");
         const nowMs = Date.now();
         let closedAny = false;
@@ -280,7 +286,7 @@ export function TutorCalendar({ name, history }: { name: string; history: boolea
     }
     void load();
     const timer = setInterval(() => {
-      if (openTabsRef.current.size > 0 || hasLiveClass || Date.now() - lastLoad >= 15000) void load();
+      if (openTabsRef.current.size > 0 || hasLiveClass || Date.now() - lastLoad >= (history ? 120000 : 30000)) void load();
     }, 5000);
     const unsubscribe = onClassCompletion(() => {
       if (pending) refreshQueued = true;
@@ -293,7 +299,7 @@ export function TutorCalendar({ name, history }: { name: string; history: boolea
       unsubscribe();
       document.removeEventListener("visibilitychange", load);
     };
-  }, [retry]);
+  }, [retry, history, selected, id]);
   const item = items.find((c) => encodeURIComponent(c.id) === id);
   useEffect(() => {
     if (!item) return;

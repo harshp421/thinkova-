@@ -61,7 +61,7 @@ export async function seedCheckoutDirectory() {
     startTime: "14:30",
     endTime: "16:00",
     maxCapacity: 25,
-    confirmedStudentsCount: 21, // 4 seats remaining!
+    confirmedStudentsCount: 0,
     startDate: new Date(),
     level5Date: new Date(Date.now() + 2.5 * 24 * 3600 * 1000), // Due in 2.5 days
     demoDayDate: new Date(Date.now() + 45 * 24 * 3600 * 1000),

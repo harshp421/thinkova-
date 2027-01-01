@@ -40,6 +40,11 @@ export type RefundRow = {
   paymentId: string;
 };
 export type PaymentDirectory = {
+  page?: number;
+  total?: number;
+  counts?: Record<string, number>;
+  courses?: string[];
+  months?: string[];
   rows: PaymentRow[];
   refunds: RefundRow[];
   collected: number;

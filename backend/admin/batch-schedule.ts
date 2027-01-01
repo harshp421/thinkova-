@@ -1,3 +1,4 @@
+import { reconcileSeats } from "@backend/lib/seat-reconciliation";
 import { randomUUID, createHash } from "node:crypto";
 import type { Db, Document, ClientSession } from "mongodb";
 import { z } from "zod";
@@ -89,19 +90,21 @@ function calendarStatus(group: Document, end: string, occupied: number) {
   return new Date(group.startDate) > new Date() ? "Upcoming" : "Running";
 }
 
-async function directory(schools: Db, commerce: Db) {
+async function directory(schools: Db, commerce: Db, batchIds?: string[]) {
+  const selected = batchIds ? { $in: batchIds } : undefined;
+  const filter = selected ? { id: selected } : {};
   const [groups, offers, people, partners, courses, seats, waitlisted] = await Promise.all([
     schools
       .collection("batches")
-      .find({ schoolId: { $nin: await generatedSchoolIds(schools) } })
+      .find({ ...filter, schoolId: { $nin: await generatedSchoolIds(schools) } })
       .sort({ startDate: -1, id: 1 })
       .toArray(),
     schools
       .collection("batch_course_assignments")
-      .find({ status: { $in: ["ACTIVE", "DRAFT"] } })
+      .find({ ...(selected && { batchId: selected }), status: { $in: ["ACTIVE", "DRAFT"] } })
       .toArray(),
     schools.collection("tutors").find({}).project({ id: 1, fullName: 1, status: 1 }).toArray(),
-    schools
+    selected ? [] : schools
       .collection("schools")
       .find({ status: "ACTIVE", ...visibleSchool })
       .project({ id: 1, officialName: 1, schoolUid: 1 })
@@ -126,11 +129,11 @@ async function directory(schools: Db, commerce: Db) {
     commerce
       .collection("enrollments")
       .aggregate([
-        { $match: { ...activeSeat(), status: { $in: seatStatuses } } },
+        { $match: { ...activeSeat(), ...(selected && { cohortBatchId: selected }), status: { $in: seatStatuses } } },
         { $group: { _id: "$cohortBatchId", count: { $sum: 1 } } },
       ])
       .toArray(),
-    commerce
+    selected ? [] : commerce
       .collection("batch_waitlist")
       .aggregate([{ $group: { _id: "$batchId", count: { $sum: 1 } } }])
       .toArray(),
@@ -244,8 +247,9 @@ export async function slotsAvailable(
   tutorId: string,
   rows: Document[],
   session?: ClientSession,
+  preview?: { tutor: Document; assigned: Document[]; conflict: boolean },
 ) {
-  const tutor = await db.collection("tutors").findOne({ id: tutorId }, { session });
+  const tutor = preview ? preview.tutor : await db.collection("tutors").findOne({ id: tutorId }, { session });
   if (tutor && Array.isArray(tutor.availabilityWindows)) {
     const slots = rows.length
       ? rows.map((row) => ({
@@ -272,7 +276,7 @@ export async function slotsAvailable(
     )
       return false;
   }
-  const assigned = await db
+  const assigned = preview?.assigned ?? await db
     .collection("batches")
     .find({ id: { $ne: batch.id }, tutorId, status: { $in: openStatuses } }, { session })
     .toArray();
@@ -281,19 +285,8 @@ export async function slotsAvailable(
     return b.duration || value(b.endTime) - value(b.startTime) || 90;
   };
   if (assigned.reduce((hours, b) => hours + duration(b), duration(batch)) > 480) return false;
-  if (await clashes(db, rows, { tutorId, batchId: { $ne: batch.id } }, session)) return false;
-  const legacy = await db
-    .collection("batches")
-    .find(
-      {
-        id: { $ne: batch.id },
-        tutorId,
-        status: { $in: openStatuses },
-        scheduleManaged: { $ne: true },
-      },
-      { session },
-    )
-    .toArray();
+  if (preview ? preview.conflict : await clashes(db, rows, { tutorId, batchId: { $ne: batch.id } }, session)) return false;
+  const legacy = assigned.filter(group => group.scheduleManaged !== true);
   return !recurringClash(batch, legacy);
 }
 async function candidates(
@@ -459,6 +452,18 @@ export async function readBatches(params: URLSearchParams) {
         const batch = await batchRecord(schools, row.batchId);
         const tutorId = input.tutorId || row.tutorId;
         const result: string[] = [];
+        const { adminDashboardDb } = await import("@backend/database/admin-dashboard");
+        const [tutor, leaves, legacy, overlaps] = await Promise.all([
+          tutorId ? schools.collection("tutors").findOne({ id: tutorId, status: "ACTIVE" }, { projection: { availabilityWindows: 1 } }) : null,
+          tutorId ? adminDashboardDb(schools).collection("admin_requests").find({ tutorId, kind: "LEAVE", status: "APPROVED",
+            startDate: { $lte: addDays(input.day, 3) }, endDate: { $gte: input.day } }).toArray() : [],
+          tutorId ? schools.collection("batches").find({ id: { $ne: batch.id }, tutorId,
+            status: { $in: openStatuses }, scheduleManaged: { $ne: true } }).toArray() : [],
+          sessionRows(schools).find({ id: { $ne: row.id }, status: { $in: ["SCHEDULED", "ONGOING"] },
+            $or: [{ batchId: batch.id }, ...(tutorId ? [{ tutorId }] : [])],
+            startsAt: { $lt: new Date(+indiaSlot(addDays(input.day, 4)) + (+row.endsAt - +row.startsAt)) },
+            endsAt: { $gt: indiaSlot(input.day) } }, { projection: { startsAt: 1, endsAt: 1 } }).toArray(),
+        ]);
         for (let offset = 0; offset < 4; offset++) {
           const options = ["10:00", "11:00", "16:00", "17:00", "18:00"].map((time) =>
             indiaSlot(addDays(input.day, offset), time),
@@ -466,7 +471,7 @@ export async function readBatches(params: URLSearchParams) {
           for (const startsAt of options) {
             if (startsAt <= new Date()) continue;
             const endsAt = new Date(+startsAt + (+new Date(row.endsAt) - +new Date(row.startsAt)));
-            if (await availableClassSlot(schools, batch, row, tutorId, { startsAt, endsAt }))
+            if (await availableClassSlot(schools, batch, row, tutorId, { startsAt, endsAt }, undefined, { tutor, leaves, legacy, overlaps }))
               result.push(iso(startsAt));
             if (result.length >= 6) return { slots: result };
           }
@@ -480,12 +485,14 @@ export async function readBatches(params: URLSearchParams) {
         const learners = await candidates(schools, commerce, group, params.get("search")!.slice(0, 90), []);
         return { learners: learners.map(({ parentUserId, ...learner }) => learner) };
       }
-      const catalog = await directory(schools, commerce);
       if (params.has("from")) {
         const from = indiaSlot(z.string().date().parse(params.get("from")));
         const to = indiaSlot(z.string().date().parse(params.get("to")));
         if (!(to > from) || +to - +from > 42 * dayMs)
           return problem("Choose a calendar range up to 42 days.", 400);
+        const ids = await sessionRows(schools).distinct("batchId", { startsAt: { $gte: from, $lt: to } });
+        if (!ids.length) return { classes: [] };
+        const catalog = await directory(schools, commerce, ids);
         const range = {
           batchId: { $in: catalog.batches.filter((b) => b.status !== "Draft").map((b) => b.id) },
           startsAt: { $gte: from, $lt: to },
@@ -497,6 +504,7 @@ export async function readBatches(params: URLSearchParams) {
           .toArray();
         return { classes: await classViews(schools, catalog.batches, catalog.tutors, rows) };
       }
+      const catalog = await directory(schools, commerce);
       if (!id) return catalog;
       const batch = catalog.batches.find((row) => row.id === id);
       if (!batch) return problem("Batch unavailable.", 404);
@@ -505,7 +513,7 @@ export async function readBatches(params: URLSearchParams) {
       const [terms, classes, tutorOptions] = await Promise.all([
         commerce.collection("enrollments").find(rosterFilter(id)).toArray(),
         sessionRows(schools).find({ batchId: id }).sort({ startsAt: 1 }).toArray(),
-        schools.collection("tutors").find(tutorsFilter).sort({ fullName: 1 }).toArray(),
+        schools.collection("tutors").find(tutorsFilter, { projection: { id: 1, fullName: 1, availabilityWindows: 1 } }).sort({ fullName: 1 }).toArray(),
       ]);
       const [students, progress, attendance] = await Promise.all([
         commerce
@@ -556,6 +564,22 @@ export async function readBatches(params: URLSearchParams) {
       const future = classes.filter(
         (row) => row.status === "SCHEDULED" && new Date(row.startsAt) > new Date(),
       );
+      // Bulk preview only. Assignment writes revalidate against the transaction.
+      const tutorIds = tutorOptions.map(row => row.id);
+      const [workloads, conflicts] = await Promise.all([
+        schools.collection("batches").find({ id: { $ne: group.id }, tutorId: { $in: tutorIds },
+          status: { $in: openStatuses } }).toArray(),
+        future.length ? sessionRows(schools).distinct("tutorId", {
+          tutorId: { $in: tutorIds }, batchId: { $ne: group.id },
+          status: { $in: ["SCHEDULED", "ONGOING"] }, $or: windows(future),
+        }) : [],
+      ]);
+      const busyTutors = new Set<string>(conflicts);
+      const byTutor = new Map<string, Document[]>();
+      for (const workload of workloads) {
+        if (!byTutor.has(workload.tutorId)) byTutor.set(workload.tutorId, []);
+        byTutor.get(workload.tutorId)!.push(workload);
+      }
       return {
         batch,
         learners,
@@ -565,7 +589,9 @@ export async function readBatches(params: URLSearchParams) {
           tutorOptions.map(async (row) => ({
             id: row.id,
             name: row.fullName,
-            busy: !(await slotsAvailable(schools, group, row.id, future)),
+            busy: !(await slotsAvailable(schools, group, row.id, future, undefined, {
+              tutor: row, assigned: byTutor.get(row.id) ?? [], conflict: busyTutors.has(row.id),
+            })),
           })),
         ),
       };
@@ -593,8 +619,9 @@ export async function availableClassSlot(
   tutorId: string,
   slot: Document,
   session?: ClientSession,
+  preview?: { tutor: Document | null; leaves: Document[]; legacy: Document[]; overlaps: Document[] },
 ) {
-  if (
+  if (preview ? preview.overlaps.some(c => c.startsAt < slot.endsAt && c.endsAt > slot.startsAt) :
     await clashes(
       db,
       [slot],
@@ -616,14 +643,14 @@ export async function availableClassSlot(
     demoDayDate: slot.endsAt,
   };
   if(tutorId){
-    const tutor=await db.collection("tutors").findOne({id:tutorId,status:"ACTIVE"},{session});
+    const tutor=preview ? preview.tutor : await db.collection("tutors").findOne({id:tutorId,status:"ACTIVE"},{session});
     if(!tutor)return false;
     if(Array.isArray(tutor.availabilityWindows)&&!tutor.availabilityWindows.some((w:Document)=>
       w.day===(new Date(day).getUTCDay()+6)%7 && w.start<=single.startTime && w.end>=single.endTime))return false;
     const {adminDashboardDb}=await import("@backend/database/admin-dashboard");
-    if(await adminDashboardDb(db).collection("admin_requests").findOne({tutorId,kind:"LEAVE",status:"APPROVED",startDate:{$lte:day},endDate:{$gte:day}},{session}))return false;
+    if(preview ? preview.leaves.some(l => l.startDate <= day && l.endDate >= day) : await adminDashboardDb(db).collection("admin_requests").findOne({tutorId,kind:"LEAVE",status:"APPROVED",startDate:{$lte:day},endDate:{$gte:day}},{session}))return false;
   }
-  const legacy = tutorId
+  const legacy = preview ? preview.legacy : tutorId
     ? await db
         .collection("batches")
         .find(
@@ -648,22 +675,23 @@ async function schoolTransaction<T>(work: (db: Db, session: ClientSession) => Pr
 async function createBatch(input: z.infer<typeof create>, actor: string) {
   const start = indiaSlot(input.day, input.time);
   const finalEnd = new Date(+start + (input.weeks - 1) * 7 * dayMs + input.duration * 60000);
-  if (
-    (!input.draft && start <= new Date()) ||
-    indiaDay(new Date(+start + input.duration * 60000)) !== input.day ||
-    input.minimum > input.capacity
-  )
-    return problem("Check the future start date, same-day end time and seat limits.");
+  // Preserve the original request even if the schedule is edited after creation.
+  const creationKey = createHash("sha256").update(JSON.stringify([actor, Object.entries(input).sort()])).digest("hex");
   const result = await schoolTransaction(async (db, session) => {
     const batches = db.collection<{ _id: string } & Document>("batches");
     const existing = await batches.findOne({ id: input.id }, { session });
-    if (existing) return { id: existing.id as string };
-    const [school, course] = await Promise.all([
-      db
-        .collection("schools")
-        .findOne({ id: input.schoolId, status: "ACTIVE", ...visibleSchool }, { session }),
-      db.collection("courses").findOne({ id: input.courseId, status: "ACTIVE" }, { session }),
-    ]);
+    if (existing) {
+      if (existing.creationKey !== creationKey) return problem("Batch ID already used. Refresh before creating a different batch.");
+      return { id: input.id };
+    }
+    if (
+      (!input.draft && start <= new Date()) ||
+      indiaDay(new Date(+start + input.duration * 60000)) !== input.day ||
+      input.minimum > input.capacity
+    ) return problem("Check the future start date, same-day end time and seat limits.");
+    const school = await db.collection("schools")
+      .findOne({ id: input.schoolId, status: "ACTIVE", ...visibleSchool }, { session });
+    const course = await db.collection("courses").findOne({ id: input.courseId, status: "ACTIVE" }, { session });
     if (!school?.schoolUid || !course) return problem("Choose an active school and course.");
     if (input.capacity > school.labCapacity) return problem("Maximum seats exceed this school's capacity.");
     const gradeLevels = Array.from({ length: input.grade === 5 ? 3 : 4 }, (_, i) => i + input.grade).filter(
@@ -685,10 +713,13 @@ async function createBatch(input: z.infer<typeof create>, actor: string) {
       .toUpperCase()
       .slice(0, 20);
     const code = prefix + "-" + input.id.slice(0, 8).toUpperCase();
+    if (await batches.findOne({ batchCode: code }, { session, collation: { locale: "en", strength: 2 } }))
+      return problem("Batch code already exists. Create a new batch with a fresh ID.");
     const now = new Date();
     await batches.insertOne(
       {
         _id: code,
+        creationKey,
         id: input.id,
         batchCode: code,
         courseId: input.courseId,
@@ -1053,9 +1084,13 @@ async function assignBatch(input: z.infer<typeof assign>, actor: string) {
       };
     throw error;
   }
-  await schools.withDatabase((db) =>
-    db.collection("batches").updateOne({ id }, { $unset: { savedAssignment: "" } }),
-  );
+  await schools.withDatabase(async (db) => {
+    const batches = db.collection("batches");
+    await batches.updateOne({ id }, { $unset: { savedAssignment: "" } });
+    if (!assigned.length) return;
+    await commerce.withDatabase(store => reconcileSeats(db, store, id))
+      .catch(() => console.warn("Seat refresh deferred to scheduled reconciliation"));
+  });
   const deliveries = input.notify && assigned.length ? await notifyBatch(group, assigned, event) : "";
   invalidateOverview();
   return {

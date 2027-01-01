@@ -18,7 +18,10 @@ export function ClassFeedback({ studentId }: { studentId: string }) {
   useEffect(() => {
     if (location.hash === "#class-feedback") document.getElementById("class-feedback")?.scrollIntoView({ block: "start" });
     const controller = new AbortController();
+    let pending = false;
     const load = async () => {
+      if (pending) return;
+      pending = true;
       try {
         const res = await fetch("/api/learning/feedback?" + new URLSearchParams({ studentId }), { signal: controller.signal, cache: "no-store" });
         const data = await res.json();
@@ -26,10 +29,10 @@ export function ClassFeedback({ studentId }: { studentId: string }) {
         if (!controller.signal.aborted) { setItems(data); setError(""); }
       } catch (err) {
         if (!controller.signal.aborted) setError((err as Error).message || "Feedback unavailable.");
-      }
+      } finally { pending = false; }
     };
     void load();
-    const timer = setInterval(() => { if (!document.hidden) void load(); }, 15000);
+    const timer = setInterval(() => { if (!document.hidden) void load(); }, 60000);
     return () => { controller.abort(); clearInterval(timer); };
   }, [studentId]);
   function open(item: FeedbackOpportunity) {

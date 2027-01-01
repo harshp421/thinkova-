@@ -82,26 +82,15 @@ export async function GET(request: Request) {
   }));
 
   // Fetch persistent notifications from MongoDB Atlas (with in-memory ledger fallback)
-  // [SEC-10] PII Masking: Mask email addresses and phone numbers on public diagnostics unless authorized via CRON_SECRET / INTERNAL_API_KEY
+  // Never expose outbox or job details in unauthenticated health responses.
   const isAuthorized = verifyCronAuthorization(request) === null;
 
-  const maskEmail = (email?: string) => {
-    if (!email) return "";
-    if (isAuthorized) return email;
-    const parts = email.split("@");
-    if (parts.length !== 2) return "***";
-    const name = parts[0] || "";
-    const visible = name.slice(0, 2);
-    return `${visible}***@${parts[1]}`;
-  };
-
-  const maskPhone = (phone?: string) => {
-    if (!phone) return "";
-    if (isAuthorized) return phone;
-    const clean = phone.replace(/\s+/g, "");
-    if (clean.length < 6) return "***";
-    return `${clean.slice(0, 3)}****${clean.slice(-3)}`;
-  };
+  if (!isAuthorized) {
+    return NextResponse.json({ status: health.status, timestamp: new Date().toISOString() },
+      { headers: { "Cache-Control": "private, no-store" } });
+  }
+  const accepted = (row: { status: string; metadata?: { deliveredLive?: boolean } }) =>
+    row.status === "SENT" && row.metadata?.deliveredLive === true;
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const recentNotifications: any[] = await defaultDispatcher.getPersistentNotifications({ limit: 20 });
@@ -115,11 +104,11 @@ export async function GET(request: Request) {
     jobs,
     recentNotifications: {
       storageSource: "MONGODB_ATLAS",
-      totalEmailsSent: emailOutbox.length,
-      totalWhatsAppSent: whatsAppOutbox.length,
+      totalEmailsSent: emailOutbox.filter(accepted).length,
+      totalWhatsAppSent: whatsAppOutbox.filter(accepted).length,
       emails: emailOutbox.map((e: any) => ({
         id: e.id,
-        to: maskEmail(e.recipient || e.to),
+        to: e.recipient || e.to,
         subject: e.subject,
         status: e.status,
         transport: e.transport,
@@ -127,14 +116,14 @@ export async function GET(request: Request) {
       })),
       whatsApp: whatsAppOutbox.map((w: any) => ({
         id: w.id,
-        to: maskPhone(w.recipient || w.to),
+        to: w.recipient || w.to,
         template: w.templateName,
         status: w.status,
         transport: w.transport,
         sentAt: w.sentAt,
       })),
     },
-  });
+  }, { headers: { "Cache-Control": "private, no-store" } });
 }
 
 /**
@@ -178,13 +167,16 @@ async function runSelected(jobId: unknown) {
 
   try {
     const log = await scheduler.runJobNow(jobId);
+    if (log.status === "FAILED") {
+      return NextResponse.json({ status: "error", jobId, runId: log.id, error: "Scheduled job failed" }, { status: 500 });
+    }
     return NextResponse.json({
-      status: "success",
+      status: log.failedDeliveries ? "partial" : log.id.startsWith("skip-") ? "skipped" : "success",
       jobId,
       executionLog: log,
     });
   } catch (err: unknown) {
-    const message = err instanceof Error ? err.message : String(err);
-    return NextResponse.json({ status: "error", jobId, error: message }, { status: 500 });
+    console.error("[Cron] Execution failed", jobId, err instanceof Error ? err.name : "Unknown");
+    return NextResponse.json({ status: "error", jobId, error: "Scheduled job failed" }, { status: 500 });
   }
 }

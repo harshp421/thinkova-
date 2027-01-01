@@ -25,7 +25,7 @@ it.skipIf(!uri)(
   async () => {
     if (!uri?.match(/^mongodb:\/\/127\.0\.0\.1:\d+\/thinkova_class_test\?directConnection=true$/))
       throw Error("Disposable database required");
-    const driver = new MongoDatabaseDriver(uri.replace("thinkova_class_test", "thinkova_learner_test"));
+    const driver = new MongoDatabaseDriver(uri.replace("thinkova_class_test", "thinkova_learner_test_" + crypto.randomUUID().slice(0, 8)));
     dbRouter.registerDriver("learners-test", driver);
     for (const d of ["commerce", "schools"] as const) dbRouter.setDomainRoute(d, "learners-test");
     vi.stubEnv("DASHBOARD_ORIGIN", "http://localhost:3107");
@@ -412,6 +412,10 @@ it.skipIf(!uri)(
     } finally {
       vi.unstubAllEnvs();
       vi.restoreAllMocks();
+      await driver.withDatabase(async db => {
+        await tutorDashboardDb(db).dropDatabase();
+        await db.dropDatabase();
+      });
       await driver.disconnect();
     }
   },

@@ -30,18 +30,19 @@ export class MetricsCollector {
     }
   }
 
-  public recordStart(jobId: string, runId: string, startedAt: Date = new Date()): void {
-    const jobLogs = this.logs.get(jobId) || [];
-    jobLogs.unshift({
-      id: runId,
-      jobId,
-      startedAt,
-      status: "SUCCESS", // temporarily until resolved
-    });
-    if (jobLogs.length > this.maxLogsPerJob) {
-      jobLogs.pop();
-    }
-    this.logs.set(jobId, jobLogs);
+  private starts = new Map<string, Date>();
+
+  public recordStart(_jobId: string, runId: string, startedAt: Date = new Date()): void {
+    this.starts.set(runId, startedAt);
+  }
+
+  private finish(log: JobExecutionLog) {
+    this.starts.delete(log.id);
+    const logs = this.logs.get(log.jobId) ?? [];
+    logs.unshift(log);
+    if (logs.length > this.maxLogsPerJob) logs.pop();
+    this.logs.set(log.jobId, logs);
+    return log;
   }
 
   public recordSuccess(
@@ -69,24 +70,17 @@ export class MetricsCollector {
     );
     this.metrics.set(jobId, metric);
 
-    const jobLogs = this.logs.get(jobId) || [];
-    const logIndex = jobLogs.findIndex((l) => l.id === runId);
     const resolvedLog: JobExecutionLog = {
       id: runId,
       jobId,
-      startedAt: jobLogs[logIndex]?.startedAt || new Date(),
+      startedAt: this.starts.get(runId) ?? new Date(),
       finishedAt: new Date(),
       durationMs,
       status: "SUCCESS",
       recordsProcessed,
     };
 
-    if (logIndex >= 0) {
-      jobLogs[logIndex] = resolvedLog;
-    } else {
-      jobLogs.unshift(resolvedLog);
-    }
-    return resolvedLog;
+    return this.finish(resolvedLog);
   }
 
   public recordFailure(
@@ -115,24 +109,17 @@ export class MetricsCollector {
     );
     this.metrics.set(jobId, metric);
 
-    const jobLogs = this.logs.get(jobId) || [];
-    const logIndex = jobLogs.findIndex((l) => l.id === runId);
     const resolvedLog: JobExecutionLog = {
       id: runId,
       jobId,
-      startedAt: jobLogs[logIndex]?.startedAt || new Date(),
+      startedAt: this.starts.get(runId) ?? new Date(),
       finishedAt: new Date(),
       durationMs,
       status: "FAILED",
       error: error.message,
     };
 
-    if (logIndex >= 0) {
-      jobLogs[logIndex] = resolvedLog;
-    } else {
-      jobLogs.unshift(resolvedLog);
-    }
-    return resolvedLog;
+    return this.finish(resolvedLog);
   }
 
   public getJobMetrics(jobId: string): JobMetrics | undefined {

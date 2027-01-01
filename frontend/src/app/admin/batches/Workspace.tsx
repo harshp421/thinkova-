@@ -350,7 +350,7 @@ function BatchDetails({
                 <tbody>
                   {detail.learners.map((l) => (
                     <tr key={l.id}>
-                      <td>
+                      <td data-label="Learner">
                         <div className={s.flex}>
                           <Avatar name={l.name} />
                           <div>
@@ -364,14 +364,14 @@ function BatchDetails({
                           </div>
                         </div>
                       </td>
-                      <td>{l.grade}</td>
-                      <td>
+                      <td data-label="Grade">{l.grade}</td>
+                      <td data-label="Progress">
                         <div className={s.flex}>
                           <Bar value={l.progress ?? null} />
                           {l.progress == null ? "—" : l.progress + "%"}
                         </div>
                       </td>
-                      <td>{l.attendance == null ? "—" : l.attendance + "%"}</td>
+                      <td data-label="Attendance">{l.attendance == null ? "—" : l.attendance + "%"}</td>
                     </tr>
                   ))}
                   {!detail.learners.length && (
@@ -833,20 +833,20 @@ function Calendar({
                   <tbody>
                     {rescheduleRows.map((req) => (
                       <tr key={req.id}>
-                        <td>
+                        <td data-label="Request">
                           <strong>{req.subject}</strong>
                         </td>
-                        <td>{ticketRequesterName(req)}</td>
-                        <td>
+                        <td data-label="Tutor">{ticketRequesterName(req)}</td>
+                        <td data-label="Status">
                           <span className={css.badge} data-status={req.status === "open" ? "Needs tutor" : "Scheduled"}>
                             {formatSupportStatusLabel(req.status, "admin", "tutor")}
                           </span>
                         </td>
-                        <td className={css.reqPreview}>
+                        <td data-label="Last message" className={css.reqPreview}>
                           {req.messages[req.messages.length - 1]?.message || "—"}
                         </td>
-                        <td>{formatSupportTime(req.updatedAt)}</td>
-                        <td className={css.reqBtns}>
+                        <td data-label="Updated">{formatSupportTime(req.updatedAt)}</td>
+                        <td data-label="Actions" className={css.reqBtns}>
                           <Link className={s.btn} href="/admin/support?audience=tutor">
                             Reject
                           </Link>

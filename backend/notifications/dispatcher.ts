@@ -302,7 +302,7 @@ export class NotificationDispatcher {
       const query: Record<string, unknown> = {};
       if (filter?.recipient) query.recipient = filter.recipient;
       if (filter?.channel) query.channel = filter.channel;
-      const docs = await dbRouter.find("notifications", query, { limit: filter?.limit || 50 }, "commerce");
+      const docs = await dbRouter.find("notifications", query, { sort: { sentAt: "desc" }, limit: filter?.limit || 50 }, "commerce");
       if (docs && docs.length > 0) {
         return docs.sort((a: any, b: any) => new Date(b.sentAt).getTime() - new Date(a.sentAt).getTime());
       }
@@ -316,7 +316,7 @@ export class NotificationDispatcher {
     if (filter?.channel === "EMAIL") {
       return this.getEmailOutbox(filter?.recipient);
     }
-    return [...this.whatsAppOutbox, ...this.emailOutbox].sort((a, b) => b.sentAt.getTime() - a.sentAt.getTime());
+    return [...this.whatsAppOutbox, ...this.emailOutbox].sort((a, b) => b.sentAt.getTime() - a.sentAt.getTime()).slice(0, filter?.limit || 50);
   }
 
   public getEmailOutbox(recipient?: string): DispatchedEmail[] {

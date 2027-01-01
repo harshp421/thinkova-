@@ -3,6 +3,7 @@ import { enrollmentOverview } from "./enrollment-overview";
 import { generatedSchoolIds, visibleSchool } from "@backend/lib/school-identity";
 import { globalCronEngine as scheduler } from "@backend/cron/engine";
 import { jobCatalog } from "@backend/cron/catalog";
+import { readRunHistory, summarizeRun } from "@backend/monitoring/job-history";
 import { defaultMetrics } from "@backend/monitoring/metrics";
 import { ObjectId } from "mongodb";
 import { z } from "zod";
@@ -170,13 +171,16 @@ export async function dashboardData(name: string, params: URLSearchParams) {
   if (name === "enrollment-overview") return enrollmentOverview(params);
   if (name === "finance") return finance();
   if (name === "cron-logs") {
-    const jobs = jobCatalog.map(({ id, name }) => ({
-      id, name, status: scheduler.getJobStatus(id),
-      runs: defaultMetrics.getJobLogs(id).slice(0, 10).map(({ startedAt, durationMs, status, recordsProcessed }) =>
-        ({ startedAt, durationMs, status, recordsProcessed })),
-    }));
+    const history = await database("commerce").withDatabase(db => readRunHistory(db, jobCatalog.map(j => j.id)))
+      .catch(() => null);
+    const jobs = jobCatalog.map(({ id, name }) => {
+      const unique = new Map([...history?.get(id) ?? [], ...defaultMetrics.getJobLogs(id)].map(log => [log.id, log]));
+      const runs = [...unique.values()].sort((a, b) => +b.startedAt - +a.startedAt).slice(0, 10).map(summarizeRun);
+      const status = scheduler.getJobStatus(id);
+      return { id, name, status: status === "IDLE" ? runs[0]?.status ?? status : status, runs };
+    });
     const health = scheduler.getHealth();
-    return { health: { status: health.status, totalExecutions: health.totalExecutions,
+    return { health: { historyAvailable: !!history, status: health.status, totalExecutions: health.totalExecutions,
       overallSuccessRate: health.overallSuccessRate, uptimeSeconds: health.uptimeSeconds },
       jobs, deliveries: await listResource("notifications", params) };
   }

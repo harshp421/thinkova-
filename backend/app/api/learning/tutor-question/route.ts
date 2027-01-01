@@ -1,6 +1,6 @@
 import {activePaidSeat} from "@backend/lib/enrolment-access";
 import { generatedSchoolIds } from "@backend/lib/school-identity";
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { getSessionFromRequest, type AuthSessionPayload } from "@backend/lib/auth-session";
 import { database } from "@backend/admin/access";
 import { NextRequest, NextResponse } from "next/server";
@@ -111,14 +111,25 @@ export async function GET(req: NextRequest) {
       .min(0)
       .safeParse(query.get("offset") || 0);
     if (!offset.success) return fail("Invalid offset", 400);
+    const filter = {
+      ...(studentId ? { studentId } : {}),
+      $or: allowed.map(({ batchId, courseId }) => ({ batchId, courseId })),
+    };
+    // Scope changes must invalidate a poll even when the newest thread is unchanged.
+    let version: string | undefined;
+    if (!offset.data && query.has("version")) {
+      const latest = await database("commerce").withDatabase(db =>
+        db.collection<TutorQuestion>("tutor_questions").findOne(filter, {
+          sort: { updatedAt: -1, _id: -1 }, projection: { id: 1, updatedAt: 1, revision: 1 },
+        }));
+      version = createHash("sha256").update(JSON.stringify([user.userId, studentId, allowed, latest])).digest("hex");
+      if (version === query.get("version")) return reply({ unchanged: true });
+    }
     const questions = await database("commerce").withDatabase((db) =>
       db
         .collection<TutorQuestion>("tutor_questions")
         .find(
-          {
-            ...(studentId ? { studentId } : {}),
-            $or: allowed.map(({ batchId, courseId }) => ({ batchId, courseId })),
-          },
+          filter,
           { projection: { _id: 0 } },
         )
         .sort({ createdAt: -1, _id: -1 })
@@ -127,7 +138,7 @@ export async function GET(req: NextRequest) {
         .toArray(),
     );
     return reply({
-      hasMore: questions.length > 100,
+      version, hasMore: questions.length > 100,
       questions: questions
         .slice(0, 100)
         .map((q) => ({ ...q, batchCode: allowed.find((a) => a.batchId === q.batchId)?.batchCode })),

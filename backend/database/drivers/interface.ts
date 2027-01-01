@@ -28,6 +28,7 @@ export type QueryFilter<T = Record<string, unknown>> = {
 } & Record<string, unknown>;
 
 export interface QueryOptions {
+  exclude?: string[];
   limit?: number;
   offset?: number;
   sort?: { [field: string]: "asc" | "desc" };

@@ -3,14 +3,14 @@ import { isSubscriptionPlan, subscriptionPlans, type SubscriptionPlan } from "@s
 import { checkoutParentSchema, normalisePhone } from "@shared/lib/validations";
 import {activeSeat} from "@backend/lib/enrolment-access";
 import { createHash } from "node:crypto";
-import { reconcileCashfreeOrder } from "@backend/payments/confirmation";
+import { reconcileCashfreeOrder, releaseExpiredReservations } from "@backend/payments/confirmation";
 import { registrationResponse } from "@backend/lib/registration-response";
 import type { CohortBatchEntity, EnrollmentEntity, OrderEntity } from "@backend/database/types";
 import { enrollmentPricing } from "@shared/lib/enrollment-pricing";
 import { dbRouter } from "@backend/database/router/db-router";
 import { getSessionFromRequest } from "@backend/lib/auth-session";
 import { NextResponse } from "next/server";
-import { cashfreeClient, CashfreeOrderNotFound } from "@backend/payments/cashfree";
+import { cashfreeClient } from "@backend/payments/cashfree";
 import { dbManager } from "@backend/database/client";
 import { ruleDefaults, type RuleValues } from "@shared/lib/admin-settings";
 
@@ -491,46 +491,6 @@ async function renewSubscription(userId: string, body: CreateCashfreeOrderBody, 
 
 class PaymentAlreadyConfirmed extends Error {
   constructor(public readonly orderId: string) { super("Payment already confirmed."); }
-}
-
-async function releaseExpiredReservations(orders: OrderEntity[]) {
-  // Only release a seat when the gateway confirms the order is closed and all attempts are terminal.
-  const releasable = await Promise.all(
-    orders.map(async (order) => {
-      try {
-        const gateway = await cashfreeClient.getOrder(order.id).catch((error: unknown) => {
-          if (error instanceof CashfreeOrderNotFound) return null;
-          throw error;
-        });
-        if (!gateway) return order.checkoutUrl ? null : order;
-        if (gateway.orderId !== order.id || !["EXPIRED", "TERMINATED"].includes(gateway.orderStatus))
-          return null;
-        const attempts = await cashfreeClient.getPayments(order.id);
-        return attempts.every((attempt) =>
-          ["FAILED", "USER_DROPPED", "CANCELLED", "VOID", "NOT_ATTEMPTED"].includes(attempt.payment_status),
-        )
-          ? order
-          : null;
-      } catch {
-        return null;
-      }
-    }),
-  );
-  const expired = releasable.filter((order) => order !== null);
-  if (!expired.length) return false;
-  return dbRouter.commerceTransaction(async () => {
-    let released = false;
-    for (const order of expired) {
-      const current = await dbManager.commerce.getOrderById(order.id);
-      if (current?.status !== "AWAITING_PAYMENT") continue;
-      await dbManager.commerce.updateOrderStatus(order.id, "EXPIRED");
-      const enrollment = await dbManager.commerce.getEnrollmentById(order.enrollmentId);
-      if (enrollment?.status === "PENDING_PAYMENT")
-        await dbManager.commerce.updateEnrollmentStatus(order.enrollmentId, "DROPPED");
-      released = true;
-    }
-    return released;
-  });
 }
 
 /**
